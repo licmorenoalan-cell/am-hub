@@ -173,3 +173,66 @@ def test_historical_metrics_keep_original_period_and_do_not_sum():
     assert summary([dict(source, estado="Borrador")])["metrics"] == []
     assert summary([dict(source, mes="2026-11")])["metrics"] == []
     assert summary([source, dict(source, id="rep-2")])["metrics"] == []
+
+
+def test_strategy_snapshots_private_fields_and_piece_link(accounts):
+    staff, client, other = accounts
+    period = "2026-12"
+    plan = dict(objective="Posicionamiento", audience="Empresas", owners="Equipo interno", inputs="No compartir")
+    staff.save_strategy(period, 0, plan, {"2026-11-30": {"Instagram": "Guía del mes"}})
+    assert not client.strategies()
+    staff.share_strategy(period, 1)
+    staff.save_strategy(period, 2, dict(plan, objective="Nuevo borrador"), {})
+    assert client.strategies()[period][1]["objective"] == "Posicionamiento"
+    assert "owners" not in client.strategies()[period][1] and not other.strategies()
+    with pytest.raises(Conflict):
+        staff.share_strategy(period, 2)
+    with pytest.raises(PermissionError):
+        client.save_strategy(period, 3, plan, {})
+    with pytest.raises(ValueError):
+        staff.save_strategy(period, 3, plan, {"2026-12-03": {"Instagram": "No es lunes"}})
+    staff.save_piece(dict(fields(day=datetime(2026, 12, 3, tzinfo=TZ)), strategy=period))
+    assert staff.pieces()[0]["strategy"] == period and not client.pieces()
+    with pytest.raises(ValueError):
+        staff.save_piece(dict(fields(day=datetime(2027, 1, 3, tzinfo=TZ)), strategy=period))
+
+
+def test_jornada_plan_real_and_material_dedup(accounts, monkeypatch):
+    staff, client, other = accounts
+    monkeypatch.setattr("am_hub_editorial.now", lambda: datetime(2027, 1, 9, 13, tzinfo=TZ))
+    data = dict(title="Jornada ficticia", owner="Equipo demo", mode="Presencial", state="Propuesta",
+                start="2026-12-27T10:00", end="2026-12-27T13:00", location="Privada",
+                agenda="Una entrevista", material_id="mat-1")
+    with pytest.raises(ValueError):
+        staff.save_shoot(0, dict(data, end=data["start"]))
+    ident = staff.save_shoot(0, data)
+    assert not client.shoots()
+    staff.share_shoot(ident, 1)
+    assert "location" not in client.shoots()[0][2] and "owner" not in client.shoots()[0][2] and not other.shoots()
+    with pytest.raises(ValueError):
+        staff.save_shoot(0, data)
+    with pytest.raises(ValueError):
+        staff.save_shoot(2, dict(data, state="Reprogramada"), ident)
+    staff.save_shoot(2, dict(data, state="Reprogramada", end="2026-12-27T14:00"), ident)
+    assert client.shoots()[0][2]["state"] == "Propuesta"
+    with pytest.raises(ValueError):
+        staff.save_shoot(3, dict(data, state="Realizada", actual="2027-02-01"), ident)
+    staff.save_shoot(3, dict(data, state="Realizada", actual="2027-01-04", location_shared=True), ident)
+    assert not staff.shoots()[0][2]["shared_current"]
+    staff.share_shoot(ident, 4)
+    assert client.shoots()[0][2]["location"] == "Privada"
+    for month in ("2026-12", "2027-01"):
+        r = report_snapshot(month, [], {}, [], [], [], [dict(id="mat-1", fecha_entrega=month+"-05")], [],
+                            shoots=staff.shoots())
+        assert r["recordings"] == [] and r["calendar"] == [] and len(r["shoots"]) == 1
+        assert bool(r["shoots"][0]["real"]) == (month == "2027-01")
+
+
+def test_editorial_account_allowlist(monkeypatch):
+    from am_hub_editorial_ui import editorial_enabled
+    monkeypatch.setenv("AM_HUB_EDITORIAL_V2", "1")
+    monkeypatch.setenv("AM_HUB_EDITORIAL_CLIENTS", " Me\u0301ndez ")
+    assert editorial_enabled("Méndez")
+    assert not editorial_enabled("Mendez") and not editorial_enabled("Otra")
+    monkeypatch.setenv("AM_HUB_EDITORIAL_CLIENTS", "")
+    assert not editorial_enabled("Méndez")

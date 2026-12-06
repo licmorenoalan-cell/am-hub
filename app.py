@@ -3976,7 +3976,7 @@ def render_inicio_cliente(cliente, contenidos, materiales, campanias, reportes):
 
 
 def render_contenidos_equipo(cliente):
-    if editorial_enabled():
+    if editorial_enabled(cliente):
         render_editorial_module(cliente)
         return
     header("Contenidos", f"Planificación digital | {cliente}")
@@ -4446,7 +4446,7 @@ def render_contenidos_admin():
 
 
 def render_calendario(cliente, contenidos):
-    if editorial_enabled():
+    if editorial_enabled(cliente):
         render_editorial_module(cliente)
         return
     header("Calendario de contenidos", f"Planificación mensual | {cliente}")
@@ -4585,7 +4585,7 @@ def render_calendario(cliente, contenidos):
 
 
 def render_aprobaciones(cliente, contenidos):
-    if editorial_enabled():
+    if editorial_enabled(cliente):
         render_editorial_module(cliente, "approvals")
         return
     header("Aprobaciones", f"Revisión de contenidos y copies | {cliente}")
@@ -5203,7 +5203,7 @@ def render_campanias(cliente, campanias):
 def render_reportes(cliente, reportes=None):
     import base64
 
-    if editorial_enabled():
+    if editorial_enabled(cliente):
         render_editorial_module(cliente, "reports")
         # No expose legacy drafts: only reports marked available in the old workflow.
         reportes = load_reportes(cliente) if reportes is None else filter_cliente(reportes, cliente)
@@ -6543,7 +6543,7 @@ def render_inicio_cliente_ejecutivo(cliente):
     ]
 
     objetivos = read_csv_cliente(OBJETIVOS_PATH, columnas_objetivos, cliente)
-    contenidos = (None if editorial_enabled() else
+    contenidos = (None if editorial_enabled(cliente) else
                   read_csv_cliente(CONTENIDOS_PATH, columnas_contenidos, cliente))
     materiales = read_csv_cliente(MATERIALES_PATH, columnas_materiales, cliente)
 
@@ -6590,7 +6590,7 @@ def render_inicio_cliente_ejecutivo(cliente):
         avance_promedio = int(objetivos["avance"].mean())
 
     aprobaciones_pendientes = 0
-    if editorial_enabled() and servicios.get("digital"):
+    if editorial_enabled(cliente) and servicios.get("digital"):
         try:
             repo = editorial_repo(cliente)
             if repo:
@@ -9168,6 +9168,16 @@ def render_plan_trabajo(cliente="", modo="cliente"):
     else:
         subtitulo = f"Seguimiento y reuniones | {cliente}"
     header("Plan de trabajo", subtitulo)
+    if modo == "cliente" and editorial_enabled(cliente) and servicios_activos_cliente(cliente).get("digital"):
+        if st.button("Ver estrategia y agenda editorial", key="plan_link_editorial"):
+            st.session_state["menu_cliente_destino"] = "Calendario"
+            st.rerun()
+    if modo == "equipo":
+        activo = st.session_state.get("cliente_equipo_activo", "")
+        if activo and editorial_enabled(activo) and servicios_activos_cliente(activo).get("digital"):
+            if st.button("Ver estrategia y agenda editorial", key="plan_equipo_link_editorial"):
+                st.session_state["menu_equipo_destino"] = "Contenidos"
+                st.rerun()
     vista = st.radio(
         "Vista del plan",
         ["Tarjetas", "Minutas"],
@@ -11114,6 +11124,8 @@ def columnas_reportes_completas():
 
 
 def editorial_repo(cliente):
+    if not cliente or not editorial_enabled(cliente):
+        return None
     if st.session_state.get("role") == "cliente":
         allowed = [st.session_state.get("cliente", "")]
     else:
@@ -11144,7 +11156,12 @@ def render_editorial_module(cliente, mode="calendar"):
             if mode == "reports":
                 report_view(repo, lambda periodo: editoriales_fuentes(cliente, periodo))
             else:
-                calendar_view(repo, review_only=mode == "approvals", legacy=lambda: load_contenidos(cliente))
+                materials = ()
+                if mode != "approvals" and repo.access.role == "staff":
+                    materials = [(str(r["id"]), str(r["solicitud"])) for r in load_materiales(cliente).to_dict("records")
+                                 if r.get("id")]
+                calendar_view(repo, review_only=mode == "approvals",
+                              legacy=lambda: load_contenidos(cliente), materials=materials)
     except EditorialUnavailable:
         st.info("El módulo editorial necesita la migración de datos antes de habilitarse.")
 
@@ -11152,13 +11169,16 @@ def render_editorial_module(cliente, mode="calendar"):
 def render_reportes_gestion(cliente_fijo="", modo="admin"):
     import base64
 
-    if editorial_enabled():
+    if editorial_enabled(cliente_fijo or None):
         if not cliente_fijo:
             clientes = clientes_visibles_para_usuario()
             if not clientes:
                 st.info("No hay clientes disponibles.")
                 return
             cliente_fijo = st.selectbox("Cliente", clientes, key="editorial_reports_customer")
+        if not editorial_enabled(cliente_fijo):
+            render_reportes_gestion_legacy(cliente_fijo, "equipo")
+            return
         nuevo, anterior = st.tabs(["Informes mensuales", "Carga de PDF anterior"])
         with nuevo:
             render_editorial_module(cliente_fijo, "reports")
@@ -19653,7 +19673,9 @@ def main():
         return
 
     menu = sidebar()
-    banner_cliente_global()
+    if not (menu in ("Calendario", "Aprobaciones") and st.session_state.get("role") == "cliente"
+            and editorial_enabled(st.session_state.get("cliente", ""))):
+        banner_cliente_global()
     inicio_menu_perf = perf_start()
     if os.getenv("PERF_DEBUG", "0") == "1":
         print(f"[PERF] MENU START role={st.session_state.get('role')} menu={menu}")
@@ -19674,9 +19696,9 @@ def main():
         elif menu == "Cuenta corriente":
             render_cuenta_corriente_cliente(cliente)
         elif menu == "Calendario":
-            render_calendario(cliente, None if editorial_enabled() else load_contenidos(cliente))
+            render_calendario(cliente, None if editorial_enabled(cliente) else load_contenidos(cliente))
         elif menu == "Aprobaciones":
-            render_aprobaciones(cliente, None if editorial_enabled() else load_contenidos(cliente))
+            render_aprobaciones(cliente, None if editorial_enabled(cliente) else load_contenidos(cliente))
         elif menu == "Materiales":
             render_materiales(cliente, load_materiales(cliente))
         elif menu == "Campañas":

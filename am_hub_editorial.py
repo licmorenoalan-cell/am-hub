@@ -11,13 +11,16 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Column, Integer, LargeBinary, MetaData, String, Table, Text, insert, select, update
+from sqlalchemy import Column, Integer, LargeBinary, MetaData, String, Table, Text, delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 CHANNELS = ("Instagram", "Facebook", "LinkedIn", "Web", "Mailing", "TikTok", "YouTube", "Otro")
 FORMATS = ("Feed", "Placa", "Carrusel", "Reel", "Story", "Video", "Circular", "Novedad", "Otro")
 STATES = ("Borrador", "Enviado", "Cambios solicitados", "Aprobado", "Programado", "Publicado")
+SHOOT_STATES = ("Propuesta", "Confirmada", "Realizada", "Reprogramada")
+SHOOT_MODES = ("Presencial", "Remota", "Híbrida")
+STRATEGY_FIELDS = ("objective", "audience", "pillars", "metrics", "owners", "inputs")
 MAX_MEDIA = 25 * 1024 * 1024
 MEDIA_TYPES = {"image/jpeg", "image/png", "video/mp4"}
 META = MetaData()
@@ -188,6 +191,7 @@ class Editorial:
         ident = ident or uuid4().hex
         # Enforce the payload contract at the storage boundary as well as in the UI.
         legacy_id = fields.get("legacy_id")
+        strategy = fields.get("strategy", "")
         fields = planned_piece(fields["title"], datetime.fromisoformat(fields["scheduled"]),
                                fields["channel"], fields["format"], fields["copy"],
                                fields.get("url", ""), fields.get("adaptation", False))
@@ -196,6 +200,11 @@ class Editorial:
         if media:
             media = checked_media(*media)
         with self.engine.begin() as conn:
+            if strategy:
+                month_bounds(strategy)
+                if strategy != fields["scheduled"][:7] or not self._read(conn, "strategy", strategy)[1]:
+                    raise ValueError("Elegí una estrategia de esta cuenta y del mismo mes de la pieza.")
+                fields["strategy"] = strategy
             rev, doc = self._read(conn, "piece", ident)
             if rev != expected:
                 raise Conflict("La pieza cambió. Volvé a abrirla.")
@@ -282,6 +291,107 @@ class Editorial:
         with self.engine.connect() as conn:
             rev, data = self._read(conn, "settings", "calendar")
         return rev, data or dict(days=7, contract=False, start="")
+
+    def strategies(self):
+        rows = self._list("strategy")
+        if self.access.role == "cliente":
+            return {i: (None, d["shared"]) for i, _, d in rows if d.get("shared")}
+        return {i: (rev, d) for i, rev, d in rows}
+
+    def save_strategy(self, period, expected, fields, focus):
+        self._staff()
+        lo, hi = month_bounds(period)
+        clean = {name: str(fields.get(name, "")).strip() for name in STRATEGY_FIELDS}
+        if not clean["objective"] or not clean["audience"] or any(len(v) > 2000 for v in clean.values()):
+            raise ValueError("Completá objetivo y audiencia. Máximo 2.000 caracteres por apartado.")
+        for monday, channels in focus.items():
+            day = date.fromisoformat(monday)
+            if (day.weekday() != 0 or not week_start(lo) <= day <= hi
+                    or any(ch not in CHANNELS or len(v) > 300 for ch, v in channels.items())):
+                raise ValueError("Revisá la semana, red y foco (máximo 300 caracteres).")
+        self._update_plan("strategy", period, expected, dict(clean, focus=focus))
+
+    def shoots(self):
+        rows = self._list("shoot")
+        if self.access.role == "cliente":
+            return [(i, None, d["shared"]) for i, _, d in rows if d.get("shared")]
+        return [(i, rev, dict(d["draft"], shared_current=d.get("shared_revision") == rev))
+                for i, rev, d in rows]
+
+    def save_shoot(self, expected, fields, ident=None):
+        self._staff()
+        ident = ident or uuid4().hex
+        share_location = bool(fields.get("location_shared"))
+        fields = {k: str(fields.get(k, "")).strip() for k in (
+            "title", "start", "end", "mode", "location", "owner", "agenda", "state", "actual", "material_id")}
+        if not fields["title"] or not fields["owner"] or fields["mode"] not in SHOOT_MODES or fields["state"] not in SHOOT_STATES:
+            raise ValueError("Completá título, responsable, modalidad y estado.")
+        if any(len(value) > (3000 if name == "agenda" else 255) for name, value in fields.items()):
+            raise ValueError("La agenda admite 3.000 caracteres; los demás campos, hasta 255.")
+        def timestamp(key):
+            stamp = datetime.fromisoformat(fields[key])
+            return stamp.replace(tzinfo=TZ) if stamp.tzinfo is None else stamp.astimezone(TZ)
+        start, end = timestamp("start"), timestamp("end")
+        if end <= start:
+            raise ValueError("El fin debe ser posterior al inicio.")
+        fields.update(start=start.isoformat(timespec="minutes"), end=end.isoformat(timespec="minutes"),
+                      location_shared=bool(fields["location"] and share_location))
+        if fields["state"] == "Realizada":
+            if not fields["actual"] or date.fromisoformat(fields["actual"]) > now().date():
+                raise ValueError("Indicá una fecha real válida y no futura.")
+        elif fields["actual"]:
+            raise ValueError("La fecha real solo corresponde a jornadas realizadas.")
+        self._update_plan("shoot", ident, expected, fields)
+        return ident
+
+    def _update_plan(self, kind, ident, expected, draft=None, *, share=False):
+        self._staff()
+        try:
+            with self.engine.begin() as conn:
+                rev, doc = self._read(conn, kind, ident)
+                if rev != expected:
+                    raise Conflict("El registro cambió; volvé a abrirlo antes de guardar.")
+                doc = doc or {}
+                if share:
+                    if not doc.get("draft"):
+                        raise ValueError("Guardá el borrador antes de compartir.")
+                    snapshot = dict(doc["draft"])
+                    if kind == "shoot":
+                        if not snapshot.pop("location_shared", False):
+                            snapshot.pop("location", None)
+                        snapshot.pop("material_id", None)
+                        snapshot.pop("owner", None)
+                    if kind == "strategy":
+                        snapshot.pop("owners", None)
+                        snapshot.pop("inputs", None)
+                    doc["shared"] = snapshot
+                    doc["shared_revision"] = rev + 1
+                else:
+                    prev = doc.get("draft")
+                    if kind == "shoot" and draft["state"] == "Reprogramada" and (
+                            not prev or (prev["state"] != "Reprogramada" and
+                            (prev["start"], prev["end"]) == (draft["start"], draft["end"]))):
+                        raise ValueError("Para reprogramar, cambiá el inicio o el fin de una jornada existente.")
+                    if kind == "shoot":
+                        before, after = (prev or {}).get("material_id"), draft.get("material_id")
+                        reservation = lambda material: sha256(material.encode()).hexdigest()[:32]
+                        if after and after != before:
+                            link = reservation(after)
+                            if self._read(conn, "shoot_material", link)[1]:
+                                raise ValueError("Ya hay una jornada vinculada a esta solicitud de Materiales.")
+                            self._save(conn, "shoot_material", link, 0, {"shoot": ident})
+                        if before and before != after:
+                            conn.execute(delete(DOCS).where(self._where("shoot_material", reservation(before))))
+                    doc["draft"] = draft
+                self._save(conn, kind, ident, rev, doc)
+        except IntegrityError as exc:
+            raise Conflict("El registro cambió en otra sesión.") from exc
+
+    def share_strategy(self, period, expected):
+        self._update_plan("strategy", period, expected, share=True)
+
+    def share_shoot(self, ident, expected):
+        self._update_plan("shoot", ident, expected, share=True)
 
     def save_settings(self, expected, days, contract, start):
         self._staff()
@@ -395,7 +505,7 @@ def contract_progress(pieces, start, end, settings):
     return rows
 
 
-def report_snapshot(period, pieces, settings, legacy, campaigns, milestones, recordings, previous):
+def report_snapshot(period, pieces, settings, legacy, campaigns, milestones, recordings, previous, shoots=()):
     start, end = month_bounds(period)
     def in_month(value):
         return bool(re.match(rf"^{period}(?:$|[-T ])", str(value)))
@@ -422,6 +532,15 @@ def report_snapshot(period, pieces, settings, legacy, campaigns, milestones, rec
             value = str(source.get(key, "")).strip()
             if re.fullmatch(r"\d+(?:[.,]\d+)?", value):
                 metrics.append((label, value))
+    shoot_rows = []
+    material_ids = {s["material_id"] for _, _, s in shoots if s.get("material_id")}
+    for _, _, s in shoots:
+        planned = s["start"][:10] if in_month(s["start"]) else ""
+        real = s["actual"] if s["state"] == "Realizada" and in_month(s["actual"]) else ""
+        if planned or real:
+            state = "Realizada" if real else ("Realizada fuera del mes" if s["state"] == "Realizada" else s["state"])
+            shoot_rows.append(dict(label=s["title"], planned=planned, real=real, state=state,
+                                   shared=bool(s.get("shared_current"))))
     return dict(
         calendar=quota_rows(month_pieces, start, end, settings),
         contract=contract_progress(month_pieces, start, end, settings),
@@ -433,7 +552,8 @@ def report_snapshot(period, pieces, settings, legacy, campaigns, milestones, rec
         campaigns=dated(campaigns, "campania", "mes"),
         undated_campaigns=sum(not r.get("mes") for r in unique(campaigns)),
         milestones=dated(milestones, "objetivo", "mes"),
-        recordings=dated(recordings, "solicitud", "fecha_entrega"),
+        recordings=dated((r for r in recordings if str(r.get("id")) not in material_ids), "solicitud", "fecha_entrega"),
+        shoots=shoot_rows,
         metrics=metrics,
         previous=sorted({r["mes"] for r in previous if re.fullmatch(r"\d{4}-\d{2}", str(r.get("mes", "")))
                          and r["mes"] < period}, reverse=True)[:3],
@@ -447,4 +567,5 @@ def report_snapshot(period, pieces, settings, legacy, campaigns, milestones, rec
 def client_report(report):
     """A shared report can include aggregate plans, not titles of private pieces."""
     auto = report["auto"]
-    return dict(report, auto=dict(auto, legacy=[], pieces=[p for p in auto["pieces"] if p.get("shared")]))
+    return dict(report, auto=dict(auto, legacy=[], pieces=[p for p in auto["pieces"] if p.get("shared")],
+                                  shoots=[s for s in auto.get("shoots", []) if s.get("shared")]))

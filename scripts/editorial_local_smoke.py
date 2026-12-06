@@ -34,7 +34,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="amhub-editorial-") as tmp:
         folder = Path(tmp)
         csv_file(folder, "clientes", "cliente,estado,servicio_digital,servicio_consultoria,servicio_contabilidad",
-                 [("Cuenta Demo A", "Activo", "Si", "No", "No"), ("Cuenta Demo B", "Activo", "Si", "No", "No")])
+                 [("Cuenta Demo A", "Activo", "Si", "Si", "No"), ("Cuenta Demo B", "Activo", "Si", "No", "No")])
         csv_file(folder, "usuarios", "username,password,role,name,cliente,activo,idioma", [
             ("editorial-admin", "SoloFixture123", "admin_general", "Equipo Demo", "", "Si", "es"),
             ("editorial-a", "SoloFixture123", "cliente", "Auditor A", "Cuenta Demo A", "Si", "es"),
@@ -45,7 +45,8 @@ def main():
         env = {k: v for k, v in os.environ.items() if k not in (
             "DATABASE_URL", "AM_HUB_ADMIN_PASSWORD", "AM_HUB_ADMIN_USER")}
         env.update(AM_HUB_DATA_DIR=tmp, AM_HUB_EDITORIAL_LOCAL_DB=str(folder/"editorial.db"),
-                   AM_HUB_EDITORIAL_V2="1", STREAMLIT_BROWSER_GATHER_USAGE_STATS="false")
+                   AM_HUB_EDITORIAL_V2="1", AM_HUB_EDITORIAL_CLIENTS="Cuenta Demo A",
+                   STREAMLIT_BROWSER_GATHER_USAGE_STATS="false")
         url = f"http://127.0.0.1:{port}"
         with (folder/"server.log").open("w+") as logs:
             server = subprocess.Popen([sys.executable, "-m", "streamlit", "run", "app.py",
@@ -61,7 +62,8 @@ def main():
                 with sync_playwright() as pw:
                     browser = pw.chromium.launch(executable_path=chrome, headless=True)
                     def sign_in(user, size):
-                        ctx = browser.new_context(viewport=dict(width=size, height=950), accept_downloads=True)
+                        ctx = browser.new_context(viewport=dict(width=size, height=980 if size < 768 else 1160),
+                                                  accept_downloads=True)
                         # No internet or production endpoint is available to the fixtures.
                         ctx.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url)
                                   or route.request.url.startswith("data:") else route.abort())
@@ -91,6 +93,32 @@ def main():
                             sidebar.locator('[data-testid="stSidebarCollapseButton"] button, [data-testid="stSidebarHeader"] button').first.click()
                     admin = sign_in("editorial-admin", 1280)
                     goto(admin, "Contenidos")
+                    admin.get_by_text("Crear estrategia", exact=True).click()
+                    for label, value in [("Objetivo del mes", "Mostrar experiencia con casos prácticos."),
+                                         ("Audiencia", "Equipos y empresas"),
+                                         ("Pilares de contenido", "Educación práctica"),
+                                         ("Insumos y dependencias", "CONTROL INTERNO DE PRUEBA")]:
+                        widget = admin.get_by_role("textbox", name=label, exact=True)
+                        widget.fill(value)
+                        widget.press("Tab")
+                    admin.get_by_role("button", name="Guardar estrategia").click()
+                    expect(admin.get_by_role("button", name="Compartir estrategia con el cliente")).to_be_visible()
+                    admin.get_by_text("Editar foco por semana y canal", exact=True).click()
+                    focus = admin.get_by_role("textbox", name="Foco semanal", exact=True)
+                    focus.press_sequentially("Casos breves para Instagram")
+                    focus.press("Tab")
+                    admin.get_by_role("button", name="Guardar foco").click()
+                    expect(admin.get_by_text("Casos breves para Instagram", exact=False).first).to_be_visible()
+                    admin.get_by_text("Agendar jornada", exact=True).click()
+                    for label, value in [("Nombre de la jornada", "Grabación de prueba"),
+                                         ("Responsable de la jornada", "Equipo ficticio"),
+                                         ("Locación (interna por defecto)", "Sala interna de prueba"),
+                                         ("Agenda y lista de tomas (visible al compartir)", "Grabar dos entrevistas.")]:
+                        widget = admin.get_by_role("textbox", name=label, exact=True)
+                        widget.fill(value)
+                        widget.press("Tab")
+                    admin.get_by_role("button", name="Guardar jornada").press("Enter")
+                    expect(admin.get_by_role("heading", name="Grabación de prueba")).to_be_visible()
                     admin.get_by_text("Nueva pieza", exact=True).click()
                     admin.get_by_role("textbox", name="Título", exact=True).fill("Pieza sintética semanal")
                     copy = admin.get_by_role("textbox", name="Copy", exact=True)
@@ -103,8 +131,14 @@ def main():
                     admin.get_by_role("button", name="Crear borrador").click()
                     expect(admin.get_by_role("heading", name="Pieza sintética semanal")).to_be_visible()
                     client = sign_in("editorial-a", 390)
-                    goto(client, "Calendario")
-                    expect(client.get_by_text("No hay piezas para esta vista.")).to_be_visible()
+                    goto(client, "Plan de trabajo")
+                    client.get_by_role("button", name="Ver estrategia y agenda editorial").click()
+                    expect(client.get_by_text("No hay piezas ni jornadas para esta vista.")).to_be_visible()
+                    expect(client.get_by_text("Todavía no hay estrategia compartida.", exact=True)).to_be_visible()
+                    admin.get_by_role("button", name="Compartir estrategia con el cliente").click()
+                    admin.get_by_text("Abrir jornada", exact=True).click()
+                    admin.get_by_role("button", name="Compartir jornada con el cliente").click()
+                    admin.get_by_text("Abrir pieza", exact=True).click()
                     admin.get_by_role("button", name="Compartir para revisión").click()
                     expect(admin.get_by_role("button", name="Compartir para revisión")).to_have_count(0)
                     goto(client, "Aprobaciones")
@@ -117,16 +151,30 @@ def main():
                     expect(client.get_by_role("button", name="Aprobar versión")).to_have_count(0)
                     other = sign_in("editorial-b", 390)
                     goto(other, "Calendario")
-                    expect(other.get_by_text("No hay piezas para esta vista.")).to_be_visible()
+                    expect(other.get_by_text("No hay contenidos cargados para este cliente.")).to_be_visible()
                     goto(client, "Calendario")
                     expect(client.get_by_role("heading", name="Pieza sintética semanal")).to_be_visible()
+                    expect(client.get_by_text("Objetivo del mes: Mostrar experiencia con casos prácticos.", exact=True)).to_be_visible()
+                    expect(client.get_by_role("heading", name="Grabación de prueba")).to_be_visible()
+                    client.get_by_text("Abrir jornada", exact=True).click()
+                    expect(client.get_by_text("Grabar dos entrevistas.", exact=True)).to_be_visible()
+                    expect(client.get_by_text("Sala interna de prueba", exact=False)).to_have_count(0)
+                    expect(client.get_by_text("CONTROL INTERNO DE PRUEBA", exact=True)).to_have_count(0)
                     assert client.get_by_test_id("stMain").evaluate("el => el.scrollWidth <= el.clientWidth + 3")
+                    if os.environ.get("AM_HUB_SMOKE_MOBILE_PNG"):
+                        client.get_by_test_id("stMain").evaluate("el => el.scrollTop = 0")
+                        client.screenshot(path=os.environ["AM_HUB_SMOKE_MOBILE_PNG"])
+                    if os.environ.get("AM_HUB_SMOKE_DESKTOP_PNG"):
+                        admin.get_by_test_id("stMain").evaluate("el => el.scrollTop = 0")
+                        admin.screenshot(path=os.environ["AM_HUB_SMOKE_DESKTOP_PNG"])
                     goto(admin, "Reportes")
                     admin.get_by_role("button", name="Generar borrador").click()
                     expect(admin.get_by_role("button", name="Guardar y cerrar versión")).to_be_visible()
                     notes = admin.get_by_role("textbox", name="Lectura del mes y próximos pasos")
-                    notes.fill("Texto del informe de prueba.")
+                    notes.press_sequentially("Texto del informe de prueba.")
                     notes.press("Tab")
+                    admin.get_by_role("button", name="Guardar edición").click()
+                    expect(admin.get_by_text("Texto del informe de prueba.", exact=True)).to_be_visible()
                     admin.get_by_role("button", name="Guardar y cerrar versión").click()
                     goto(client, "Reportes")
                     expect(client.get_by_text("Todavía no hay informes mensuales compartidos.")).to_be_visible()

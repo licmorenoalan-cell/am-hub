@@ -6,6 +6,7 @@ from hashlib import sha256
 import io
 import logging
 import os
+import unicodedata
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import SQLAlchemyError
 
 from am_hub_editorial import (
-    CHANNELS, FORMATS, MAX_MEDIA, META, STATES, TZ, Access, Editorial, contract_progress,
+    CHANNELS, FORMATS, MAX_MEDIA, META, STATES, SHOOT_MODES, SHOOT_STATES, TZ, Access, Editorial, contract_progress,
     lead_days, month_bounds, now, planned_piece, quota_rows, report_snapshot, week_start,
 )
 
@@ -27,8 +28,14 @@ class EditorialUnavailable(Exception):
     pass
 
 
-def editorial_enabled():
-    return os.environ.get("AM_HUB_EDITORIAL_V2", "").strip() == "1"
+def editorial_enabled(client=None):
+    if os.environ.get("AM_HUB_EDITORIAL_V2", "").strip() != "1":
+        return False
+    configured = os.environ.get("AM_HUB_EDITORIAL_CLIENTS")
+    if configured is None or client is None:
+        return True
+    normalize = lambda name: unicodedata.normalize("NFC", str(name).strip()).casefold()
+    return bool(client) and normalize(client) in {normalize(s) for s in configured.split("|") if s.strip()}
 
 
 @st.cache_resource
@@ -123,11 +130,18 @@ def piece_editor(repo, p=None, day=None):
         copy = st.text_area("Copy", value=p["copy"] if p else "", max_chars=8000)
         url = st.text_input("Enlace HTTPS (Canva, Reel u otro)", value=p["url"] if p else "", max_chars=2048)
         adaptation = st.checkbox("Adaptación de una pieza de otro canal", value=p.get("adaptation", False) if p else False)
+        plans = sorted(repo.strategies(), reverse=True)
+        previous = p.get("strategy", "") if p else ""
+        strategy = st.selectbox("Estrategia del mes (opcional)", ["", *plans],
+                                index=plans.index(previous)+1 if previous in plans else 0,
+                                format_func=lambda month: month or "Sin vincular",
+                                help="Elegí el mismo mes que la fecha prevista. Si movés la pieza a otro mes, cambiá el vínculo.")
         upload = st.file_uploader("Creatividad privada · JPG, PNG, MP4 · máx. 25 MB", type=["jpg", "jpeg", "png", "mp4"])
         keep = st.checkbox("Conservar archivo actual si no se reemplaza", value=True) if p and p.get("asset") else True
         if st.form_submit_button("Guardar nueva versión" if p else "Crear borrador", type="primary"):
             def save():
                 fields = planned_piece(title, datetime.combine(date_value, hour, TZ), channel, fmt, copy, url, adaptation)
+                fields["strategy"] = strategy
                 if upload and upload.size > MAX_MEDIA:
                     raise ValueError("El archivo supera los 25 MB.")
                 repo.save_piece(fields, p["id"] if p else None, p["revision"] if p else 0,
@@ -151,7 +165,7 @@ def stats(repo, pieces, lo, hi, settings, month=False):
         st.caption("Facebook no suma una cuota de producción. Las semanas cortadas no se prorratean.")
 
 
-def calendar_view(repo, *, review_only=False, legacy=None):
+def calendar_view(repo, *, review_only=False, legacy=None, materials=()):
     staff = repo.access.role == "staff"
     scope = f"{repo.client}_{staff}_{review_only}"
     pieces = repo.pieces()
@@ -159,8 +173,11 @@ def calendar_view(repo, *, review_only=False, legacy=None):
     today = now().date()
     this_week = week_start(today)
     next_week = this_week + timedelta(days=7)
-    st.title("Aprobaciones" if review_only else "Calendario de contenidos")
+    st.markdown("## Aprobaciones" if review_only else "## Calendario editorial")
     st.caption(repo.client + " · horarios de Argentina")
+    if not review_only:
+        strategy_view(repo, scope, pieces)
+        st.markdown("### Agenda semanal")
     if staff:
         st.caption("Compartir en AM HUB habilita la revisión. Programar y registrar publicaciones no envía avisos ni publica en redes.")
         with st.expander("Configuración de la cuenta"):
@@ -178,13 +195,22 @@ def calendar_view(repo, *, review_only=False, legacy=None):
     hi = lo + timedelta(days=6)
     if mode != "Todas":
         st.caption(f"{lo:%d/%m/%Y} al {hi:%d/%m/%Y}")
+    visits = [] if review_only else repo.shoots()
+    upcoming = min((s for _, _, s in visits if s["state"] != "Realizada" and
+                    datetime.fromisoformat(s["end"]) >= now()), key=lambda s: s["start"], default=None)
+    if not review_only:
+        st.caption(f'{sum(p["review_open"] for p in pieces)} pieza(s) para aprobar' +
+                   (f' · Próxima jornada: {datetime.fromisoformat(upcoming["start"]):%d/%m %H:%M}'
+                    if upcoming else " · Sin próxima jornada agendada"))
     channels = list(dict.fromkeys([*CHANNELS, *(p["channel"] for p in pieces)]))
-    nets = st.multiselect("Redes", channels, key="channels_" + scope)
-    forms = st.multiselect("Formatos", FORMATS, key="formats_" + scope)
-    states = st.multiselect("Estados", STATES, key="states_" + scope) if staff else []
+    with st.expander("Filtros por red, formato y estado" if staff else "Filtros por red y formato"):
+        nets = st.multiselect("Redes", channels, key="channels_" + scope)
+        forms = st.multiselect("Formatos", FORMATS, key="formats_" + scope)
+        states = st.multiselect("Estados", STATES, key="states_" + scope) if staff else []
     display = [p for p in pieces if (mode == "Todas" or lo.isoformat() <= p["scheduled"][:10] <= hi.isoformat())
                and (not nets or p["channel"] in nets) and (not forms or p["format"] in forms)
                and (not states or p["state"] in states) and (not review_only or p["review_open"])]
+    agenda_slot = st.container()
     if staff:
         alerts = [p for p in pieces if p["state"] in ("Borrador", "Cambios solicitados") and
                   date.fromisoformat(p["scheduled"][:10]) - timedelta(
@@ -198,6 +224,8 @@ def calendar_view(repo, *, review_only=False, legacy=None):
                     st.text(f'{p["title"]} · {p["state"]} · Compartir antes de o el {cutoff:%d/%m}')
         with st.expander("Nueva pieza"):
             piece_editor(repo, day=lo)
+        with st.expander("Agendar jornada"):
+            shoot_editor(repo, scope, materials, day=lo)
         if legacy:
             with st.expander("Calendario anterior · referencia interna"):
                 if st.checkbox("Consultar registros anteriores", key="legacy_"+scope):
@@ -252,29 +280,47 @@ def calendar_view(repo, *, review_only=False, legacy=None):
                 if not staff and st.form_submit_button("Pedir cambios en seleccionadas") and ids:
                     attempt(lambda: repo.transition([(i, candidates[i]["revision"]) for i in ids],
                                                     "Cambios solicitados", note))
-    if not display:
-        st.info("No hay piezas para esta vista.")
+    with agenda_slot:
+        render_agenda(repo, scope, materials, display, visits, mode, lo, hi, staff, review_only)
+
+
+def render_agenda(repo, scope, materials, display, visits, mode, lo, hi, staff, review_only):
+    agenda = [(p["scheduled"], "piece", p["id"], p["revision"], p) for p in display]
+    agenda.extend((max(s["start"], lo.isoformat()+"T00:00") if mode != "Todas" else s["start"],
+                   "shoot", ident, rev, s) for ident, rev, s in visits if mode == "Todas" or
+                  (s["start"][:10] <= hi.isoformat() and s["end"][:10] >= lo.isoformat()))
+    agenda.sort(key=lambda row: row[:3])
+    if not agenda:
+        st.info("No hay piezas para esta vista." if review_only else "No hay piezas ni jornadas para esta vista.")
     limit = 20
-    page = st.number_input("Página", min_value=1, max_value=(len(display)-1)//limit+1, step=1,
-                           key="page_" + scope + str(len(display))) if len(display) > limit else 1
+    page = st.number_input("Página", min_value=1, max_value=(len(agenda)-1)//limit+1, step=1,
+                           key="page_" + scope + str(len(agenda))) if len(agenda) > limit else 1
     last_day = None
-    for p in display[(page-1)*limit:page*limit]:
-        day = date.fromisoformat(p["scheduled"][:10])
+    visible_plans = repo.strategies()
+    for stamp, kind, ident, rev, item in agenda[(page-1)*limit:page*limit]:
+        day = date.fromisoformat(stamp[:10])
         if day != last_day:
             label = ("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo")[day.weekday()]
             st.markdown(f"### {label} {day:%d/%m}")
             last_day = day
-        piece_card(repo, p, staff)
+        if kind == "piece":
+            piece_card(repo, item, staff, visible_plans, opened=review_only and len(display) == 1)
+        else:
+            shoot_card(repo, scope, materials, ident, rev, item)
 
 
-def piece_card(repo, p, staff):
+def piece_card(repo, p, staff, plans, opened=False):
     stamp = datetime.fromisoformat(p["scheduled"])
     state = p["state"]
     key = f'piece_{p["id"]}_{p["number"]}_{p["revision"]}_{staff}'
     label = "Programado (interno)" if state == "Programado" else state
     with st.container(border=True):
         st.subheader(p["title"])
-        st.caption(f'{stamp:%d/%m/%Y %H:%M} · {p["channel"]} · {p["format"]} · v{p["number"]} · {label}')
+        st.caption(f'Pieza · {stamp:%H:%M} · {p["channel"]} · {p["format"]} · v{p["number"]} · {label}')
+        if not st.checkbox("Abrir pieza", value=opened, key=key+"_open"):
+            return
+        if p.get("strategy") in plans:
+            st.caption("Vinculada a estrategia " + p["strategy"])
         if p.get("published_at"):
             st.caption("Publicación real registrada: " + datetime.fromisoformat(p["published_at"]).strftime("%d/%m/%Y %H:%M"))
         preview(repo, p, key)
@@ -321,6 +367,151 @@ def safe_line(line):
                 + html.escape(line) + "</div>", unsafe_allow_html=True)
 
 
+STRATEGY_LABELS = {
+    "objective": "Objetivo del mes", "audience": "Audiencia", "pillars": "Pilares de contenido",
+    "metrics": "Métricas a observar y fuente", "owners": "Responsables",
+    "inputs": "Insumos y dependencias",
+}
+
+
+def strategy_view(repo, scope, pieces):
+    staff = repo.access.role == "staff"
+    plans = repo.strategies()
+    current = now().date().replace(day=1)
+    key = "strategy_month_"+scope
+    month_options = sorted({current, *(date.fromisoformat(m+"-01") for m in plans)})
+    if staff:
+        day = st.date_input("Mes de la estrategia", current, key=key)
+    elif len(month_options) > 1:
+        day = st.selectbox("Mes de la estrategia", month_options, index=month_options.index(current),
+                           format_func=lambda d: d.strftime("%m/%Y"), key=key)
+    else:
+        day = current
+    period = day.strftime("%Y-%m")
+    rev, data = plans.get(period, (0, {}))
+    draft = data.get("draft", {}) if staff else data
+    with st.container(border=True):
+        st.subheader("Estrategia del mes")
+        if not staff and len(month_options) == 1:
+            st.caption(day.strftime("%m/%Y"))
+        if not draft:
+            st.caption("Todavía no hay estrategia para este mes." if staff else "Todavía no hay estrategia compartida.")
+        else:
+            for field in ("objective", "pillars"):
+                if draft.get(field):
+                    safe_line(f"{STRATEGY_LABELS[field]}: {draft[field].splitlines()[0][:200]}")
+            first = sorted(draft.get("focus", {}).items())
+            targets = [row for row in first if row[0] >= week_start(now().date()).isoformat()] or first
+            if targets:
+                week, channels = targets[0]
+                safe_line(f'Foco del {date.fromisoformat(week):%d/%m}: ' +
+                          " · ".join(f"{c}: {v[:90]}" for c, v in list(channels.items())[:2]))
+            with st.expander("Ver estrategia completa"):
+                for field, caption in STRATEGY_LABELS.items():
+                    if draft.get(field) and (staff or field not in ("owners", "inputs")):
+                        st.markdown(f"**{caption}**")
+                        safe_line(draft[field])
+                for week, channels in sorted(draft.get("focus", {}).items()):
+                    st.markdown(f"**Semana del {date.fromisoformat(week):%d/%m}**")
+                    for channel, value in channels.items():
+                        safe_line(f"{channel}: {value}")
+                linked = [p for p in pieces if p.get("strategy") == period]
+                if linked:
+                    st.markdown("**Piezas vinculadas**")
+                    for p in linked:
+                        safe_line(f'{p["scheduled"][:10]} · {p["title"]} · {p["state"]}')
+    if not staff:
+        return
+    suffix = f"{scope}_{period}_{rev}"
+    with st.expander("Editar estrategia" if draft else "Crear estrategia"):
+        with st.form("strategy_"+suffix):
+            fields = {name: st.text_area(label, draft.get(name, ""), max_chars=2000)
+                      for name, label in STRATEGY_LABELS.items()}
+            if st.form_submit_button("Guardar estrategia"):
+                attempt(lambda: repo.save_strategy(period, rev, fields, draft.get("focus", {})))
+    if draft:
+        with st.expander("Editar foco por semana y canal"):
+            lo, hi = month_bounds(period)
+            weeks = [d.isoformat() for i in range(6) for d in [week_start(lo)+timedelta(weeks=i)] if d <= hi]
+            week = st.selectbox("Semana", weeks, key="focus_week_"+suffix)
+            channel = st.selectbox("Canal del foco", CHANNELS, key="focus_channel_"+suffix)
+            focus = {w: dict(channels) for w, channels in draft.get("focus", {}).items()}
+            with st.form("focus_"+suffix+week+channel):
+                value = st.text_input("Foco semanal", focus.get(week, {}).get(channel, ""), max_chars=300)
+                if st.form_submit_button("Guardar foco"):
+                    channels = focus.setdefault(week, {})
+                    if value.strip():
+                        channels[channel] = value.strip()
+                    else:
+                        channels.pop(channel, None)
+                    if not channels:
+                        focus.pop(week, None)
+                    attempt(lambda: repo.save_strategy(period, rev, draft, focus))
+        if data.get("shared_revision") != rev and st.button("Compartir estrategia con el cliente", key="share_"+suffix):
+            attempt(lambda: repo.share_strategy(period, rev))
+
+
+def shoot_card(repo, scope, materials, ident, rev, s):
+    staff = repo.access.role == "staff"
+    start, end = (datetime.fromisoformat(s[key]) for key in ("start", "end"))
+    with st.container(border=True):
+        st.subheader(s["title"])
+        st.caption(f'Jornada · {start:%d/%m %H:%M} a {end:%d/%m %H:%M} · {s["mode"]} · {s["state"]}')
+        if not st.checkbox("Abrir jornada", key=f"open_shoot_{scope}_{ident}_{rev}"):
+            return
+        if staff:
+            safe_line("Responsable: " + s["owner"])
+        if s.get("location"):
+            safe_line(("Locación interna: " if staff and not s.get("location_shared") else "Locación: ") + s["location"])
+        if s["agenda"]:
+            safe_line(s["agenda"])
+        if s["actual"]:
+            st.caption("Fecha real: " + date.fromisoformat(s["actual"]).strftime("%d/%m/%Y"))
+        if staff:
+            if s.get("shared_current"):
+                st.caption("Versión actual compartida.")
+            elif st.button("Compartir jornada con el cliente", key="share_shoot_"+scope+ident+str(rev)):
+                attempt(lambda: repo.share_shoot(ident, rev))
+            with st.expander("Editar jornada"):
+                shoot_editor(repo, scope, materials, ident, rev, s)
+
+
+def shoot_editor(repo, scope, materials, ident=None, rev=0, shoot=None, day=None):
+    data = shoot or {}
+    fallback = datetime.combine(day or now().date(), time(10), TZ)
+    start = datetime.fromisoformat(data["start"]) if shoot else fallback
+    end = datetime.fromisoformat(data["end"]) if shoot else fallback + timedelta(hours=3)
+    options = dict(materials)
+    linked = data.get("material_id", "")
+    if linked and linked not in options:
+        options[linked] = "Solicitud vinculada (ya no disponible)"
+    suffix = f"{scope}_{ident}_{rev}"
+    states = tuple(s for s in SHOOT_STATES if ident or s != "Reprogramada")
+    with st.form("shoot_"+suffix):
+        title = st.text_input("Nombre de la jornada", data.get("title", ""), max_chars=160)
+        start_date = st.date_input("Día de inicio", start.date())
+        start_time = st.time_input("Hora de inicio", start.time())
+        end_date = st.date_input("Día de fin", end.date())
+        end_time = st.time_input("Hora de fin", end.time())
+        mode = st.selectbox("Modalidad", SHOOT_MODES, index=SHOOT_MODES.index(data.get("mode", SHOOT_MODES[0])))
+        location = st.text_input("Locación (interna por defecto)", data.get("location", ""), max_chars=255)
+        share_location = st.checkbox("Mostrar locación al compartir", value=data.get("location_shared", False))
+        owner = st.text_input("Responsable de la jornada", data.get("owner", ""), max_chars=255)
+        agenda = st.text_area("Agenda y lista de tomas (visible al compartir)", data.get("agenda", ""), max_chars=3000)
+        state = st.selectbox("Estado de la jornada", states, index=states.index(data.get("state", states[0])))
+        actual = st.date_input("Fecha real (solo si fue realizada)", date.fromisoformat(data["actual"]) if data.get("actual") else None)
+        ids = ["", *options]
+        material = st.selectbox("Solicitud de Materiales relacionada", ids, index=ids.index(linked),
+                                format_func=lambda i: options.get(i, "Sin vincular"),
+                                help="Si hay una solicitud por la misma jornada, vinculala para que el informe no la cuente dos veces.")
+        if st.form_submit_button("Guardar jornada"):
+            fields = dict(title=title, start=datetime.combine(start_date, start_time, TZ).isoformat(),
+                          end=datetime.combine(end_date, end_time, TZ).isoformat(), mode=mode,
+                          location=location, location_shared=share_location, owner=owner, agenda=agenda,
+                          state=state, actual=actual.isoformat() if actual else "", material_id=material)
+            attempt(lambda: repo.save_shoot(rev, fields, ident))
+
+
 def report_sections(data):
     auto = data["auto"]
     sections = [
@@ -347,6 +538,9 @@ def report_sections(data):
         ("Datos faltantes y criterios", auto["missing"] +
          ([f'{auto["undated_campaigns"]} campaña(s) sin período verificable.'] if auto["undated_campaigns"] else [])),
         ("Períodos anteriores disponibles", auto["previous"]),
+        ("Jornadas del calendario (automático)", [
+            f'{s["label"]} · {s["state"]} · Prevista: {s["planned"] or "fuera del mes"}'
+            f' · Real: {s["real"] or "sin realización registrada en el mes"}' for s in auto.get("shoots", [])]),
     ])
     return [(label, lines) for label, lines in sections if lines]
 
@@ -427,7 +621,7 @@ def report_view(repo, sources=None):
             cols = sources(period)
             saved_periods = [{"mes": p} for p, (_, r) in reports.items() if r["closed"]]
             cols["previous"].extend(saved_periods)
-            snapshot = report_snapshot(period, repo.pieces(), repo.settings()[1], **cols)
+            snapshot = report_snapshot(period, repo.pieces(), repo.settings()[1], shoots=repo.shoots(), **cols)
             repo.save_report(period, rev, "regenerate", auto=snapshot)
         if st.button("Regenerar datos automáticos" if record["draft"] else "Generar borrador", key="generate_"+key):
             attempt(generate)

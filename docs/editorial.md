@@ -22,6 +22,20 @@ El aviso es interno y queda a criterio del equipo cuándo compartir.
 
 ## Datos y seguridad
 
+- Una pantalla: Calendario (cliente) o Contenidos (equipo) reúne estrategia y
+  agenda por día. Plan de trabajo enlaza a esa misma pantalla donde corresponde;
+  Aprobaciones conserva el filtro de pendientes. La estrategia es una ficha
+  mensual breve con foco por semana/canal. Guardar no comparte. Una edición mantiene la
+  versión compartida anterior; responsables e insumos internos nunca se entregan
+  al cliente. Las piezas pueden vincularse al mes sin saltarse la aprobación editorial.
+- Jornada es un evento, no una publicación. Puede pasar de propuesta a
+  confirmada, reprogramada o realizada. Solo realizada requiere fecha real;
+  actualizar no reemplaza lo ya compartido hasta compartir la versión actual.
+  La locación es interna salvo selección explícita. Usar la agenda compartible
+  solo para información apta para el cliente. El evento puede enlazarse a la
+  solicitud existente de Materiales sin mover ni copiar archivos; el informe
+  usa ese vínculo para evitar duplicar la misma jornada.
+
 - Los metadatos y archivos se guardan en tablas nuevas, con lectura por cuenta.
   La tabla de archivos es privada: nunca se crea un objeto público ni se sirve
   una URL de medios genérica de Streamlit. La previsualización carga el archivo
@@ -62,11 +76,14 @@ El aviso es interno y queda a criterio del equipo cuándo compartir.
 3. Instalar `requirements.txt`, desplegar solamente en staging y habilitar la
    bandera. Probar aprobaciones, aislamiento, PDF y carga de videos; validar
    tamaños representativos ya que la previsualización transporta hasta 25 MB.
-4. Antes de habilitarlo para clientes reales, inventariar el calendario anterior,
-   confirmar qué piezas hay que volver a compartir y validar con el equipo.
-   Cada cuenta editorial está aislada; la activación de los menús es global
-   para la instancia, no por cliente. No hay migración masiva implícita.
-5. Para deshabilitar, quitar la bandera y reiniciar. No borrar las tablas ni
+4. Para un piloto limitado, fijar `AM_HUB_EDITORIAL_CLIENTS` al nombre exacto
+   de la cuenta del portal (usar `|` para separar cuentas explícitas).
+   Si falta la variable, la bandera habilita todas; con valor vacío no habilita
+   ninguna. Usar una cuenta ficticia para staging y validar que una segunda
+   quede en la experiencia anterior. Antes de habilitar Méndez, revisar
+   su calendario anterior y confirmar qué piezas se deben volver a compartir.
+   No hay migración masiva implícita ni se cambian asignaciones o permisos.
+5. Para deshabilitar, quitar la bandera (o vaciar la lista) y reiniciar. No borrar las tablas ni
    perder las versiones nuevas: no se muestran con la bandera desactivada.
    En instalaciones con una base externa la app no ejecuta DDL al arrancar.
 
@@ -76,5 +93,31 @@ El aviso es interno y queda a criterio del equipo cuándo compartir.
   conflictos y cambios de versión, fechas, publicación, cuotas y reportes.
 - Con Playwright y Chrome instalados: `python scripts/editorial_local_smoke.py`.
   Levanta el entrypoint real sobre loopback con dos clientes ficticios,
-  verifica login, adjunto privado, acciones de aprobación, ancho móvil,
-  publicación explícita del informe y descarga PDF. No usa cuentas externas.
+  verifica login, llegada desde Plan de trabajo, estrategia, jornada, adjunto
+  privado, aprobación, exclusión de otra cuenta, ancho móvil y descarga PDF.
+  No usa cuentas externas. SQLite no verifica el DDL, RLS, permisos de PostgreSQL
+  ni el comportamiento con archivos grandes: son condiciones de salida de staging.
+
+## Pendientes del contrato (no implementados)
+
+- **Cláusulas 6.1–6.5 y 7.1–7.4:** registrar referente autorizado y distinguir
+  validación técnica de aprobación editorial. Registrar pedidos escritos de
+  insumos/accesos, fecha, evidencia, respuesta, bloqueo y reprogramación vinculada
+  a las piezas. Usar permisos delegados; no almacenar contraseñas. El reloj de
+  siete días no resuelve por sí solo demoras ni urgencias.
+- **Anexo I, alcance editorial:** congelar el calendario mensual aprobado por
+  ambas partes como base. Medir el margen acumulado de hasta 20% sobre piezas
+  principales, sin contar adaptaciones; no absorber cambios sustanciales,
+  urgencias o mayor complejidad automáticamente. Registrar adicionales autorizados
+  y arrastres al siguiente mes cuando sean imputables a AM. No aplicar redondeos
+  ni aprobar cantidades sin criterio acordado.
+- **Anexo I, seguimiento y entregables:** calendarizar reunión mensual y enlazar
+  la minuta ya disponible en Plan de trabajo. Definir flujos de revisión,
+  evidencia y entrega para circulares y Novedades web; documentar métricas por canal.
+  La producción presencial puede ser media jornada de 3–4 h cuando haga falta,
+  o concentrarse cada dos/tres meses. La agenda no promete una jornada mensual.
+- **Cláusulas 8.6 y 11:** preparar exportación verificada por cuenta y checklist
+  de salida en 10 días corridos: archivos fuente abonados, devolución de activos
+  y permisos, entrega de datos de AM Hub y retiro de accesos. Acordar inventario,
+  documentación administrativa, retención, eliminación, copias y manejo de datos;
+  no remitir datos confidenciales a IA o terceros sin autorización escrita.
