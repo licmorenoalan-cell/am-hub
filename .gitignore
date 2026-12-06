@@ -9,3 +9,4 @@ __pycache__/
 app_backup_pre_*.py
 app.py.save
 backups_locales/
+.editorial-local.sqlite3

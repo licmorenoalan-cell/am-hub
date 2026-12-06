@@ -43,6 +43,7 @@ from am_hub_core import (
     validar_identificador_sql,
 )
 from am_hub_i18n import LANGUAGES, normalize_language, translate
+from am_hub_editorial_ui import editorial_enabled, open_editorial, calendar_view, report_view, EditorialUnavailable
 from am_hub_auth import crear_token_sesion, validar_token_sesion
 from am_hub_tax_calendar import announce_release
 from am_hub_verified_iva import (eligible as iva_legacy_eligible,
@@ -132,7 +133,7 @@ AUTH_RENEW_BEFORE_DAYS = 7
 AUTH_COOKIE_MANAGER = stx.CookieManager(key="am_hub_cookie_manager")
 
 BASE_DIR = Path(__file__).parent
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = Path(os.environ["AM_HUB_DATA_DIR"]) if os.environ.get("AM_HUB_DATA_DIR") else BASE_DIR / "data"
 ASSETS_DIR = BASE_DIR / "assets"
 
 CLIENTES_PATH = DATA_DIR / "clientes.csv"
@@ -3975,6 +3976,9 @@ def render_inicio_cliente(cliente, contenidos, materiales, campanias, reportes):
 
 
 def render_contenidos_equipo(cliente):
+    if editorial_enabled():
+        render_editorial_module(cliente)
+        return
     header("Contenidos", f"Planificación digital | {cliente}")
 
     contenidos_all = read_csv(
@@ -4442,6 +4446,9 @@ def render_contenidos_admin():
 
 
 def render_calendario(cliente, contenidos):
+    if editorial_enabled():
+        render_editorial_module(cliente)
+        return
     header("Calendario de contenidos", f"Planificación mensual | {cliente}")
 
     df = filter_cliente(contenidos, cliente)
@@ -4578,6 +4585,9 @@ def render_calendario(cliente, contenidos):
 
 
 def render_aprobaciones(cliente, contenidos):
+    if editorial_enabled():
+        render_editorial_module(cliente, "approvals")
+        return
     header("Aprobaciones", f"Revisión de contenidos y copies | {cliente}")
 
     df = filter_cliente(contenidos, cliente)
@@ -5193,6 +5203,14 @@ def render_campanias(cliente, campanias):
 def render_reportes(cliente, reportes=None):
     import base64
 
+    if editorial_enabled():
+        render_editorial_module(cliente, "reports")
+        # No expose legacy drafts: only reports marked available in the old workflow.
+        reportes = load_reportes(cliente) if reportes is None else filter_cliente(reportes, cliente)
+        reportes = reportes[reportes["estado"].str.strip().str.casefold().isin(["disponible", "compartido"])]
+        if reportes.empty:
+            return
+        st.divider()
     header("Reportería", f"Resultados mensuales y documentos | {cliente}")
 
     if reportes is None:
@@ -6525,7 +6543,8 @@ def render_inicio_cliente_ejecutivo(cliente):
     ]
 
     objetivos = read_csv_cliente(OBJETIVOS_PATH, columnas_objetivos, cliente)
-    contenidos = read_csv_cliente(CONTENIDOS_PATH, columnas_contenidos, cliente)
+    contenidos = (None if editorial_enabled() else
+                  read_csv_cliente(CONTENIDOS_PATH, columnas_contenidos, cliente))
     materiales = read_csv_cliente(MATERIALES_PATH, columnas_materiales, cliente)
 
     if objetivos is None or objetivos.empty:
@@ -6571,7 +6590,14 @@ def render_inicio_cliente_ejecutivo(cliente):
         avance_promedio = int(objetivos["avance"].mean())
 
     aprobaciones_pendientes = 0
-    if not contenidos.empty and "estado" in contenidos.columns:
+    if editorial_enabled() and servicios.get("digital"):
+        try:
+            repo = editorial_repo(cliente)
+            if repo:
+                aprobaciones_pendientes = sum(p["review_open"] for p in repo.pieces())
+        except EditorialUnavailable:
+            st.caption("Calendario editorial no instalado.")
+    elif not contenidos.empty and "estado" in contenidos.columns:
         aprobaciones_pendientes = len(
             contenidos[
                 contenidos["estado"].astype(str).str.lower().isin(
@@ -11087,7 +11113,62 @@ def columnas_reportes_completas():
     ]
 
 
+def editorial_repo(cliente):
+    if st.session_state.get("role") == "cliente":
+        allowed = [st.session_state.get("cliente", "")]
+    else:
+        allowed = clientes_visibles_para_usuario()
+    return open_editorial(cliente, st.session_state.get("username", ""),
+                          st.session_state.get("role", ""), allowed,
+                          get_postgres_engine() if usar_postgres() else None)
+
+
+def editoriales_fuentes(cliente, periodo):
+    def rows(df):
+        return df.fillna("").to_dict("records")
+    milestones = [r for r in rows(cargar_objetivos(cliente))
+                  if any(term in str(r.get("servicio", "")).casefold()
+                         for term in ("digital", "marketing", "contenido"))]
+    sources = rows(read_csv_cliente(CAMPANIAS_PATH, ["id", "cliente", "campania", "estado", "mes"], cliente))
+    recordings = rows(read_csv_cliente(
+        MATERIALES_PATH, columnas_materiales_completas() + ["fecha_entrega"], cliente))
+    recordings = [r for r in recordings if "grabaci" in str(r.get("solicitud", "")).casefold()]
+    return dict(legacy=rows(load_contenidos(cliente)), campaigns=sources, milestones=milestones,
+                recordings=recordings, previous=rows(load_reportes(cliente)))
+
+
+def render_editorial_module(cliente, mode="calendar"):
+    try:
+        repo = editorial_repo(cliente)
+        if repo:
+            if mode == "reports":
+                report_view(repo, lambda periodo: editoriales_fuentes(cliente, periodo))
+            else:
+                calendar_view(repo, review_only=mode == "approvals", legacy=lambda: load_contenidos(cliente))
+    except EditorialUnavailable:
+        st.info("El módulo editorial necesita la migración de datos antes de habilitarse.")
+
+
 def render_reportes_gestion(cliente_fijo="", modo="admin"):
+    import base64
+
+    if editorial_enabled():
+        if not cliente_fijo:
+            clientes = clientes_visibles_para_usuario()
+            if not clientes:
+                st.info("No hay clientes disponibles.")
+                return
+            cliente_fijo = st.selectbox("Cliente", clientes, key="editorial_reports_customer")
+        nuevo, anterior = st.tabs(["Informes mensuales", "Carga de PDF anterior"])
+        with nuevo:
+            render_editorial_module(cliente_fijo, "reports")
+        with anterior:
+            render_reportes_gestion_legacy(cliente_fijo, "equipo")
+        return
+    render_reportes_gestion_legacy(cliente_fijo, modo)
+
+
+def render_reportes_gestion_legacy(cliente_fijo="", modo="admin"):
     import base64
 
     role = st.session_state.get("role", "")
@@ -19593,9 +19674,9 @@ def main():
         elif menu == "Cuenta corriente":
             render_cuenta_corriente_cliente(cliente)
         elif menu == "Calendario":
-            render_calendario(cliente, load_contenidos(cliente))
+            render_calendario(cliente, None if editorial_enabled() else load_contenidos(cliente))
         elif menu == "Aprobaciones":
-            render_aprobaciones(cliente, load_contenidos(cliente))
+            render_aprobaciones(cliente, None if editorial_enabled() else load_contenidos(cliente))
         elif menu == "Materiales":
             render_materiales(cliente, load_materiales(cliente))
         elif menu == "Campañas":
