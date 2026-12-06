@@ -14,7 +14,7 @@ PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4
 
 def test_tracking_week_separates_undated_and_retains_finalized_history():
     from am_hub_editorial_tracking import tracking_groups
-    from am_hub_editorial_ui import tracking_date
+    from am_hub_editorial_workspace import tracking_date
     rows = [
         dict(due="2026-12-07", state="Pendiente"),
         dict(due="2026-12-13", state="Finalizada"),
@@ -150,7 +150,7 @@ def test_dates_quota_and_missing_states(accounts):
 
 
 def test_regeneration_sharing_metrics_and_pdf(accounts, tmp_path):
-    from am_hub_editorial_ui import render_pdf
+    from am_hub_editorial_workspace import render_pdf
     staff, client, other = accounts
     staff.save_piece(fields("BORRADOR SECRETO", datetime(2026, 12, 16, 10, tzinfo=TZ)))
     legacy = [{"id": "x", "tema": "Histórica", "fecha": "2026-12-01", "estado": "Publicado"}]
@@ -246,7 +246,7 @@ def test_jornada_plan_real_and_material_dedup(accounts, monkeypatch):
 
 
 def test_editorial_account_allowlist(monkeypatch):
-    from am_hub_editorial_ui import editorial_enabled
+    from am_hub_editorial_workspace import editorial_enabled
     monkeypatch.setenv("AM_HUB_EDITORIAL_V2", "1")
     monkeypatch.setenv("AM_HUB_EDITORIAL_CLIENTS", " Me\u0301ndez ")
     assert editorial_enabled("Méndez")
