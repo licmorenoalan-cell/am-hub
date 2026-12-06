@@ -79,7 +79,8 @@ def test_progress_counts_current_approval_and_real_publication_in_argentina(tmp_
     assert counts(staff.pieces())["approved"] == counts(client.pieces())["approved"] == 0
     assert not client.pieces()[0]["review_open"]
 
-    piece = dict(approved[0], state="Publicado", published_at="2027-01-01T01:59:00+00:00")
+    piece = dict(next(p for p in approved if p["id"] == ident), state="Publicado",
+                 published_at="2027-01-01T01:59:00+00:00")
     periods = service_progress([piece], [goal(), goal(window="Semanal", target=3)], first, last)
     weekly = [row for row in periods if row["window"] == "Semanal"]
     assert len(weekly) == 5 and weekly[0]["partial"] and weekly[-1]["partial"]

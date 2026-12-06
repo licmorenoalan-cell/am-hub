@@ -12,6 +12,23 @@ from am_hub_editorial import (
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR3sAAAAASUVORK5CYII=")
 
 
+def test_tracking_week_separates_undated_and_retains_finalized_history():
+    from am_hub_editorial_tracking import tracking_groups
+    from am_hub_editorial_ui import tracking_date
+    rows = [
+        dict(due="2026-12-07", state="Pendiente"),
+        dict(due="2026-12-13", state="Finalizada"),
+        dict(due="2026-12-14", state="Pendiente"),
+        dict(due="", state="En curso"),
+        dict(due="", state="Finalizada"),
+    ]
+    groups = dict(tracking_groups(rows, (date(2026, 12, 7), date(2026, 12, 13))))
+    assert list(groups.values()) == [rows[:2], rows[3:4], rows[4:]]
+    assert dict(tracking_groups(rows, None))["Con vencimiento"] == rows[:3]
+    assert tracking_date(rows[0], date(2026, 12, 8))[0].endswith("Vencida")
+    assert tracking_date(rows[1], date(2026, 12, 14))[0] == "13/12/2026"
+
+
 @pytest.fixture
 def accounts(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'test.db'}")

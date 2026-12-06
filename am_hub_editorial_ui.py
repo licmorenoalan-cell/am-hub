@@ -7,6 +7,7 @@ import io
 import logging
 import os
 import unicodedata
+from copy import deepcopy
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
@@ -21,10 +22,10 @@ from am_hub_editorial import (
 )
 from am_hub_editorial_tracking import (
     TYPES as TRACK_TYPES, STATES as TRACK_STATES, OWNERS as TRACK_OWNERS, MAX_INSUMO,
-    list_tracking, save_tracking, share_tracking, respond_tracking, tracking_asset,
+    list_tracking, save_tracking, share_tracking, respond_tracking, tracking_asset, tracking_groups,
 )
 from am_hub_editorial_service import (
-    MODES, PERIODS, RESOURCE_TYPES, mutate_service, progress_labels, service_card, service_progress,
+    MODES, PERIODS, RESOURCE_TYPES, clean_card, mutate_service, progress_labels, service_card, service_progress,
 )
 
 LOG = logging.getLogger(__name__)
@@ -231,7 +232,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
             if section == "Estrategia":
                 strategy_view(repo, scope, pieces, this_week, repo.strategies())
             else:
-                tracking_view(repo, scope)
+                tracking_view(repo, scope, st.session_state.get("tracking_week_" + scope, (next_week, next_week + timedelta(days=6))))
             return None
     plans = repo.strategies()
     setting_rev, settings = repo.settings() if staff else (0, {})
@@ -263,6 +264,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
     lo = this_week if mode == "Esta semana" else week_start(chosen)
     hi = lo + timedelta(days=6)
     if not review_only:
+        tracking_window = None if mode == "Todas" else (lo, hi)
+        st.session_state["tracking_week_" + scope] = tracking_window
         with service_slot:
             service_view(repo, scope, lambda: pieces, lo if mode != "Todas" else this_week, service_record)
         with strategy_slot:
@@ -367,7 +370,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
         render_agenda(repo, scope, get_materials, display, visits, mode, lo, hi, staff, review_only, plans)
     if not review_only:
         with tracking_slot:
-            tracking_view(repo, scope)
+            tracking_view(repo, scope, tracking_window)
     return pieces
 
 
@@ -465,15 +468,35 @@ def service_view(repo, scope, get_pieces, week, service_record):
     shared = record.get("shared") if staff else record
     suffix = f"service_{scope}"
     label = "Servicio contratado"
+    editor_key = "service_work_" + sha256(repr((repo.access.name, repo.client)).encode()).hexdigest() if staff else ""
+    saved = staff and st.session_state.pop(editor_key + "_saved", False)
+    if saved:
+        st.session_state[suffix + "_open"] = True
+        st.session_state[suffix + "_edit"] = False
     if not st.checkbox(label, key=suffix + "_open"):
         return
     if staff:
+        work = st.session_state.get(editor_key)
+        if saved:
+            st.success("Borrador guardado. El cliente todavía no ve estos cambios.")
+        pending = bool(work and (work["card"] != work["initial"] or work["row"] is not None))
         if not shared:
             st.caption("Ficha interna. El cliente no la ve hasta que la compartas.")
         elif any(draft.get(k) != v for k, v in shared.items()):
             st.caption("Hay cambios de borrador. El cliente sigue viendo la versión compartida.")
         if st.checkbox("Editar ficha de servicio", key=suffix + "_edit"):
-            service_editor(repo, rev, draft or {}, bool(shared), suffix)
+            service_editor(repo, rev, draft or {}, editor_key)
+            return
+        if pending:
+            st.info("Tenés cambios sin guardar. Volvé a abrir el editor para retomarlos.")
+        elif draft and (not shared or any(draft.get(k) != v for k, v in shared.items())):
+            st.caption("Compartir muestra el borrador guardado. Las notas privadas no se incluyen y no se envían avisos.")
+            if st.button("Compartir con el cliente", key=suffix + "_share"):
+                attempt(lambda: mutate_service(repo, rev, "share"))
+        if shared:
+            with st.expander("Visibilidad en el portal"):
+                if st.button("Retirar ficha del portal", key=suffix + "_hide"):
+                    attempt(lambda: mutate_service(repo, rev, "hide"))
     if staff and shared and draft and any(draft.get(k) != v for k, v in shared.items()):
         view = st.radio("Versión de la ficha", ("Compartida", "Borrador interno"), horizontal=True,
                         key=suffix + "_view")
@@ -533,61 +556,151 @@ def service_line(row):
     return f'{row["label"]} · {row["channel"]} · {lo}–{hi} · {reference} · {approved} · {published} · {scheduled}{detail}'
 
 
-def service_editor(repo, rev, draft, shared, key):
-    def save(card):
-        mutate_service(repo, rev, "save", card)
-    with st.form(f"{key}_text_{rev}"):
-        cols = (("description", "Descripción breve", 220), ("included", "Qué incluye", 1800),
-                ("excluded", "Qué no incluye", 1800), ("notes", "Observaciones compartibles", 1800),
-                ("internal", "Observaciones internas", 1800))
-        edited = {k: st.text_area(label, draft.get(k, ""), max_chars=limit) for k, label, limit in cols}
-        if st.form_submit_button("Guardar borrador de ficha"):
-            attempt(lambda: save(dict(draft, **edited)))
-    if not draft:
-        return
-    for field, title in (("resources", "Enlaces y recursos"), ("goals", "Metas y vigencia")):
-        if not st.checkbox(title, key=f"{key}_{field}_open"):
-            continue
-        items = draft[field]
-        index = st.selectbox(f"Editar {title.lower()}", [None, *range(len(items))],
-                             format_func=lambda i: items[i]["label"] if i is not None else "Agregar",
-                             key=f"{key}_{field}_selected_{rev}")
-        current = items[index] if index is not None else {}
-        with st.form(f"{key}_{field}_{rev}_{index}"):
-            label = st.text_input("Nombre visible", current.get("label", ""), max_chars=100)
-            if field == "resources":
-                kind = st.selectbox("Tipo de recurso", RESOURCE_TYPES,
-                                    index=RESOURCE_TYPES.index(current.get("kind", RESOURCE_TYPES[0])))
-                url = st.text_input("Enlace HTTPS con sus permisos de origen", current.get("url", ""), max_chars=2048)
-                new = dict(label=label, kind=kind, url=url)
+def service_editor(repo, rev, draft, key):
+    state = st.session_state
+    previous = state.get(key)
+    if previous is None or (previous["rev"] != rev and previous["row"] is None
+                            and previous["card"] == previous["initial"]):
+        initial = dict({"description": "", "included": "", "excluded": "", "notes": "",
+                        "internal": "", "goals": [], "resources": []}, **draft)
+        counter = state[key + "_counter"] = state.get(key + "_counter", 0) + 1
+        state[key] = dict(rev=rev, initial=deepcopy(initial), card=deepcopy(initial), row=None, serial=0,
+                          prefix=f"{key}_widgets_{counter}")
+    work = state[key]
+    card, row = work["card"], work["row"]
+    if card != work["initial"] or row is not None:
+        st.caption("Cambios de esta sesión sin publicar.")
+    if work["rev"] != rev:
+        st.warning("La ficha guardada cambió en otra sesión. Podés revisar o copiar lo que escribiste antes de recargar.")
+        with st.expander("Recuperar la versión guardada"):
+            if st.button("Descartar esta edición y recargar", key=key + "_reload"):
+                state.pop(key)
+                st.rerun()
+
+    def bind(widget, model, field, label, default, *, prefix=work["prefix"], decode=lambda v: v,
+             encode=lambda v: v, **options):
+        # Keep an independent copy: Streamlit removes widget keys when a view is hidden.
+        widget_key = f"{prefix}_{field}"
+        if widget_key not in state:
+            state[widget_key] = decode(model.get(field, default))
+        def remember():
+            model[field] = encode(state[widget_key])
+        return widget(label, key=widget_key, on_change=remember, **options)
+
+    card_title("1. Resumen")
+    bind(st.text_area, card, "description", "¿Qué contrató el cliente?", "", max_chars=220,
+         placeholder="Ejemplo: Planificación, producción y gestión de contenidos.")
+    bind(st.text_area, card, "included", "Qué incluye", "", max_chars=1800,
+         placeholder="Escribí los puntos principales del servicio.")
+    with st.expander("Exclusiones y observaciones"):
+        bind(st.text_area, card, "excluded", "Qué no incluye", "", max_chars=1800)
+        bind(st.text_area, card, "notes", "Observaciones para el cliente", "", max_chars=1800)
+        bind(st.text_area, card, "internal", "Notas privadas del equipo", "", max_chars=1800,
+             help="Nunca se incluyen en la ficha compartida.")
+
+    def edit(field, index):
+        empty = (dict(label="", channel=CHANNELS[0], formats=["Feed"], window=PERIODS[0], mode=MODES[0],
+                      target=1, start=now().date().isoformat(), end="", note="")
+                 if field == "goals" else dict(label="", kind="Otro recurso", url=""))
+        work["serial"] += 1
+        work["row"] = dict(field=field, index=index, values=deepcopy(card[field][index]) if index is not None else empty)
+
+    def candidate():
+        updated = deepcopy(card)
+        if row:
+            field, index = row["field"], row["index"]
+            value = deepcopy(row["values"])
+            if field == "goals" and not value["label"].strip():
+                value["label"] = " / ".join(value["formats"]) or "Referencia"
+            if index is None:
+                updated[field].append(value)
             else:
-                def option(label, key, values):
-                    return st.selectbox(label, values, index=values.index(current.get(key, values[0])))
-                channel = option("Canal", "channel", CHANNELS)
-                formats = st.multiselect("Formatos incluidos", FORMATS, default=current.get("formats", []))
-                window = option("Frecuencia", "window", PERIODS)
-                mode = option("Tipo de meta", "mode", MODES)
-                target = st.number_input("Cantidad (se ignora en Sin meta)", 1, 999, current.get("target") or 1)
-                start = st.date_input("Vigente desde", date.fromisoformat(current["start"]) if current else now().date())
-                end = st.date_input("Vigente hasta (opcional)", date.fromisoformat(current["end"]) if current.get("end") else None)
-                note = st.text_input("Condición o referencia", current.get("note", ""), max_chars=240)
-                new = dict(label=label, channel=channel, formats=formats, window=window, mode=mode,
-                           target=target, start=start.isoformat() if start else "", end=end.isoformat() if end else "",
-                           note=note)
-            if st.form_submit_button("Guardar recurso" if field == "resources" else "Guardar meta"):
-                updated = list(items)
-                if index is None:
-                    updated.append(new)
+                updated[field][index] = value
+        return updated
+
+    def stage_row():
+        updated = candidate()
+        # Validate this entry independently; the summary may not have been filled yet.
+        clean = clean_card(dict(updated, description="Validación de la fila"))
+        card[row["field"]] = clean[row["field"]]
+        work["row"] = None
+        st.rerun()
+
+    for field, section, noun in (("goals", "2. Metas", "meta"), ("resources", "3. Enlaces de marca", "enlace")):
+        card_title(section)
+        for i, item in enumerate(card[field]):
+            with st.container(border=True):
+                if field == "goals":
+                    unit = "semana" if item["window"] == "Semanal" else "mes"
+                    amount = (f'{item["target"]} por {unit}' if item.get("target") else "Sin meta numérica")
+                    if item["mode"] == "Hasta":
+                        amount = "Hasta " + amount
+                    elif item["mode"] == "Condicional":
+                        amount += " · Sujeta a condición"
+                    line = f'{item["channel"]} · {item["label"]} · {amount}'
                 else:
-                    updated[index] = new
-                attempt(lambda: save(dict(draft, **{field: updated})))
-            if index is not None and st.form_submit_button("Quitar del borrador"):
-                attempt(lambda: save(dict(draft, **{field: [v for i, v in enumerate(items) if i != index]})))
-    st.caption("Compartir publica solo el alcance, los enlaces, las metas y las observaciones compartibles. No envía avisos.")
-    if st.button("Compartir ficha guardada con el cliente", key=key + "_share"):
-        attempt(lambda: mutate_service(repo, rev, "share"))
-    if shared and st.button("Retirar ficha del portal", key=key + "_hide"):
-        attempt(lambda: mutate_service(repo, rev, "hide"))
+                    line = item["label"]
+                safe_line(line)
+                st.button(f"Editar {noun}: {item['label']}", key=f"{key}_{field}_edit_{i}",
+                          disabled=row is not None, on_click=edit, args=(field, i))
+        if not row or row["field"] != field:
+            st.button("Agregar meta" if field == "goals" else "Agregar enlace", key=f"{key}_{field}_add",
+                      disabled=row is not None, on_click=edit, args=(field, None))
+            continue
+        with st.container(border=True):
+            v, i = row["values"], row["index"]
+            rp = f'{work["prefix"]}_row_{work["serial"]}'
+            st.markdown("**" + ("Nueva" if field == "goals" else "Nuevo") + f" {noun}**"
+                        if i is None else f"**Editar {noun}**")
+            def entry(widget, field, label, default, **options):
+                return bind(widget, v, field, label, default, prefix=rp, **options)
+            if field == "goals":
+                entry(st.selectbox, "channel", "Canal", CHANNELS[0], options=CHANNELS)
+                entry(st.multiselect, "formats", "Formato", [], options=FORMATS)
+                entry(st.selectbox, "window", "Frecuencia", PERIODS[0], options=PERIODS)
+                if v["mode"] != "Sin meta":
+                    entry(st.number_input, "target", "Cantidad", 1, min_value=1, max_value=999,
+                          decode=lambda n: n or 1)
+                with st.expander("Vigencia y excepciones", expanded=v["mode"] != "Fija"):
+                    entry(st.selectbox, "mode", "Tipo de meta", MODES[0], options=MODES)
+                    if v["mode"] != "Fija" or v["note"] or v["channel"] == "Facebook":
+                        entry(st.text_input, "note", "Condición o referencia", "", max_chars=240)
+                    entry(st.text_input, "label", "Nombre personalizado (opcional)", "", max_chars=100)
+                    for field_name, label in (("start", "Vigente desde"), ("end", "Vigente hasta (opcional)")):
+                        entry(st.date_input, field_name, label, "", decode=lambda d: date.fromisoformat(d) if d else None,
+                              encode=lambda d: d.isoformat() if d else "")
+            else:
+                entry(st.text_input, "label", "Nombre del enlace", "", max_chars=100, placeholder="Ejemplo: Guía de marca")
+                entry(st.text_input, "url", "Enlace HTTPS", "", max_chars=2048, placeholder="https://…")
+                with st.expander("Tipo de recurso (opcional)"):
+                    entry(st.selectbox, "kind", "Tipo de recurso", "Otro recurso", options=RESOURCE_TYPES)
+            if st.button("Listo", key=rp + "_apply"):
+                attempt(stage_row, rerun=False)
+            if st.button("Cancelar edición de esta fila", key=rp + "_cancel"):
+                work["row"] = None
+                st.rerun()
+            if i is not None and st.button(f"Quitar {noun} del borrador", key=rp + "_remove"):
+                card[field].pop(i)
+                work["row"] = None
+                st.rerun()
+
+    def save():
+        try:
+            mutate_service(repo, work["rev"], "save", candidate())
+        except (ValueError, PermissionError) as exc:
+            state[key + "_error"] = str(exc)
+        except SQLAlchemyError as exc:
+            LOG.warning("Service draft storage failure: %s", type(exc).__name__)
+            state[key + "_error"] = "No se pudo guardar el borrador. Probá de nuevo."
+        else:
+            state.pop(key)
+            state[key + "_saved"] = True
+
+    st.caption("Guardar no comparte la ficha. Si estás editando una meta o un enlace, también se guarda.")
+    error = state.pop(key + "_error", None)
+    if error:
+        st.error(error)
+    st.button("Guardar borrador", key=key + "_save", type="primary", disabled=work["rev"] != rev, on_click=save)
 
 
 def card_title(value):
@@ -617,7 +730,7 @@ def card_meta(kind, state, *details, title=None):
     st.markdown(f'<div>{heading}<div class="am-ed-meta">{chips}{info}</div></div>', unsafe_allow_html=True)
 
 
-def tracking_view(repo, scope):
+def tracking_view(repo, scope, window):
     staff = repo.access.role == "staff"
     rows = list_tracking(repo)
     if not staff and not rows:
@@ -631,9 +744,13 @@ def tracking_view(repo, scope):
     if saved:
         st.session_state["track_open_"+scope] = True
         st.session_state["track_new_"+scope] = False
-        st.session_state["track_item_"+scope] = saved
+        st.session_state["track_detail_"+scope] = saved
     if not st.checkbox(label, key="track_open_"+scope):
         return
+    if window:
+        st.caption(f"Semana del {window[0]:%d/%m} al {window[1]:%d/%m}. Cambiá la semana desde Calendario.")
+    else:
+        st.caption("Todas las fechas.")
     if staff:
         st.caption("Este seguimiento es independiente de Tareas internas. Solo se ve en el portal después de compartirlo.")
         if st.checkbox("Nuevo seguimiento", key="track_new_"+scope):
@@ -641,17 +758,51 @@ def tracking_view(repo, scope):
     if not rows:
         st.caption("Todavía no hay seguimientos.")
         return
-    choices = {r["id"]: r for r in rows}
-    item = st.selectbox("Seguimiento", list(choices), format_func=lambda i: choices[i]["title"], key="track_item_"+scope)
-    row = choices[item]
+    groups = tracking_groups(rows, window)
+    shown = {r["id"] for _, group in groups for r in group}
+    just_saved = [r for r in rows if r["id"] == saved and r["id"] not in shown]
+    if just_saved:
+        groups.insert(0, ("Actualizada fuera de la semana", just_saved))
+    if not groups:
+        st.caption("No hay seguimientos para esta semana. Elegí Todas en el calendario para ver los demás.")
+    for title, group in groups:
+        if title:
+            st.markdown(f"**{title}**")
+        for row in group:
+            tracking_card(repo, scope, row, staff)
+
+
+def tracking_card(repo, scope, row, staff):
+    item = row["id"]
     key = f"track_{scope}_{item}_{row['revision']}"
+    editing_key = "track_edit_"+scope
+    details_key = "track_detail_"+scope
+    editing = staff and st.session_state.get(editing_key) == item
+    answering = not staff and row["owner"] == "Cliente" and row["request_text"] and not row["received"]
     with st.container(border=True):
+        date_label, bg, fg = tracking_date(row, now().date())
         card_meta(row["type"], row["state"], title=row["title"])
-        st.caption(("Avance no informado" if row["progress"] is None else f"Avance informado por AM: {row['progress']} %")
-                   + (f" · Fecha: {date.fromisoformat(row['due']):%d/%m/%Y}" if row["due"] else "")
-                   + f" · Actualizado: {datetime.fromisoformat(row['updated']):%d/%m %H:%M}")
+        st.markdown(f'<span class="am-ed-chip" style="background:{bg};color:{fg}">{html.escape(date_label)}</span>',
+                    unsafe_allow_html=True)
+        if row["progress"] is not None:
+            st.caption(f"Avance informado por AM: {row['progress']} %")
+        if staff and not row["shared_current"]:
+            st.caption("Cambios no compartidos")
         st.caption("Próxima acción: " + ("AM · insumo recibido" if row["received"] and row["owner"] == "Cliente"
                                          else row["owner"]))
+        if staff and st.button("Cerrar edición" if editing else "Editar", key=key+"_edit"):
+            st.session_state[editing_key] = None if editing else item
+            st.rerun()
+        if editing:
+            tracking_editor(repo, scope, row)
+            return
+        if st.button("Cerrar detalle" if st.session_state.get(details_key) == item else
+                     "Aportar insumo" if answering else "Ver detalle", key=key+"_details"):
+            st.session_state[details_key] = None if st.session_state.get(details_key) == item else item
+            st.rerun()
+        if st.session_state.get(details_key) != item:
+            return
+        st.caption(f"Actualizado: {datetime.fromisoformat(row['updated']):%d/%m %H:%M}")
         if row["step"]:
             safe_line(row["step"])
         if row["type"] == "Extraordinaria":
@@ -664,9 +815,7 @@ def tracking_view(repo, scope):
             if row["shared_current"] and row["received"] and row["request_text"] and st.button(
                     "Volver a solicitar insumo", key=key+"_reopen"):
                 attempt(lambda: share_tracking(repo, item, row["revision"], reopen=True))
-            if st.checkbox("Editar seguimiento", key=key+"_edit"):
-                tracking_editor(repo, scope, row)
-        elif row["owner"] == "Cliente" and row["request_text"] and not row["received"]:
+        elif answering:
             with st.form(key+"_respond"):
                 note = st.text_area("Observación para AM", max_chars=2000)
                 url = st.text_input("Enlace HTTPS", max_chars=2048)
@@ -705,19 +854,36 @@ def tracking_editor(repo, scope, row=None):
         title = st.text_input("Título del seguimiento", value=data.get("title", ""), max_chars=160)
         kind = pick("Tipo de seguimiento", TRACK_TYPES, "type")
         state = pick("Estado del seguimiento", TRACK_STATES, "state")
-        progress = st.number_input("Avance informado (%)", min_value=0, max_value=100, value=data.get("progress"),
-                                   step=1, help="Dejalo vacío si no hay un avance medido.")
+        due = st.date_input("Vencimiento", value=date.fromisoformat(data["due"]) if data.get("due") else None)
         step = st.text_area("Próximo paso", value=data.get("step", ""), max_chars=500)
-        owner = pick("Quién tiene la próxima acción", TRACK_OWNERS, "owner")
-        due = st.date_input("Fecha del seguimiento", value=date.fromisoformat(data["due"]) if data.get("due") else None)
-        request = st.text_area("Insumo a pedir al cliente", value=data.get("request_text", ""), max_chars=1000)
+        with st.expander("Avance e insumos", expanded=bool(data.get("request_text"))):
+            progress = st.number_input("Avance informado (%)", min_value=0, max_value=100, value=data.get("progress"),
+                                       step=1, help="Dejalo vacío si no hay un avance medido.")
+            owner = pick("Quién tiene la próxima acción", TRACK_OWNERS, "owner")
+            request = st.text_area("Insumo a pedir al cliente", value=data.get("request_text", ""), max_chars=1000)
         if st.form_submit_button("Guardar seguimiento"):
             def save():
                 ident = save_tracking(repo, title, kind, state, progress, step, owner,
                                       due.isoformat() if due else None, request, data.get("id"),
                                       data.get("revision", 0))
                 st.session_state["track_saved_"+scope] = ident
+                st.session_state["track_edit_"+scope] = None
             attempt(save)
+
+
+def tracking_date(row, today):
+    if not row["due"]:
+        return "Sin vencimiento", "#edf0f4", "#344456"
+    day = date.fromisoformat(row["due"])
+    label = f"{day:%d/%m/%Y}"
+    gap = (day - today).days
+    if row["state"] == "Finalizada":
+        return label, "#edf0f4", "#344456"
+    if gap < 0:
+        return label + " · Vencida", "#fee2e2", "#991b1b"
+    if gap <= 3:
+        return label + (" · Vence hoy" if gap == 0 else " · Próxima a vencer"), "#fef3c7", "#92400e"
+    return label, "#e1f2e9", "#17563e"
 
 
 STRATEGY_LABELS = {

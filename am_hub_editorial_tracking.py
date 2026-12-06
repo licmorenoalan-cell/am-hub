@@ -33,6 +33,20 @@ def list_tracking(repo):
     return sorted(rows, key=lambda p: (p["state"] == "Finalizada", p["due"] or "9999", p["title"]))
 
 
+def tracking_groups(rows, window):
+    """Group already-authorized snapshots by due date; never infer a deadline."""
+    groups = {"Con vencimiento" if window is None else "Vencimientos de la semana": [],
+              "Pendientes sin vencimiento": [], "Finalizadas sin vencimiento": []}
+    for row in rows:
+        if row["due"]:
+            if window is None or window[0] <= date.fromisoformat(row["due"]) <= window[1]:
+                next(iter(groups.values())).append(row)
+        else:
+            groups["Finalizadas sin vencimiento" if row["state"] == "Finalizada"
+                   else "Pendientes sin vencimiento"].append(row)
+    return [(label, group) for label, group in groups.items() if group]
+
+
 def save_tracking(repo, title, kind, state, progress, next_step, owner, due, request, ident=None, expected=0):
     repo._staff()
     title, next_step, request = (s.strip() for s in (title, next_step, request))

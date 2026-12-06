@@ -32,6 +32,9 @@ El aviso es interno y queda a criterio del equipo cuándo compartir.
   puede volver a solicitarlo sin borrar las entregas previas. Los archivos
   se recuperan por cuenta e identificador solo al preparar la descarga.
   Usa las tablas editoriales existentes; no requiere una migración adicional.
+  La lista usa la misma semana que la agenda. Los seguimientos pendientes sin
+  vencimiento se muestran aparte y **Todas** recupera las demás fechas. Cada
+  tarjeta abre su edición o historial en contexto; guardar no comparte.
 
 - Una pantalla: Calendario (cliente) o Contenidos (equipo) reúne estrategia y
   agenda por día. Plan de trabajo enlaza a esa misma pantalla donde corresponde;
@@ -142,6 +145,11 @@ el portal del cliente solo muestra la última copia compartida. Guardar no reemp
 esa copia. Las observaciones internas nunca forman parte de la copia compartida.
 Retirar la ficha no borra su borrador. Los enlaces HTTPS se abren sin pedirlos al
 servidor y mantienen los permisos del proveedor: no se publican ni se conceden accesos.
+
+El editor reúne **Resumen**, **Metas** y **Enlaces de marca**. Los cambios sin
+guardar se conservan al volver a la ficha en la misma sesión. **Listo** termina
+de editar una fila; **Guardar borrador** guarda toda la ficha. Para que el cliente
+la vea hay que usar **Compartir con el cliente**, fuera del editor.
 
 El avance usa versiones vigentes e IDs únicos. Las aprobaciones y la programación
 se imputan por fecha de agenda, las publicaciones por fecha real registrada, en
