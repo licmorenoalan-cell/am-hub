@@ -19,6 +19,10 @@ from am_hub_editorial import (
     CHANNELS, FORMATS, MAX_MEDIA, META, STATES, SHOOT_MODES, SHOOT_STATES, TZ, Access, Editorial, contract_progress,
     lead_days, month_bounds, now, planned_piece, quota_rows, report_snapshot, week_start,
 )
+from am_hub_editorial_tracking import (
+    TYPES as TRACK_TYPES, STATES as TRACK_STATES, OWNERS as TRACK_OWNERS, MAX_INSUMO,
+    list_tracking, save_tracking, share_tracking, respond_tracking, tracking_asset,
+)
 
 LOG = logging.getLogger(__name__)
 LOGO = Path(__file__).parent / "assets" / "isologo_login_limpio.png"
@@ -209,6 +213,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None):
     if not review_only:
         status_slot = st.container()
         strategy_slot = st.container()
+        tracking_slot = st.container()
     settings_slot = st.container()
     if staff:
         with settings_slot:
@@ -332,6 +337,9 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None):
                                                     "Cambios solicitados", note))
     with agenda_slot:
         render_agenda(repo, scope, get_materials, display, visits, mode, lo, hi, staff, review_only, plans)
+    if not review_only:
+        with tracking_slot:
+            tracking_view(repo, scope)
     return pieces
 
 
@@ -423,6 +431,8 @@ def card_title(value):
 
 def card_meta(kind, state, *details, title=None):
     colors = {
+        "Pendiente": ("#fff0c9", "#624100"), "En curso": ("#e6effa", "#22476b"),
+        "En revisión": ("#eee8fa", "#453462"), "Finalizada": ("#e1f2e9", "#17563e"),
         "Enviado": ("#fff0c9", "#624100"), "Cambios solicitados": ("#fce5e2", "#80271d"),
         "Aprobado": ("#e1f2e9", "#17563e"), "Publicado": ("#e1f2e9", "#17563e"),
         "Confirmada": ("#e1f2e9", "#17563e"), "Realizada": ("#e1f2e9", "#17563e"),
@@ -439,6 +449,109 @@ def card_meta(kind, state, *details, title=None):
     info = "".join(f"<span>{esc(item)}</span>" for item in details if item)
     heading = f'<h3 class="am-ed-title">{esc(title)}</h3>' if title else ""
     st.markdown(f'<div>{heading}<div class="am-ed-meta">{chips}{info}</div></div>', unsafe_allow_html=True)
+
+
+def tracking_view(repo, scope):
+    staff = repo.access.role == "staff"
+    rows = list_tracking(repo)
+    if not staff and not rows:
+        return
+    pending = sum(r["owner"] == "Cliente" and r["request_text"] and not r["received"] for r in rows)
+    active = sum(r["state"] != "Finalizada" for r in rows)
+    label = f"En curso · {active} {'seguimiento' if active == 1 else 'seguimientos'}"
+    if pending:
+        label += f" · {pending} {'pedido pendiente' if pending == 1 else 'pedidos pendientes'}"
+    saved = st.session_state.pop("track_saved_"+scope, None)
+    if saved:
+        st.session_state["track_open_"+scope] = True
+        st.session_state["track_new_"+scope] = False
+        st.session_state["track_item_"+scope] = saved
+    if not st.checkbox(label, key="track_open_"+scope):
+        return
+    if staff:
+        st.caption("Este seguimiento es independiente de Tareas internas. Solo se ve en el portal después de compartirlo.")
+        if st.checkbox("Nuevo seguimiento", key="track_new_"+scope):
+            tracking_editor(repo, scope)
+    if not rows:
+        st.caption("Todavía no hay seguimientos.")
+        return
+    choices = {r["id"]: r for r in rows}
+    item = st.selectbox("Seguimiento", list(choices), format_func=lambda i: choices[i]["title"], key="track_item_"+scope)
+    row = choices[item]
+    key = f"track_{scope}_{item}_{row['revision']}"
+    with st.container(border=True):
+        card_meta(row["type"], row["state"], title=row["title"])
+        st.caption(("Avance no informado" if row["progress"] is None else f"Avance informado por AM: {row['progress']} %")
+                   + (f" · Fecha: {date.fromisoformat(row['due']):%d/%m/%Y}" if row["due"] else "")
+                   + f" · Actualizado: {datetime.fromisoformat(row['updated']):%d/%m %H:%M}")
+        st.caption("Próxima acción: " + ("AM · insumo recibido" if row["received"] and row["owner"] == "Cliente"
+                                         else row["owner"]))
+        if row["step"]:
+            safe_line(row["step"])
+        if row["type"] == "Extraordinaria":
+            st.caption("Seguimiento operativo; no constituye aprobación comercial ni genera un cobro.")
+        if row["request_text"]:
+            safe_line("Insumo solicitado: " + row["request_text"])
+        if staff:
+            if not row["shared_current"] and st.button("Compartir actualización", key=key+"_share"):
+                attempt(lambda: share_tracking(repo, item, row["revision"]))
+            if row["shared_current"] and row["received"] and row["request_text"] and st.button(
+                    "Volver a solicitar insumo", key=key+"_reopen"):
+                attempt(lambda: share_tracking(repo, item, row["revision"], reopen=True))
+            if st.checkbox("Editar seguimiento", key=key+"_edit"):
+                tracking_editor(repo, scope, row)
+        elif row["owner"] == "Cliente" and row["request_text"] and not row["received"]:
+            with st.form(key+"_respond"):
+                note = st.text_area("Observación para AM", max_chars=2000)
+                url = st.text_input("Enlace HTTPS", max_chars=2048)
+                attach = st.file_uploader("Adjuntar insumo privado (PDF, JPG o PNG · hasta 12 MB)",
+                                          type=["pdf", "jpg", "jpeg", "png"])
+                if st.form_submit_button("Enviar insumo a AM", type="primary"):
+                    def submit():
+                        if attach and attach.size > MAX_INSUMO:
+                            raise ValueError("El adjunto supera los 12 MB.")
+                        media = (attach.name, attach.getvalue()) if attach else None
+                        respond_tracking(repo, item, row["revision"], note=note, url=url, media=media)
+                        st.session_state["track_saved_"+scope] = item
+                    attempt(submit)
+        if row["answers"]:
+            st.caption("Historial de insumos recibidos")
+            for answer in reversed(row["answers"]):
+                n = answer["request"]
+                safe_line(f'{answer["at"][:16].replace("T", " ")} · {answer["actor"]} · {answer["asked"]}')
+                if answer["note"]:
+                    safe_line(answer["note"])
+                if answer["url"]:
+                    st.link_button("Abrir enlace recibido", answer["url"])
+                if answer["document"] and st.checkbox("Preparar descarga privada", key=f"{key}_download_{n}"):
+                    attachment = tracking_asset(repo, item, n)
+                    if attachment:
+                        encoded = base64.b64encode(attachment.payload).decode("ascii")
+                        components.html(f'<a download="{attachment.name}" '
+                                        f'href="data:{attachment.mime};base64,{encoded}">Descargar insumo</a>', height=36)
+
+
+def tracking_editor(repo, scope, row=None):
+    data = row or {}
+    def pick(label, options, key):
+        return st.selectbox(label, options, index=options.index(data.get(key, options[0])))
+    with st.form(f"tracker_{scope}_{data.get('id')}_{data.get('revision')}"):
+        title = st.text_input("Título del seguimiento", value=data.get("title", ""), max_chars=160)
+        kind = pick("Tipo de seguimiento", TRACK_TYPES, "type")
+        state = pick("Estado del seguimiento", TRACK_STATES, "state")
+        progress = st.number_input("Avance informado (%)", min_value=0, max_value=100, value=data.get("progress"),
+                                   step=1, help="Dejalo vacío si no hay un avance medido.")
+        step = st.text_area("Próximo paso", value=data.get("step", ""), max_chars=500)
+        owner = pick("Quién tiene la próxima acción", TRACK_OWNERS, "owner")
+        due = st.date_input("Fecha del seguimiento", value=date.fromisoformat(data["due"]) if data.get("due") else None)
+        request = st.text_area("Insumo a pedir al cliente", value=data.get("request_text", ""), max_chars=1000)
+        if st.form_submit_button("Guardar seguimiento"):
+            def save():
+                ident = save_tracking(repo, title, kind, state, progress, step, owner,
+                                      due.isoformat() if due else None, request, data.get("id"),
+                                      data.get("revision", 0))
+                st.session_state["track_saved_"+scope] = ident
+            attempt(save)
 
 
 STRATEGY_LABELS = {

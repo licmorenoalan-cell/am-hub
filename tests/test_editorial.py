@@ -236,3 +236,42 @@ def test_editorial_account_allowlist(monkeypatch):
     assert not editorial_enabled("Mendez") and not editorial_enabled("Otra")
     monkeypatch.setenv("AM_HUB_EDITORIAL_CLIENTS", "")
     assert not editorial_enabled("Méndez")
+
+
+def test_visible_tracking_progress_requests_and_private_attachment(accounts):
+    from am_hub_editorial_tracking import (
+        list_tracking, respond_tracking, save_tracking, share_tracking, tracking_asset,
+    )
+    staff, client, other = accounts
+    fields = ("Guía de aplicación digital de la marca", "Extraordinaria", "En curso", None,
+              "Revisar referencias", "Cliente", "2026-12-15", "Adjuntá una referencia.")
+    ident = save_tracking(staff, *fields)
+    assert list_tracking(client) == list_tracking(other) == []
+    with pytest.raises(PermissionError):
+        save_tracking(client, *fields)
+    with pytest.raises(Conflict):
+        respond_tracking(client, ident, 1, note="Todavía privado")
+    share_tracking(staff, ident, 1)
+    with pytest.raises(Conflict):
+        respond_tracking(other, ident, 2, note="Otra cuenta")
+    with pytest.raises(ValueError):
+        respond_tracking(client, ident, 2, url="javascript:alert(1)")
+    with pytest.raises(ValueError):
+        respond_tracking(client, ident, 2, media=("fake.png", b"not an image"))
+    respond_tracking(client, ident, 2, note="Referencia enviada", url="https://example.org/brand",
+                     media=("mi-ruta/archivo.png", PNG))
+    assert list_tracking(client)[0]["progress"] is None
+    assert list_tracking(staff)[0]["received"]
+    assert tracking_asset(staff, ident, 1).payload == PNG
+    assert tracking_asset(other, ident, 1) is None
+    assert client.asset(ident, 1) is None
+    with pytest.raises(ValueError):
+        respond_tracking(client, ident, 3, note="Duplicado")
+    save_tracking(staff, *fields[:3], 50, *fields[4:], ident=ident, expected=3)
+    assert list_tracking(client)[0]["progress"] is None
+    share_tracking(staff, ident, 4)
+    assert list_tracking(client)[0]["progress"] == 50 and list_tracking(client)[0]["received"]
+    share_tracking(staff, ident, 5, reopen=True)
+    assert not list_tracking(client)[0]["received"]
+    respond_tracking(client, ident, 6, note="Segunda entrega")
+    assert len(list_tracking(staff)[0]["answers"]) == 2
