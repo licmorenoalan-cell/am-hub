@@ -115,12 +115,10 @@ def sample_details(row):
     def stamp(value):
         return datetime.fromisoformat(value).strftime("%d/%m/%Y %H:%M").removesuffix(" 00:00")
     details = [row["red"], row["format"], row["state"]]
-    if row.get("version"):
-        details.append(f'Versión {row["version"]}')
     if row.get("planned"):
         details.append("Prevista: " + stamp(row["planned"]))
     if row.get("real"):
         details.append("Publicación real: " + stamp(row["real"]))
     if row.get("date"):
         details.append("Fecha de referencia: " + stamp(row["date"]))
-    return " · ".join(details)
+    return " · ".join(details[:3]), " · ".join(details[3:])

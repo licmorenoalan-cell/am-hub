@@ -64,6 +64,10 @@ def test_report_publication_samples_by_version_and_client(tmp_path, monkeypatch)
                    "Publicación real", "Aprobada, sin publicar", "publicación no verificada"):
         assert phrase in text
     assert "BORRADOR NO PUBLICAR" not in text
+    assert "Calendario y publicaciones" not in text
+    assert text.count("Placa de ejemplo") == 1
+    assert text.count("Reel de ejemplo") == 1
+    assert "Resumen del mes" in text and "Otros hitos del mes" not in text
     assert len(calendar_rows(data, client=True)) == 2
     assert abs(float(doc.pages[0].mediabox.width) - 595.28) < 1
     links = [annotation.get_object()["/A"]["/URI"] for p in doc.pages

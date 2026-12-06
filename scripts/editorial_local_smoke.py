@@ -446,7 +446,7 @@ def main():
                         widget.press("Tab")
                     admin.get_by_text("Confirmo que el enlace ya es público", exact=True).click()
                     admin.get_by_role("button", name="Guardar muestra", exact=True).press("Enter")
-                    expect(admin.get_by_text(re.compile(r"^Referencia web ficticia ·"))).to_be_visible()
+                    expect(admin.get_by_text(re.compile(r"^Referencia web ficticia\b"))).to_be_visible()
                     goto(client, "Reportes")
                     expect(client.get_by_text("Todavía no hay informes mensuales compartidos.")).to_be_visible()
                     goto(client, "Calendario")
@@ -490,6 +490,8 @@ def main():
                     assert "Avance del servicio contratado" in pdf_text and "Feed de prueba" in pdf_text
                     assert "Red Formato Previstas Publicadas Pendientes" in pdf_text
                     assert "Muestras del mes" in pdf_text and "Referencia web ficticia" in pdf_text
+                    assert "Calendario y publicaciones" not in pdf_text
+                    expect(client.get_by_text("Calendario y publicaciones (automático)", exact=True)).to_have_count(0)
                     assert "Ficha interna: no compartir" not in pdf_text
                     if os.environ.get("AM_HUB_SMOKE_PDF"):
                         saved.value.save_as(os.environ["AM_HUB_SMOKE_PDF"])
