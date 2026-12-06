@@ -124,7 +124,12 @@ def main():
                     def action(page, label):
                         page.get_by_role("button", name=label, exact=True).click()
                     def week(page, choice):
-                        page.get_by_role("combobox", name=re.compile("Semana$")).click()
+                        combo = page.get_by_role("combobox", name=re.compile("Semana$")).filter(visible=True)
+                        if combo.get_attribute("aria-label") == f"Selected {choice}. Semana":
+                            return
+                        combo.press("ArrowDown")
+                        expect(combo).to_have_attribute("aria-expanded", "true")
+                        combo.fill(choice)
                         page.get_by_role("option", name=choice, exact=True).click()
                     def month(page, day):
                         combo = page.get_by_role("combobox", name=re.compile("Mes$"))
@@ -133,9 +138,47 @@ def main():
                         combo.click()
                         combo.fill(month_label(day))
                         page.get_by_role("option", name=month_label(day), exact=True).click()
+                        expect(combo).to_have_accessible_name(f"Selected {month_label(day)}. Mes")
                     def week_for(page, day):
                         lo, hi = next((lo, hi) for lo, hi in weeks_in_month(day.replace(day=1)) if lo <= day <= hi)
                         week(page, f"{lo:%d/%m} al {hi:%d/%m}")
+                    if "--weekly-ideas" in sys.argv:
+                        team = sign_in("editorial-team", 1280)
+                        goto(team, "Contenidos")
+                        team.get_by_text("Propuestas IA · internas", exact=True).click()
+                        expect(team.get_by_text(re.compile("Contexto por completar"))).to_be_visible()
+                        def select(label, choice):
+                            combo = team.get_by_role("combobox", name=re.compile(label+"$"))
+                            combo.click()
+                            team.get_by_role("option", name=choice, exact=True).click()
+                        select("Acción", "Agregar propuesta")
+                        for label, value in (("Título", "Propuesta semanal ficticia"), ("Ángulo práctico", "Caso concreto"),
+                                             ("Bajada", "Texto listo para revisar.")):
+                            widget = team.get_by_role("textbox", name=label, exact=True)
+                            widget.fill(value)
+                            widget.press("Tab")
+                        select("Origen", "Pedido del cliente")
+                        action(team, "Guardar propuesta")
+                        select("Acción", "Ver propuestas")
+                        expect(team.get_by_text("Propuesta semanal ficticia", exact=True)).to_be_visible()
+                        expect(team.get_by_role("heading", name="Propuesta semanal ficticia")).to_have_count(0)
+                        select("Gestionar propuesta", "Pasar al calendario")
+                        action(team, "Crear borrador privado")
+                        expect(team.get_by_role("heading", name="Propuesta semanal ficticia")).to_be_visible()
+                        action(team, "Ver detalle")
+                        expect(team.get_by_text("Referencia interna de la propuesta", exact=True)).to_be_visible()
+                        expect(team.get_by_role("button", name="Compartir para revisión")).to_be_visible()
+                        client = sign_in("editorial-a", 390)
+                        goto(client, "Calendario")
+                        expect(client.get_by_text("Propuestas IA · internas", exact=True)).to_have_count(0)
+                        expect(client.get_by_text("Propuesta semanal ficticia", exact=True)).to_have_count(0)
+                        other = sign_in("editorial-c", 390)
+                        goto(other, "Calendario")
+                        expect(other.get_by_text("Propuestas IA · internas", exact=True)).to_have_count(0)
+                        expect(other.get_by_text("Propuesta semanal ficticia", exact=True)).to_have_count(0)
+                        browser.close()
+                        print("OK: propuesta interna del equipo, borrador real y sin exposición a clientes.")
+                        return
                     if "--calendar-periods" in sys.argv:
                         team = sign_in("editorial-team", 1280)
                         goto(team, "Contenidos")
@@ -301,6 +344,7 @@ def main():
                     admin.get_by_role("button", name="Guardar foco").click()
                     action(admin, "Volver")
                     tab(admin, "Calendario")
+                    expect(admin.get_by_role("button", name="Nueva pieza", exact=True)).to_be_visible()
                     week_for(admin, next_monday)
                     tab(admin, "Estrategia")
                     expect(admin.get_by_text("Instagram: Guías para la semana elegida", exact=True)).to_be_visible()
