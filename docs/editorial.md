@@ -1,8 +1,8 @@
 # Piloto editorial y de informes mensuales
 
 Los menús de Contenidos, Calendario, Aprobaciones e Informes incorporan el flujo v2
-cuando el proceso de Streamlit tiene `AM_HUB_EDITORIAL_V2=1`. Sin la bandera, se
-mantiene la experiencia anterior. No se publican piezas ni se envían emails,
+para las cuentas con Ecosistema digital activo. `AM_HUB_EDITORIAL_V2=0` es
+el interruptor de reversión. No se publican piezas ni se envían emails,
 push o notificaciones a terceros. «Programado» registra una fecha interna y
 «Publicado» registra retrospectivamente una publicación efectivamente realizada.
 
@@ -17,7 +17,7 @@ LinkedIn: 2 publicaciones/semana; circulares: hasta 4/mes; Web: actualización
 mensual de Noticias/Novedades con material aprobado. No se atribuye pauta
 contratada por activar este perfil. La semana contractual se aplica después
 del primer mes y está sujeta a insumos/novedades; antes se muestra la anticipación
-operativa. Con inicio contractual el 01/12/2026, se aplica desde enero de 2027.
+operativa. El inicio se configura según la fecha acordada.
 El aviso es interno y queda a criterio del equipo cuándo compartir.
 
 ## Datos y seguridad
@@ -75,17 +75,17 @@ El aviso es interno y queda a criterio del equipo cuándo compartir.
    servicio Streamlit debe conectarse por SQL al backend, nunca como rol
    anónimo de PostgREST. No agregar políticas públicas. Comprobar permisos
    de lectura/escritura en staging con el mismo esquema de privilegios.
-3. Instalar `requirements.txt`, desplegar solamente en staging y habilitar la
-   bandera. Probar aprobaciones, aislamiento, PDF y carga de videos; validar
+3. Instalar `requirements.txt` y probar primero en staging. Probar aprobaciones,
+   aislamiento, PDF y carga de videos; validar
    tamaños representativos ya que la previsualización transporta hasta 25 MB.
 4. Para un piloto limitado, fijar `AM_HUB_EDITORIAL_CLIENTS` al nombre exacto
    de la cuenta del portal (usar `|` para separar cuentas explícitas).
    Si falta la variable, la bandera habilita todas; con valor vacío no habilita
    ninguna. Usar una cuenta ficticia para staging y validar que una segunda
-   quede en la experiencia anterior. Antes de habilitar Méndez, revisar
+   quede en la experiencia anterior. Antes de habilitar una cuenta, revisar
    su calendario anterior y confirmar qué piezas se deben volver a compartir.
    No hay migración masiva implícita ni se cambian asignaciones o permisos.
-5. Para deshabilitar, quitar la bandera (o vaciar la lista) y reiniciar. No borrar las tablas ni
+5. Para deshabilitar, fijar `AM_HUB_EDITORIAL_V2=0` (o vaciar la lista) y reiniciar. No borrar las tablas ni
    perder las versiones nuevas: no se muestran con la bandera desactivada.
    En instalaciones con una base externa la app no ejecuta DDL al arrancar.
 

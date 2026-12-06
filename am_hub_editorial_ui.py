@@ -29,7 +29,7 @@ class EditorialUnavailable(Exception):
 
 
 def editorial_enabled(client=None):
-    if os.environ.get("AM_HUB_EDITORIAL_V2", "").strip() != "1":
+    if os.environ.get("AM_HUB_EDITORIAL_V2", "1").strip() != "1":
         return False
     configured = os.environ.get("AM_HUB_EDITORIAL_CLIENTS")
     if configured is None or client is None:
@@ -183,7 +183,7 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=()):
         with st.expander("Configuración de la cuenta"):
             with st.form("settings_" + scope):
                 days = st.number_input("Anticipación operativa (días)", 0, 60, value=settings["days"])
-                contract = st.checkbox("Usar alcance verificado de Estudio Méndez", value=settings["contract"])
+                contract = st.checkbox("Usar perfil editorial con cuotas", value=settings["contract"])
                 start = st.date_input("Fecha de inicio acordada (si aplica)", value=date.fromisoformat(settings["start"]) if settings["start"] else None)
                 st.caption("Solo activar en la cuenta que tiene ese Anexo. Después del primer mes se respeta un mínimo de 7 días, sujeto a insumos y novedades.")
                 if st.form_submit_button("Guardar configuración"):

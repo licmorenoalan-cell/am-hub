@@ -37,18 +37,27 @@ def main():
     with tempfile.TemporaryDirectory(prefix="amhub-editorial-") as tmp:
         folder = Path(tmp)
         csv_file(folder, "clientes", "cliente,estado,servicio_digital,servicio_consultoria,servicio_contabilidad",
-                 [("Cuenta Demo A", "Activo", "Si", "Si", "No"), ("Cuenta Demo B", "Activo", "Si", "No", "No")])
+                 [("Cuenta Demo A", "Activo", "Si", "Si", "No"), ("Cuenta Demo B", "Activo", "No", "No", "No"),
+                  ("Cuenta Demo C", "Activo", "Si", "No", "No")])
         csv_file(folder, "usuarios", "username,password,role,name,cliente,activo,idioma", [
             ("editorial-admin", "SoloFixture123", "admin_general", "Equipo Demo", "", "Si", "es"),
             ("editorial-a", "SoloFixture123", "cliente", "Auditor A", "Cuenta Demo A", "Si", "es"),
-            ("editorial-b", "SoloFixture123", "cliente", "Auditor B", "Cuenta Demo B", "Si", "es")])
+            ("editorial-b", "SoloFixture123", "cliente", "Auditor B", "Cuenta Demo B", "Si", "es"),
+            ("editorial-c", "SoloFixture123", "cliente", "Auditor C", "Cuenta Demo C", "Si", "es"),
+            ("editorial-team", "SoloFixture123", "equipo", "Staff Demo", "", "Si", "es")])
+        csv_file(folder, "asignaciones_equipo", "id,username,cliente,activo", [
+            ("1", "editorial-team", "Cuenta Demo A", "Si")])
+        csv_file(folder, "contenidos", "id,cliente,fecha,canal,formato,tema,objetivo,copy,link_canva,estado,comentario_cliente", [
+            ("1","Cuenta Demo A","2026-12-02","Instagram","Feed","Historial aprobado","","","","Aprobado",""),
+            ("2","Cuenta Demo A","2026-12-02","Instagram","Feed","Borrador anterior privado","","","","En diseño","")])
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = str(sock.getsockname()[1])
         env = {k: v for k, v in os.environ.items() if k not in (
             "DATABASE_URL", "AM_HUB_ADMIN_PASSWORD", "AM_HUB_ADMIN_USER")}
+        env.pop("AM_HUB_EDITORIAL_CLIENTS", None)
         env.update(AM_HUB_DATA_DIR=tmp, AM_HUB_EDITORIAL_LOCAL_DB=str(folder/"editorial.db"),
-                   AM_HUB_EDITORIAL_V2="1", AM_HUB_EDITORIAL_CLIENTS="Cuenta Demo A",
+                   AM_HUB_EDITORIAL_V2="1",
                    STREAMLIT_BROWSER_GATHER_USAGE_STATS="false")
         url = f"http://127.0.0.1:{port}"
         with (folder/"server.log").open("w+") as logs:
@@ -144,9 +153,11 @@ def main():
                     copy.fill("Primera línea\n\nTexto de demo, sin información real.")
                     copy.press("Tab")
                     pixel = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR3sAAAAASUVORK5CYII=")
-                    admin.locator('input[type="file"]').set_input_files(
-                        {"name": "demo.png", "mimeType": "image/png", "buffer": pixel})
-                    expect(admin.get_by_text("demo.png", exact=True)).to_be_visible()
+                    video = os.environ.get("AM_HUB_TEST_VIDEO")
+                    media = ({"name": "demo.mp4", "mimeType": "video/mp4", "buffer": Path(video).read_bytes()}
+                             if video else {"name": "demo.png", "mimeType": "image/png", "buffer": pixel})
+                    admin.locator('input[type="file"]').set_input_files(media)
+                    expect(admin.get_by_text(media["name"], exact=True)).to_be_visible()
                     admin.get_by_role("button", name="Crear borrador").click()
                     expect(admin.get_by_role("heading", name="Pieza sintética semanal")).to_be_visible()
                     client = sign_in("editorial-a", 390)
@@ -163,14 +174,25 @@ def main():
                     goto(client, "Aprobaciones")
                     expect(client.get_by_role("heading", name="Pieza sintética semanal")).to_be_visible()
                     client.get_by_text("Mostrar imagen o video privado", exact=True).click()
-                    image = client.frame_locator('iframe[srcdoc]').get_by_alt_text("Creatividad")
-                    expect(image).to_be_visible()
-                    assert image.evaluate("im => im.src.startsWith('data:image/png;base64,')")
+                    preview = client.frame_locator('iframe[srcdoc]')
+                    if video:
+                        player = preview.locator("video")
+                        expect(player).to_be_visible()
+                        player.evaluate("v => v.readyState >= 1 ? true : new Promise((ok, fail) => {v.addEventListener('loadedmetadata',ok,{once:true}); v.addEventListener('error',fail,{once:true})})")
+                        assert player.evaluate("v => v.videoWidth > 0 && v.duration >= 5")
+                    else:
+                        image = preview.get_by_alt_text("Creatividad")
+                        expect(image).to_be_visible()
+                        assert image.evaluate("im => im.src.startsWith('data:image/png;base64,')")
                     client.get_by_role("button", name="Aprobar versión").click()
                     expect(client.get_by_role("button", name="Aprobar versión")).to_have_count(0)
                     other = sign_in("editorial-b", 390)
-                    goto(other, "Calendario")
-                    expect(other.get_by_text("No hay contenidos cargados para este cliente.")).to_be_visible()
+                    expect(other.get_by_test_id("stSidebar").get_by_text("Calendario", exact=True)).to_have_count(0)
+                    expect(other.get_by_test_id("stSidebar").get_by_text("Aprobaciones", exact=True)).to_have_count(0)
+                    team = sign_in("editorial-team", 1280)
+                    goto(team, "Contenidos")
+                    expect(team.get_by_role("heading", name="Calendario editorial")).to_be_visible()
+                    assert "Cuenta Demo C" not in team.get_by_test_id("stSidebar").inner_text()
                     goto(client, "Calendario")
                     expect(client.get_by_role("heading", name="Pieza sintética semanal")).to_be_visible()
                     expect(client.get_by_text("Objetivo del mes: Mostrar experiencia con casos prácticos.", exact=True)).to_be_visible()
@@ -180,6 +202,10 @@ def main():
                     expect(client.get_by_text("Grabar dos entrevistas.", exact=True)).to_be_visible()
                     expect(client.get_by_text("Sala interna de prueba", exact=False)).to_have_count(0)
                     expect(client.get_by_text("CONTROL INTERNO DE PRUEBA", exact=True)).to_have_count(0)
+                    expect(client.get_by_text("En referencia", exact=True)).to_have_count(0)
+                    expect(client.get_by_text("Historial del calendario anterior", exact=True)).to_be_visible()
+                    expect(client.get_by_text("Feed — Historial aprobado", exact=True)).to_be_visible()
+                    expect(client.get_by_text("Borrador anterior privado", exact=False)).to_have_count(0)
                     assert client.get_by_test_id("stMain").evaluate("el => el.scrollWidth <= el.clientWidth + 3")
                     if os.environ.get("AM_HUB_SMOKE_MOBILE_PNG"):
                         client.get_by_test_id("stMain").evaluate("el => el.scrollTop = 0")
@@ -216,8 +242,9 @@ def main():
                     goto(client, "Calendario")
                     goto(client, "Reportes")
                     expect(client.get_by_text("Texto del informe de prueba.")).to_be_visible()
-                    goto(other, "Reportes")
-                    expect(other.get_by_text("Texto del informe de prueba.")).to_have_count(0)
+                    separate = sign_in("editorial-c", 390)
+                    goto(separate, "Reportes")
+                    expect(separate.get_by_text("Todavía no hay informes mensuales compartidos.")).to_be_visible()
                     client.get_by_text("Preparar PDF", exact=True).click()
                     download = client.frame_locator('iframe[srcdoc]').get_by_text("Descargar PDF")
                     with client.expect_download() as saved:

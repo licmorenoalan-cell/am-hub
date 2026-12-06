@@ -3976,7 +3976,7 @@ def render_inicio_cliente(cliente, contenidos, materiales, campanias, reportes):
 
 
 def render_contenidos_equipo(cliente):
-    if editorial_enabled(cliente):
+    if editorial_para_cliente(cliente):
         render_editorial_module(cliente)
         return
     header("Contenidos", f"Planificación digital | {cliente}")
@@ -4446,9 +4446,13 @@ def render_contenidos_admin():
 
 
 def render_calendario(cliente, contenidos):
-    if editorial_enabled(cliente):
+    if editorial_para_cliente(cliente):
         render_editorial_module(cliente)
         return
+    render_calendario_legacy(cliente, contenidos)
+
+
+def render_calendario_legacy(cliente, contenidos):
     header("Calendario de contenidos", f"Planificación mensual | {cliente}")
 
     df = filter_cliente(contenidos, cliente)
@@ -4585,7 +4589,7 @@ def render_calendario(cliente, contenidos):
 
 
 def render_aprobaciones(cliente, contenidos):
-    if editorial_enabled(cliente):
+    if editorial_para_cliente(cliente):
         render_editorial_module(cliente, "approvals")
         return
     header("Aprobaciones", f"Revisión de contenidos y copies | {cliente}")
@@ -5203,7 +5207,7 @@ def render_campanias(cliente, campanias):
 def render_reportes(cliente, reportes=None):
     import base64
 
-    if editorial_enabled(cliente):
+    if editorial_para_cliente(cliente):
         render_editorial_module(cliente, "reports")
         # No expose legacy drafts: only reports marked available in the old workflow.
         reportes = load_reportes(cliente) if reportes is None else filter_cliente(reportes, cliente)
@@ -6543,7 +6547,7 @@ def render_inicio_cliente_ejecutivo(cliente):
     ]
 
     objetivos = read_csv_cliente(OBJETIVOS_PATH, columnas_objetivos, cliente)
-    contenidos = (None if editorial_enabled(cliente) else
+    contenidos = (None if editorial_para_cliente(cliente) else
                   read_csv_cliente(CONTENIDOS_PATH, columnas_contenidos, cliente))
     materiales = read_csv_cliente(MATERIALES_PATH, columnas_materiales, cliente)
 
@@ -6590,7 +6594,7 @@ def render_inicio_cliente_ejecutivo(cliente):
         avance_promedio = int(objetivos["avance"].mean())
 
     aprobaciones_pendientes = 0
-    if editorial_enabled(cliente) and servicios.get("digital"):
+    if editorial_para_cliente(cliente):
         try:
             repo = editorial_repo(cliente)
             if repo:
@@ -11124,15 +11128,25 @@ def columnas_reportes_completas():
 
 
 def editorial_repo(cliente):
-    if not cliente or not editorial_enabled(cliente):
+    username = st.session_state.get("username", "")
+    role = st.session_state.get("role", "")
+    current_user = load_users().get(username)
+    if not current_user or current_user["role"] != role:
+        st.error("Tu acceso cambió. Volvé a iniciar sesión.")
         return None
-    if st.session_state.get("role") == "cliente":
-        allowed = [st.session_state.get("cliente", "")]
+    if role == "cliente":
+        allowed = [current_user["cliente"]] if current_user["cliente"] == st.session_state.get("cliente") else []
     else:
         allowed = clientes_visibles_para_usuario()
-    return open_editorial(cliente, st.session_state.get("username", ""),
-                          st.session_state.get("role", ""), allowed,
+    if cliente not in allowed or not editorial_para_cliente(cliente):
+        st.error("No tenés acceso editorial para este cliente.")
+        return None
+    return open_editorial(cliente, username, role, allowed,
                           get_postgres_engine() if usar_postgres() else None)
+
+
+def editorial_para_cliente(cliente):
+    return bool(cliente and editorial_enabled(cliente) and servicios_activos_cliente(cliente).get("digital"))
 
 
 def editoriales_fuentes(cliente, periodo):
@@ -11162,6 +11176,19 @@ def render_editorial_module(cliente, mode="calendar"):
                                  if r.get("id")]
                 calendar_view(repo, review_only=mode == "approvals",
                               legacy=lambda: load_contenidos(cliente), materials=materials)
+                if mode == "calendar" and repo.access.role == "cliente":
+                    history = load_contenidos(cliente)
+                    copied = {str(p.get("legacy_id") or "") for p in repo.pieces() if p.get("legacy_id")}
+                    # Legacy did not differentiate a private draft from an item sent to review.
+                    # Only preserve client access to states with clear evidence of sharing.
+                    history = history[history["estado"].astype(str).str.strip().str.casefold().isin(
+                        ["aprobado", "programado", "publicado", "correcciones"])]
+                    history = history[~history["id"].astype(str).isin(copied)]
+                    if not history.empty:
+                        st.divider()
+                        st.markdown("### Historial del calendario anterior")
+                        st.caption("Referencia de solo lectura. Las nuevas aprobaciones se hacen en Aprobaciones.")
+                        render_calendario_legacy(cliente, history)
     except EditorialUnavailable:
         st.info("El módulo editorial necesita la migración de datos antes de habilitarse.")
 
@@ -11176,7 +11203,7 @@ def render_reportes_gestion(cliente_fijo="", modo="admin"):
                 st.info("No hay clientes disponibles.")
                 return
             cliente_fijo = st.selectbox("Cliente", clientes, key="editorial_reports_customer")
-        if not editorial_enabled(cliente_fijo):
+        if not editorial_para_cliente(cliente_fijo):
             render_reportes_gestion_legacy(cliente_fijo, "equipo")
             return
         nuevo, anterior = st.tabs(["Informes mensuales", "Carga de PDF anterior"])
@@ -19674,7 +19701,7 @@ def main():
 
     menu = sidebar()
     if not (menu in ("Calendario", "Aprobaciones") and st.session_state.get("role") == "cliente"
-            and editorial_enabled(st.session_state.get("cliente", ""))):
+            and editorial_para_cliente(st.session_state.get("cliente", ""))):
         banner_cliente_global()
     inicio_menu_perf = perf_start()
     if os.getenv("PERF_DEBUG", "0") == "1":
@@ -19696,9 +19723,9 @@ def main():
         elif menu == "Cuenta corriente":
             render_cuenta_corriente_cliente(cliente)
         elif menu == "Calendario":
-            render_calendario(cliente, None if editorial_enabled(cliente) else load_contenidos(cliente))
+            render_calendario(cliente, None if editorial_para_cliente(cliente) else load_contenidos(cliente))
         elif menu == "Aprobaciones":
-            render_aprobaciones(cliente, None if editorial_enabled(cliente) else load_contenidos(cliente))
+            render_aprobaciones(cliente, None if editorial_para_cliente(cliente) else load_contenidos(cliente))
         elif menu == "Materiales":
             render_materiales(cliente, load_materiales(cliente))
         elif menu == "Campañas":
