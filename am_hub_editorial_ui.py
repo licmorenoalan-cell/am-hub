@@ -118,7 +118,7 @@ def preview(repo, p, key):
         )
 
 
-def piece_editor(repo, p=None, day=None):
+def piece_editor(repo, p=None, day=None, plans=None):
     initial = datetime.fromisoformat(p["scheduled"]) if p else datetime.combine(day or now().date(), time(10))
     key = "editorial_edit_" + (p["id"] + str(p["revision"]) if p else repo.client + str(day))
     with st.form(key, clear_on_submit=False):
@@ -134,7 +134,7 @@ def piece_editor(repo, p=None, day=None):
         with hour_col:
             hour = st.time_input("Hora prevista (Argentina)", value=initial.time())
         copy = st.text_area("Copy", value=p["copy"] if p else "", max_chars=8000)
-        plans = sorted(repo.strategies(), reverse=True)
+        plans = sorted(plans if plans is not None else repo.strategies(), reverse=True)
         previous = p.get("strategy", "") if p else ""
         upload = st.file_uploader("Creatividad privada · JPG, PNG, MP4 · máx. 25 MB", type=["jpg", "jpeg", "png", "mp4"])
         with st.expander("Enlace, adaptación y vínculo editorial"):
@@ -172,7 +172,7 @@ def stats(repo, pieces, lo, hi, settings, month=False):
         st.caption("Facebook no suma una cuota de producción. Las semanas cortadas no se prorratean.")
 
 
-def calendar_view(repo, *, review_only=False, legacy=None, materials=()):
+def calendar_view(repo, *, review_only=False, legacy=None, materials=None):
     with st.container(key="am_editorial_surface"):
         st.markdown("""<style>
         .st-key-am_editorial_surface [data-testid="stVerticalBlock"] {gap:.58rem}
@@ -186,13 +186,20 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=()):
         @media(max-width:600px) {.st-key-am_editorial_surface h2 {font-size:1.45rem}
           .st-key-am_editorial_surface [data-testid="stVerticalBlock"] {gap:.42rem}}
         </style>""", unsafe_allow_html=True)
-        _calendar_view(repo, review_only=review_only, legacy=legacy, materials=materials)
+        return _calendar_view(repo, review_only=review_only, legacy=legacy, materials=materials)
 
 
-def _calendar_view(repo, *, review_only=False, legacy=None, materials=()):
+def _calendar_view(repo, *, review_only=False, legacy=None, materials=None):
     staff = repo.access.role == "staff"
     scope = f"{repo.client}_{staff}_{review_only}"
     pieces = repo.pieces()
+    plans = repo.strategies()
+    # Request-local only: lazily share one lookup between open forms.
+    def get_materials():
+        nonlocal materials
+        if callable(materials):
+            materials = materials()
+        return materials or ()
     setting_rev, settings = repo.settings() if staff else (0, {})
     today = now().date()
     this_week = week_start(today)
@@ -226,7 +233,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=()):
     hi = lo + timedelta(days=6)
     if not review_only:
         with strategy_slot:
-            strategy_view(repo, scope, pieces, lo if mode != "Todas" else None)
+            strategy_view(repo, scope, pieces, lo if mode != "Todas" else None, plans)
     if mode == "Elegir otra semana":
         st.caption(f"{lo:%d/%m/%Y} al {hi:%d/%m/%Y}")
     visits = [] if review_only else repo.shoots()
@@ -265,9 +272,9 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=()):
                     st.text(f'{p["title"]} · {p["state"]} · Compartir antes de o el {cutoff:%d/%m}')
         if tools_panel:
             if st.checkbox("Nueva pieza", key="new_piece_"+scope):
-                piece_editor(repo, day=lo)
-            with st.expander("Agendar jornada"):
-                shoot_editor(repo, scope, materials, day=lo)
+                piece_editor(repo, day=lo, plans=plans)
+            if st.checkbox("Agendar jornada", key="new_shoot_"+scope):
+                shoot_editor(repo, scope, get_materials(), day=lo)
         if tools_panel and legacy:
             with st.expander("Calendario anterior · referencia interna"):
                 if st.checkbox("Consultar registros anteriores", key="legacy_"+scope):
@@ -324,10 +331,11 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=()):
                     attempt(lambda: repo.transition([(i, candidates[i]["revision"]) for i in ids],
                                                     "Cambios solicitados", note))
     with agenda_slot:
-        render_agenda(repo, scope, materials, display, visits, mode, lo, hi, staff, review_only)
+        render_agenda(repo, scope, get_materials, display, visits, mode, lo, hi, staff, review_only, plans)
+    return pieces
 
 
-def render_agenda(repo, scope, materials, display, visits, mode, lo, hi, staff, review_only):
+def render_agenda(repo, scope, materials, display, visits, mode, lo, hi, staff, review_only, visible_plans):
     agenda = [(p["scheduled"], "piece", p["id"], p["revision"], p) for p in display]
     agenda.extend((max(s["start"], lo.isoformat()+"T00:00") if mode != "Todas" else s["start"],
                    "shoot", ident, rev, s) for ident, rev, s in visits if mode == "Todas" or
@@ -339,7 +347,6 @@ def render_agenda(repo, scope, materials, display, visits, mode, lo, hi, staff, 
     page = st.number_input("Página", min_value=1, max_value=(len(agenda)-1)//limit+1, step=1,
                            key="page_" + scope + str(len(agenda))) if len(agenda) > limit else 1
     last_day = None
-    visible_plans = repo.strategies()
     for stamp, kind, ident, rev, item in agenda[(page-1)*limit:page*limit]:
         day = date.fromisoformat(stamp[:10])
         if day != last_day:
@@ -383,7 +390,7 @@ def piece_card(repo, p, staff, plans, opened=False):
             if state != "Publicado":
                 if st.checkbox("Editar y crear versión", key=key+"_edit"):
                     st.caption("Una nueva versión cierra la revisión anterior y deja sin efecto su aprobación y programación.")
-                    piece_editor(repo, p)
+                    piece_editor(repo, p, plans=plans)
         elif p["review_open"]:
             with st.form(key+"_review"):
                 note = st.text_area("Motivo del cambio", max_chars=2000)
@@ -441,9 +448,8 @@ STRATEGY_LABELS = {
 }
 
 
-def strategy_view(repo, scope, pieces, selected_week):
+def strategy_view(repo, scope, pieces, selected_week, plans):
     staff = repo.access.role == "staff"
-    plans = repo.strategies()
     current = now().date().replace(day=1)
     key = "strategy_month_"+scope
     month_options = sorted({current, *(date.fromisoformat(m+"-01") for m in plans)})
@@ -541,8 +547,8 @@ def shoot_card(repo, scope, materials, ident, rev, s):
                 st.caption("Versión actual compartida.")
             elif st.button("Compartir jornada con el cliente", key="share_shoot_"+scope+ident+str(rev)):
                 attempt(lambda: repo.share_shoot(ident, rev))
-            with st.expander("Editar jornada"):
-                shoot_editor(repo, scope, materials, ident, rev, s)
+            if st.checkbox("Editar jornada", key="edit_shoot_"+scope+ident+str(rev)):
+                shoot_editor(repo, scope, materials(), ident, rev, s)
 
 
 def shoot_editor(repo, scope, materials, ident=None, rev=0, shoot=None, day=None):

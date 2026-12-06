@@ -11170,15 +11170,16 @@ def render_editorial_module(cliente, mode="calendar"):
             if mode == "reports":
                 report_view(repo, lambda periodo: editoriales_fuentes(cliente, periodo))
             else:
-                materials = ()
-                if mode != "approvals" and repo.access.role == "staff":
-                    materials = [(str(r["id"]), str(r["solicitud"])) for r in load_materiales(cliente).to_dict("records")
-                                 if r.get("id")]
-                calendar_view(repo, review_only=mode == "approvals",
-                              legacy=lambda: load_contenidos(cliente), materials=materials)
+                def materials():
+                    return [(str(r["id"]), str(r["solicitud"])) for r in load_materiales(cliente).to_dict("records")
+                            if r.get("id")]
+                pieces = calendar_view(repo, review_only=mode == "approvals",
+                                      legacy=lambda: load_contenidos(cliente), materials=materials)
                 if mode == "calendar" and repo.access.role == "cliente":
+                    if not st.checkbox("Ver historial del calendario anterior", key=f"editorial_history_{cliente}"):
+                        return
                     history = load_contenidos(cliente)
-                    copied = {str(p.get("legacy_id") or "") for p in repo.pieces() if p.get("legacy_id")}
+                    copied = {str(p["legacy_id"]) for p in pieces if p.get("legacy_id")}
                     # Legacy did not differentiate a private draft from an item sent to review.
                     # Only preserve client access to states with clear evidence of sharing.
                     history = history[history["estado"].astype(str).str.strip().str.casefold().isin(
@@ -11189,6 +11190,8 @@ def render_editorial_module(cliente, mode="calendar"):
                         st.markdown("### Historial del calendario anterior")
                         st.caption("Referencia de solo lectura. Las nuevas aprobaciones se hacen en Aprobaciones.")
                         render_calendario_legacy(cliente, history)
+                    else:
+                        st.caption("No hay registros anteriores compartidos para esta cuenta.")
     except EditorialUnavailable:
         st.info("El módulo editorial necesita la migración de datos antes de habilitarse.")
 
