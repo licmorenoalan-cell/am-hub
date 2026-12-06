@@ -118,6 +118,65 @@ def main():
                     def week(page, choice):
                         page.get_by_role("combobox", name=re.compile("Período compartido$")).click()
                         page.get_by_role("option", name=choice, exact=True).click()
+                    if "--tracking-resources" in sys.argv:
+                        team = sign_in("editorial-team", 390)
+                        goto(team, "Contenidos")
+                        tab(team, "Seguimiento")
+                        action(team, "Nuevo seguimiento")
+                        team.get_by_role("textbox", name="Título del seguimiento").fill("Seguimiento de prueba")
+                        team.get_by_text("Archivos y enlaces", exact=True).click()
+                        team.get_by_role("textbox", name="Agregar enlace HTTPS").fill("https://example.org/guia")
+                        team.get_by_role("textbox", name="Nombre del enlace").fill("Guía de ejemplo")
+                        media = b"%PDF-1.4\n% Demo\n"
+                        team.locator('input[type="file"]').set_input_files(
+                            {"name": "privado.pdf", "mimeType": "application/pdf", "buffer": media})
+                        action(team, "Guardar seguimiento")
+                        expect(team.get_by_text("privado.pdf", exact=True)).to_be_visible()
+                        action(team, "Preparar descarga de privado.pdf")
+                        expect(team.get_by_text("privado.pdf", exact=True)).to_be_visible()
+                        with team.expect_download() as saved:
+                            try:
+                                team.frame_locator('iframe[srcdoc]').get_by_text("Descargar archivo").click()
+                            except Exception:
+                                print(team.get_by_test_id("stMain").aria_snapshot(), file=sys.stderr)
+                                raise
+                        assert Path(saved.value.path()).read_bytes() == media
+                        action(team, "Compartir actualización")
+                        client = sign_in("editorial-a", 390)
+                        goto(client, "Calendario")
+                        tab(client, "Seguimiento")
+                        action(client, "Ver detalle")
+                        expect(client.get_by_text("Archivos y enlaces", exact=True)).to_have_count(0)
+                        action(team, "Volver al seguimiento")
+                        action(team, "Editar")
+                        team.get_by_text("Archivos y enlaces", exact=True).click()
+                        team.get_by_role("textbox", name="Dirección HTTPS").fill("https://example.org/actualizada")
+                        team.get_by_text("Incluir al compartir", exact=True).first.click()
+                        team.get_by_text("Quitar de la tarjeta", exact=True).last.click()
+                        action(team, "Guardar seguimiento")
+                        expect(team.get_by_text("privado.pdf", exact=True)).to_have_count(0)
+                        expect(team.get_by_role("button", name="Compartir actualización")).to_be_disabled()
+                        team.get_by_text("Confirmo los archivos y enlaces que verá el cliente", exact=True).click()
+                        action(team, "Compartir actualización")
+                        goto(client, "Aprobaciones")
+                        goto(client, "Calendario")
+                        tab(client, "Seguimiento")
+                        link_label = client.get_by_text("Guía de ejemplo", exact=True)
+                        detail_button = client.get_by_role("button", name="Ver detalle", exact=True)
+                        expect(link_label.or_(detail_button)).to_be_visible()
+                        if detail_button.is_visible():
+                            detail_button.click()
+                        expect(client.get_by_text("Guía de ejemplo", exact=True)).to_be_visible()
+                        expect(client.get_by_role("link", name="Abrir enlace")).to_have_attribute(
+                            "href", "https://example.org/actualizada")
+                        expect(client.get_by_text("privado.pdf", exact=True)).to_have_count(0)
+                        other = sign_in("editorial-c", 390)
+                        goto(other, "Calendario")
+                        tab(other, "Seguimiento")
+                        expect(other.get_by_text("Seguimiento de prueba", exact=True)).to_have_count(0)
+                        browser.close()
+                        print("OK: recursos en móvil, descarga, edición, retiro, confirmación y aislamiento.")
+                        return
                     admin = sign_in("editorial-admin", 1280)
                     started = time.perf_counter()
                     goto(admin, "Contenidos")

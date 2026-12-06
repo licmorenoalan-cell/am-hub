@@ -294,6 +294,48 @@ def test_visible_tracking_progress_requests_and_private_attachment(accounts):
     assert len(list_tracking(staff)[0]["answers"]) == 2
 
 
+def test_tracking_staff_resources_are_private_until_explicitly_shared(accounts):
+    from am_hub_editorial_tracking_people import (
+        list_tracking, save_tracking, share_tracking, tracking_resource_asset,
+    )
+    staff, client, other = accounts
+    fields = ("Guía de ejemplo", "En curso", 10, "", "", "", "")
+    ident = save_tracking(staff, *fields, resource_additions=(
+        ("Documento interno", "", ("guia.png", PNG)),
+        ("Enlace interno", "https://example.org/interno", None),
+    ))
+    file, link = list_tracking(staff)[0]["resources"]
+    assert file["id"] != link["id"]
+    assert tracking_resource_asset(staff, ident, file["id"]).payload == PNG
+    assert tracking_resource_asset(other, ident, file["id"]) is None
+    assert tracking_resource_asset(client, ident, file["id"]) is None
+    assert tracking_resource_asset(staff, "otra-tarjeta", file["id"]) is None
+    share_tracking(staff, ident, 1)
+    assert "resources" not in list_tracking(client)[0]
+    edits = {file["id"]: ("Guía aprobada", True, ""),
+             link["id"]: ("Enlace interno", False, "https://example.org/editado")}
+    save_tracking(staff, *fields, ident=ident, expected=2, resource_edits=edits)
+    assert "resources" not in list_tracking(client)[0]
+    with pytest.raises(ValueError, match="Confirmá"):
+        share_tracking(staff, ident, 3)
+    share_tracking(staff, ident, 3, confirm_resources=True)
+    assert list_tracking(staff)[0]["resources"][1]["url"] == "https://example.org/editado"
+    assert [r["label"] for r in list_tracking(client)[0]["resources"]] == ["Guía aprobada"]
+    assert tracking_resource_asset(client, ident, file["id"]).payload == PNG
+    assert list_tracking(other) == []
+    save_tracking(staff, *fields, ident=ident, expected=4, resource_edits={})
+    assert tracking_resource_asset(client, ident, file["id"]).payload == PNG
+    share_tracking(staff, ident, 5)
+    assert "resources" not in list_tracking(client)[0]
+    assert tracking_resource_asset(client, ident, file["id"]) is None
+    assert tracking_resource_asset(staff, ident, file["id"]) is None
+    with pytest.raises(ValueError):
+        save_tracking(staff, *fields, ident=ident, expected=6,
+                      resource_additions=(("No válido", "http://example.org", None),))
+    with pytest.raises(PermissionError):
+        save_tracking(client, *fields, ident=ident, expected=6, resource_edits={})
+
+
 def test_tracking_responsible_scope_and_legacy(accounts):
     from am_hub_editorial_tracking_people import list_tracking, save_tracking, share_tracking, tracking_people
     staff, client, other = accounts
