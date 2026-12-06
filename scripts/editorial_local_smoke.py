@@ -7,6 +7,7 @@ with python scripts/editorial_local_smoke.py. Never uses production settings.
 import base64
 import csv
 import os
+import re
 from pathlib import Path
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -105,6 +106,7 @@ def main():
                             sidebar.locator('[data-testid="stSidebarCollapseButton"] button, [data-testid="stSidebarHeader"] button').first.click()
                     admin = sign_in("editorial-admin", 1280)
                     goto(admin, "Contenidos")
+                    admin.get_by_text("Gestionar estrategia", exact=True).click()
                     admin.get_by_text("Crear estrategia", exact=True).click()
                     for label, value in [("Objetivo del mes", "Mostrar experiencia con casos prácticos."),
                                          ("Audiencia", "Equipos y empresas"),
@@ -126,7 +128,7 @@ def main():
                     expect(admin.get_by_text("Foco de la semana del", exact=False)).to_have_count(0)
                     today = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
                     next_monday = today + timedelta(days=7 - today.weekday())
-                    focus_week = admin.get_by_role("combobox", name="Semana", exact=False).filter(visible=True)
+                    focus_week = admin.get_by_role("combobox", name=re.compile(r"\. Semana$")).filter(visible=True)
                     focus_week.click()
                     admin.get_by_role("option", name=next_monday.isoformat(), exact=True).click()
                     expect(focus_week).to_have_accessible_name(
@@ -137,6 +139,7 @@ def main():
                     focus.press("Tab")
                     admin.get_by_role("button", name="Guardar foco").click()
                     expect(admin.get_by_text("Guías para la semana elegida", exact=False).first).to_be_visible()
+                    admin.get_by_text("Mostrar herramientas de edición", exact=True).click()
                     admin.get_by_text("Agendar jornada", exact=True).click()
                     for label, value in [("Nombre de la jornada", "Grabación de prueba"),
                                          ("Responsable de la jornada", "Equipo ficticio"),
@@ -168,6 +171,7 @@ def main():
                     admin.get_by_role("button", name="Compartir estrategia con el cliente").click()
                     admin.get_by_text("Abrir jornada", exact=True).click()
                     admin.get_by_role("button", name="Compartir jornada con el cliente").click()
+                    expect(admin.get_by_role("button", name="Compartir jornada con el cliente")).to_have_count(0)
                     admin.get_by_text("Abrir pieza", exact=True).click()
                     admin.get_by_role("button", name="Compartir para revisión").click()
                     expect(admin.get_by_role("button", name="Compartir para revisión")).to_have_count(0)
@@ -194,7 +198,12 @@ def main():
                     expect(team.get_by_role("heading", name="Calendario editorial")).to_be_visible()
                     assert "Cuenta Demo C" not in team.get_by_test_id("stSidebar").inner_text()
                     goto(client, "Calendario")
-                    expect(client.get_by_role("heading", name="Pieza sintética semanal")).to_be_visible()
+                    first_piece = client.get_by_role("heading", name="Pieza sintética semanal")
+                    expect(first_piece).to_be_visible()
+                    client.get_by_test_id("stMain").evaluate("el => el.scrollTop = 0")
+                    first_piece_top = first_piece.evaluate("el => el.getBoundingClientRect().top")
+                    assert 0 < first_piece_top < 750, f"Primera pieza fuera del primer tramo: {first_piece_top}px"
+                    print(f"Primera pieza en el calendario móvil (sin scroll): {first_piece_top:.0f}px", flush=True)
                     expect(client.get_by_text("Objetivo del mes: Mostrar experiencia con casos prácticos.", exact=True)).to_be_visible()
                     expect(client.get_by_text("Foco de la semana del", exact=False).filter(has_text="Guías para la semana elegida")).to_be_visible()
                     expect(client.get_by_role("heading", name="Grabación de prueba")).to_be_visible()
@@ -211,8 +220,27 @@ def main():
                         client.get_by_test_id("stMain").evaluate("el => el.scrollTop = 0")
                         client.screenshot(path=os.environ["AM_HUB_SMOKE_MOBILE_PNG"])
                     if os.environ.get("AM_HUB_SMOKE_DESKTOP_PNG"):
-                        admin.get_by_test_id("stMain").evaluate("el => el.scrollTop = 0")
-                        admin.screenshot(path=os.environ["AM_HUB_SMOKE_DESKTOP_PNG"])
+                        team.get_by_test_id("stMain").evaluate("el => el.scrollTop = 0")
+                        team.screenshot(path=os.environ["AM_HUB_SMOKE_DESKTOP_PNG"])
+                    piece = team.get_by_role("heading", name="Pieza sintética semanal", exact=True)
+                    expect(piece).to_be_visible()
+                    team.get_by_text("Abrir pieza", exact=True).click()
+                    team.get_by_text("Editar y crear versión", exact=True).click()
+                    revised = team.get_by_role("textbox", name="Título", exact=True)
+                    revised.fill("Pieza sintética revisada")
+                    revised.press("Tab")
+                    team.get_by_role("button", name="Guardar nueva versión").click()
+                    expect(team.get_by_role("heading", name="Pieza sintética revisada", exact=True)).to_be_visible()
+                    team.get_by_text("Abrir pieza", exact=True).click()
+                    team.get_by_role("button", name="Compartir para revisión").click()
+                    expect(team.get_by_role("button", name="Compartir para revisión")).to_have_count(0)
+                    goto(client, "Aprobaciones")
+                    expect(client.get_by_role("heading", name="Pieza sintética revisada")).to_be_visible()
+                    change = client.get_by_role("textbox", name="Motivo del cambio")
+                    change.fill("Ajustar el ejemplo de portada")
+                    change.press("Tab")
+                    client.get_by_role("button", name="Pedir cambios", exact=True).click()
+                    expect(client.get_by_text("No hay piezas para esta vista.", exact=True)).to_be_visible()
                     goto(admin, "Reportes")
                     admin.get_by_role("button", name="Generar borrador").click()
                     close = admin.get_by_role("button", name="Cerrar versión guardada")
@@ -254,7 +282,7 @@ def main():
                     if os.environ.get("AM_HUB_SMOKE_PDF"):
                         saved.value.save_as(os.environ["AM_HUB_SMOKE_PDF"])
                     browser.close()
-                    print("OK: login, foco semanal, borrador y cierre privados, aprobación, aislamiento, móvil y PDF.")
+                    print("OK: login, edición equipo, aprobación y cambios, foco, aislamiento, móvil y PDF.")
             except Exception:
                 logs.seek(0)
                 print(logs.read()[-5000:], file=sys.stderr)
