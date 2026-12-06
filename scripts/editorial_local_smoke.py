@@ -438,6 +438,15 @@ def main():
                     admin.get_by_role("button", name="Generar borrador").click()
                     close = admin.get_by_role("button", name="Cerrar versión guardada")
                     expect(close).to_be_visible()
+                    admin.get_by_text("Muestras manuales · enlaces públicos", exact=True).click()
+                    for field, value in [("Nombre de la muestra", "Referencia web ficticia"),
+                                         ("Enlace público HTTPS", "https://example.org/publicacion")]:
+                        widget = admin.get_by_role("textbox", name=field, exact=True)
+                        widget.fill(value)
+                        widget.press("Tab")
+                    admin.get_by_text("Confirmo que el enlace ya es público", exact=True).click()
+                    admin.get_by_role("button", name="Guardar muestra", exact=True).press("Enter")
+                    expect(admin.get_by_text(re.compile(r"^Referencia web ficticia ·"))).to_be_visible()
                     goto(client, "Reportes")
                     expect(client.get_by_text("Todavía no hay informes mensuales compartidos.")).to_be_visible()
                     goto(client, "Calendario")
@@ -479,6 +488,8 @@ def main():
                     pages = PdfReader(saved.value.path()).pages
                     pdf_text = " ".join(" ".join(page.extract_text().split()) for page in pages)
                     assert "Avance del servicio contratado" in pdf_text and "Feed de prueba" in pdf_text
+                    assert "Red Formato Previstas Publicadas Pendientes" in pdf_text
+                    assert "Muestras del mes" in pdf_text and "Referencia web ficticia" in pdf_text
                     assert "Ficha interna: no compartir" not in pdf_text
                     if os.environ.get("AM_HUB_SMOKE_PDF"):
                         saved.value.save_as(os.environ["AM_HUB_SMOKE_PDF"])

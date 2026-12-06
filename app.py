@@ -45,7 +45,7 @@ from am_hub_core import (
 from am_hub_i18n import LANGUAGES, normalize_language, translate
 # Separate module name so a live process can import the new workspace without
 # reusing the old editorial module or reloading it under concurrent sessions.
-from am_hub_editorial_workspace_tracking import editorial_enabled, open_editorial, calendar_view, report_view, EditorialUnavailable
+from am_hub_editorial_workspace_reports import editorial_enabled, open_editorial, calendar_view, report_view, EditorialUnavailable
 from am_hub_editorial_tracking_people import tracking_people
 from am_hub_auth import crear_token_sesion, validar_token_sesion
 from am_hub_tax_calendar import announce_release

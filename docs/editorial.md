@@ -159,6 +159,16 @@ fechas** es el punto de partida; al elegir una semana, estrategia e informes
 usan el mes de su jueves. Los filtros de la agenda no afectan el seguimiento.
 **Servicio contratado** abre la ficha en el mismo espacio.
 
+El PDF mensual presenta cantidades por red y formato. Las previstas y pendientes
+usan la fecha de agenda; las publicadas, la fecha real que registró el equipo.
+Los borradores nuevos eligen hasta seis muestras, primero publicaciones reales
+y luego aprobaciones sin publicar. Solo se muestran versiones aún autorizadas
+de la cuenta; si no hay vista previa compatible se ofrece el enlace guardado.
+El equipo puede agregar referencias manuales con enlaces ya públicos, que no
+se cuentan como publicaciones verificadas. No se consultan redes ni se cambian
+permisos de los enlaces. En informes cerrados anteriores, el PDF adopta la tabla
+sin regenerar ni añadir muestras a la versión existente.
+
 El avance usa versiones vigentes e IDs únicos. Las aprobaciones y la programación
 se imputan por fecha de agenda, las publicaciones por fecha real registrada, en
 horario argentino. Una cancelación anterior a la publicación queda en el historial
