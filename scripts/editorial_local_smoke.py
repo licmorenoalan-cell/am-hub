@@ -22,6 +22,8 @@ from urllib.request import urlopen
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from am_hub_editorial_period import month_label, weeks_in_month
 
 
 def csv_file(root, name, columns, rows):
@@ -50,9 +52,15 @@ def main():
             ("editorial-out", "SoloFixture123", "equipo", "Equipo no asignado", "", "Si", "es")])
         csv_file(folder, "asignaciones_equipo", "id,username,cliente,activo", [
             ("1", "editorial-team", "Cuenta Demo A", "Si")])
+        current_day = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
+        active_month = current_day.replace(day=1)
+        earlier_month = (active_month - timedelta(days=1)).replace(day=1)
+        earlier_weeks = weeks_in_month(earlier_month)
         csv_file(folder, "contenidos", "id,cliente,fecha,canal,formato,tema,objetivo,copy,link_canva,estado,comentario_cliente", [
-            ("1","Cuenta Demo A","2026-12-02","Instagram","Feed","Historial aprobado","","","","Aprobado",""),
-            ("2","Cuenta Demo A","2026-12-02","Instagram","Feed","Borrador anterior privado","","","","En diseño","")])
+            ("1","Cuenta Demo A",earlier_weeks[0][0],"Instagram","Feed","Historial aprobado","","","https://www.canva.com/design/fixture","Aprobado",""),
+            ("2","Cuenta Demo A",earlier_weeks[0][0],"Instagram","Feed","Borrador anterior privado","","","","En diseño",""),
+            ("3","Cuenta Demo A",earlier_weeks[1][0],"LinkedIn","Feed","Segunda semana","","","","Publicado",""),
+            ("4","Cuenta Demo C",earlier_weeks[0][0],"Instagram","Feed","Otra cuenta privada","","","","Publicado","")])
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = str(sock.getsockname()[1])
@@ -116,8 +124,46 @@ def main():
                     def action(page, label):
                         page.get_by_role("button", name=label, exact=True).click()
                     def week(page, choice):
-                        page.get_by_role("combobox", name=re.compile("Período compartido$")).click()
+                        page.get_by_role("combobox", name=re.compile("Semana$")).click()
                         page.get_by_role("option", name=choice, exact=True).click()
+                    def month(page, day):
+                        combo = page.get_by_role("combobox", name=re.compile("Mes$"))
+                        if combo.get_attribute("aria-label") == f"Selected {month_label(day)}. Mes":
+                            return
+                        combo.click()
+                        combo.fill(month_label(day))
+                        page.get_by_role("option", name=month_label(day), exact=True).click()
+                    def week_for(page, day):
+                        lo, hi = next((lo, hi) for lo, hi in weeks_in_month(day.replace(day=1)) if lo <= day <= hi)
+                        week(page, f"{lo:%d/%m} al {hi:%d/%m}")
+                    if "--calendar-periods" in sys.argv:
+                        team = sign_in("editorial-team", 1280)
+                        goto(team, "Contenidos")
+                        expect(team.get_by_role("combobox", name=re.compile("Mes$"))).to_have_accessible_name(
+                            f"Selected {month_label(active_month)}. Mes")
+                        month(team, earlier_month)
+                        expect(team.get_by_text("Historial aprobado", exact=True)).to_be_visible()
+                        expect(team.get_by_text("Borrador anterior privado", exact=True)).to_be_visible()
+                        expect(team.get_by_text("Segunda semana", exact=True)).to_be_visible()
+                        expect(team.get_by_text("Otra cuenta privada", exact=True)).to_have_count(0)
+                        week_for(team, earlier_weeks[1][0])
+                        expect(team.get_by_text("Segunda semana", exact=True)).to_be_visible()
+                        expect(team.get_by_text("Historial aprobado", exact=True)).to_have_count(0)
+                        client = sign_in("editorial-a", 390)
+                        goto(client, "Calendario")
+                        month(client, earlier_month)
+                        expect(client.get_by_text("Historial aprobado", exact=True)).to_be_visible()
+                        expect(client.get_by_role("link", name="Ver diseño")).to_have_attribute(
+                            "href", "https://www.canva.com/design/fixture")
+                        expect(client.get_by_text("Borrador anterior privado", exact=True)).to_have_count(0)
+                        week_for(client, earlier_weeks[1][0])
+                        expect(client.get_by_text("Segunda semana", exact=True)).to_be_visible()
+                        expect(client.get_by_text("Historial aprobado", exact=True)).to_have_count(0)
+                        expect(client.get_by_text("Otra cuenta privada", exact=True)).to_have_count(0)
+                        assert client.get_by_test_id("stMain").evaluate("el => el.scrollWidth <= el.clientWidth + 3")
+                        browser.close()
+                        print("OK: mes actual, histórico, dos semanas, equipo, cliente y móvil.")
+                        return
                     if "--tracking-resources" in sys.argv:
                         team = sign_in("editorial-team", 390)
                         goto(team, "Contenidos")
@@ -254,6 +300,9 @@ def main():
                     focus.press("Tab")
                     admin.get_by_role("button", name="Guardar foco").click()
                     action(admin, "Volver")
+                    tab(admin, "Calendario")
+                    week_for(admin, next_monday)
+                    tab(admin, "Estrategia")
                     expect(admin.get_by_text("Instagram: Guías para la semana elegida", exact=True)).to_be_visible()
                     tab(admin, "Calendario")
                     admin.get_by_text("Agendar jornada", exact=True).click()
@@ -357,13 +406,17 @@ def main():
                     started = time.perf_counter()
                     goto(client, "Calendario")
                     tab(client, "Calendario")
+                    month(client, next_monday)
+                    week_for(client, next_monday)
                     first_piece = client.get_by_role("heading", name="Pieza sintética semanal")
                     expect(first_piece).to_be_visible()
                     print(f"PERF mobile calendario_first_piece {(time.perf_counter()-started)*1000:.0f}ms", flush=True)
                     started = time.perf_counter()
-                    week(client, "Esta semana")
+                    month(client, today)
+                    week_for(client, today)
                     expect(first_piece).to_have_count(0)
-                    week(client, "Semana próxima")
+                    month(client, next_monday)
+                    week_for(client, next_monday)
                     expect(first_piece).to_be_visible()
                     client.get_by_test_id("stMain").evaluate("el => el.scrollTop = 0")
                     first_piece_top = first_piece.evaluate("el => el.getBoundingClientRect().top")
@@ -394,11 +447,12 @@ def main():
                     action(client, "Volver a la agenda")
                     expect(client.get_by_text("CONTROL INTERNO DE PRUEBA", exact=True)).to_have_count(0)
                     expect(client.get_by_text("En referencia", exact=True)).to_have_count(0)
-                    expect(client.get_by_text("Feed — Historial aprobado", exact=True)).to_have_count(0)
-                    client.get_by_text("Ver historial del calendario anterior", exact=True).click()
-                    expect(client.get_by_text("Historial del calendario anterior", exact=True)).to_be_visible()
-                    expect(client.get_by_text("Feed — Historial aprobado", exact=True)).to_be_visible()
+                    expect(client.get_by_text("Historial aprobado", exact=True)).to_have_count(0)
+                    month(client, earlier_month)
+                    expect(client.get_by_text("Historial aprobado", exact=True)).to_be_visible()
                     expect(client.get_by_text("Borrador anterior privado", exact=False)).to_have_count(0)
+                    month(client, next_monday)
+                    week_for(client, next_monday)
                     assert client.get_by_test_id("stMain").evaluate("el => el.scrollWidth <= el.clientWidth + 3")
                     if os.environ.get("AM_HUB_SMOKE_MOBILE_PNG"):
                         client.get_by_test_id("stMain").evaluate("el => el.scrollTop = 0")
@@ -425,7 +479,7 @@ def main():
                     client.get_by_role("button", name="Pedir cambios", exact=True).click()
                     expect(client.get_by_text("No hay piezas para esta vista.", exact=True)).to_be_visible()
                     action(admin, "Volver a la agenda")
-                    week(admin, "Semana próxima")
+                    week_for(admin, next_monday)
                     tab(admin, "Seguimiento")
                     admin.get_by_text("Nuevo seguimiento", exact=True).click()
                     admin.get_by_text("Avance e insumos", exact=True).click()

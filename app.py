@@ -45,7 +45,7 @@ from am_hub_core import (
 from am_hub_i18n import LANGUAGES, normalize_language, translate
 # Separate module name so a live process can import the new workspace without
 # reusing the old editorial module or reloading it under concurrent sessions.
-from am_hub_editorial_workspace_resources import editorial_enabled, open_editorial, calendar_view, report_view, EditorialUnavailable
+from am_hub_editorial_workspace_periods import editorial_enabled, open_editorial, calendar_view, report_view, EditorialUnavailable
 from am_hub_editorial_tracking_resources import tracking_people
 from am_hub_auth import crear_token_sesion, validar_token_sesion
 from am_hub_tax_calendar import announce_release
@@ -11192,31 +11192,9 @@ def render_editorial_module(cliente, mode="calendar"):
                 def materials():
                     return [(str(r["id"]), str(r["solicitud"])) for r in load_materiales(cliente).to_dict("records")
                             if r.get("id")]
-                pieces = calendar_view(repo, review_only=mode == "approvals",
-                                      legacy=lambda: load_contenidos(cliente), materials=materials,
+                calendar_view(repo, review_only=mode == "approvals",
+                                      legacy=lambda: load_contenidos(cliente).fillna(""), materials=materials,
                                       sources=lambda periodo: editoriales_fuentes(cliente, periodo))
-                if mode == "calendar" and repo.access.role == "cliente" and pieces is not None:
-                    history_key = f"editorial_history_{cliente}"
-                    if not st.session_state.get(history_key):
-                        st.button("Ver historial del calendario anterior", key=f"{history_key}_open",
-                                  on_click=st.session_state.__setitem__, args=(history_key, True))
-                        return
-                    st.button("Cerrar historial anterior", key=f"{history_key}_close",
-                              on_click=st.session_state.__setitem__, args=(history_key, False))
-                    history = load_contenidos(cliente)
-                    copied = {str(p["legacy_id"]) for p in pieces if p.get("legacy_id")}
-                    # Legacy did not differentiate a private draft from an item sent to review.
-                    # Only preserve client access to states with clear evidence of sharing.
-                    history = history[history["estado"].astype(str).str.strip().str.casefold().isin(
-                        ["aprobado", "programado", "publicado", "correcciones"])]
-                    history = history[~history["id"].astype(str).isin(copied)]
-                    if not history.empty:
-                        st.divider()
-                        st.markdown("### Historial del calendario anterior")
-                        st.caption("Referencia de solo lectura. Las nuevas aprobaciones se hacen en Aprobaciones.")
-                        render_calendario_legacy(cliente, history)
-                    else:
-                        st.caption("No hay registros anteriores compartidos para esta cuenta.")
     except EditorialUnavailable:
         st.info("El módulo editorial necesita la migración de datos antes de habilitarse.")
 
