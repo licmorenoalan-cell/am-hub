@@ -11,7 +11,7 @@ from am_hub_editorial import Access, Editorial, META, TZ, now, planned_piece, we
 from am_hub_editorial_ui import calendar_view, report_view
 
 st.set_page_config(page_title="AM Hub · Piloto editorial", layout="wide")
-GATE = "35c49dd6e37b7fcddd35efa97c9ee3db39382f879f058c5ccf7b5a838085e942"
+GATE = "88afbddf1d13fffc593283c8f8e53d257eb45df567fe3a09d0711c70009c98cd"
 CLIENT = "Cuenta Demo Editorial"
 
 if not st.session_state.get("pilot_access"):
