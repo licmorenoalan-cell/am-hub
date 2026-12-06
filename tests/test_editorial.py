@@ -13,7 +13,7 @@ PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4
 
 
 def test_tracking_week_separates_undated_and_retains_finalized_history():
-    from am_hub_editorial_tracking import tracking_groups
+    from am_hub_editorial_tracking_people import tracking_groups
     from am_hub_editorial_workspace import tracking_date
     rows = [
         dict(due="2026-12-07", state="Pendiente"),
@@ -256,12 +256,12 @@ def test_editorial_account_allowlist(monkeypatch):
 
 
 def test_visible_tracking_progress_requests_and_private_attachment(accounts):
-    from am_hub_editorial_tracking import (
+    from am_hub_editorial_tracking_people import (
         list_tracking, respond_tracking, save_tracking, share_tracking, tracking_asset,
     )
     staff, client, other = accounts
-    fields = ("Guía de aplicación digital de la marca", "Extraordinaria", "En curso", None,
-              "Revisar referencias", "Cliente", "2026-12-15", "Adjuntá una referencia.")
+    fields = ("Guía de aplicación digital de la marca", "En curso", None,
+              "Revisar referencias", "", "2026-12-15", "Adjuntá una referencia.")
     ident = save_tracking(staff, *fields)
     assert list_tracking(client) == list_tracking(other) == []
     with pytest.raises(PermissionError):
@@ -284,7 +284,7 @@ def test_visible_tracking_progress_requests_and_private_attachment(accounts):
     assert client.asset(ident, 1) is None
     with pytest.raises(ValueError):
         respond_tracking(client, ident, 3, note="Duplicado")
-    save_tracking(staff, *fields[:3], 50, *fields[4:], ident=ident, expected=3)
+    save_tracking(staff, *fields[:2], 50, *fields[3:], ident=ident, expected=3)
     assert list_tracking(client)[0]["progress"] is None
     share_tracking(staff, ident, 4)
     assert list_tracking(client)[0]["progress"] == 50 and list_tracking(client)[0]["received"]
@@ -292,3 +292,41 @@ def test_visible_tracking_progress_requests_and_private_attachment(accounts):
     assert not list_tracking(client)[0]["received"]
     respond_tracking(client, ident, 6, note="Segunda entrega")
     assert len(list_tracking(staff)[0]["answers"]) == 2
+
+
+def test_tracking_responsible_scope_and_legacy(accounts):
+    from am_hub_editorial_tracking_people import list_tracking, save_tracking, share_tracking, tracking_people
+    staff, client, other = accounts
+    users = {
+        "alan": dict(name="Alan Moreno", role="admin_general"),
+        "team": dict(name="Equipo asignado", role="equipo"),
+        "outside": dict(name="Otro equipo", role="equipo"),
+        "a1": dict(name="Primer perfil", role="cliente", cliente="Cuenta A"),
+        "a2": dict(name="Segundo perfil", role="cliente", cliente="Cuenta A"),
+        "b": dict(name="Otro cliente", role="cliente", cliente="Cuenta B"),
+    }
+    assignments = [
+        dict(username="team", cliente="Cuenta A", activo="Sí"),
+        dict(username="outside", cliente="Cuenta A", activo="No"),
+        dict(username="b", cliente="Cuenta A", activo="Sí"),
+    ]
+    staff.tracking_people = lambda: tracking_people(staff.client, users, assignments)
+    assert set(staff.tracking_people()) == {"alan", "team", "a1", "a2"}
+    legacy = dict(title="Existente", type="Extraordinaria", state="Pendiente", progress=None,
+                  step="", owner="AM", due="", request_text="", updated="2026-12-06T00:00:00")
+    with staff.engine.begin() as conn:
+        staff._save(conn, "tracking", "legacy", 0, dict(draft=legacy, shared=legacy))
+    fields = ("Existente", "Pendiente", None, "")
+    for blocked in ("outside", "b", "unknown"):
+        with pytest.raises(ValueError, match="responsable activo"):
+            save_tracking(staff, *fields, blocked, "", "", ident="legacy", expected=1)
+    save_tracking(staff, *fields, "a2", "", "", ident="legacy", expected=1)
+    assert list_tracking(staff)[0]["responsible"] == "a2"
+    assert list_tracking(staff)[0]["type"] == "Extraordinaria"
+    assert "responsible" not in list_tracking(client)[0]
+    share_tracking(staff, "legacy", 2)
+    assert list_tracking(client)[0]["responsible"] == "a2"
+    assert list_tracking(other) == []
+    users.pop("a2")
+    with pytest.raises(ValueError, match="responsable activo"):
+        save_tracking(staff, *fields, "a2", "", "", ident="legacy", expected=3)

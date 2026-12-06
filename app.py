@@ -45,7 +45,8 @@ from am_hub_core import (
 from am_hub_i18n import LANGUAGES, normalize_language, translate
 # Separate module name so a live process can import the new workspace without
 # reusing the old editorial module or reloading it under concurrent sessions.
-from am_hub_editorial_workspace import editorial_enabled, open_editorial, calendar_view, report_view, EditorialUnavailable
+from am_hub_editorial_workspace_tracking import editorial_enabled, open_editorial, calendar_view, report_view, EditorialUnavailable
+from am_hub_editorial_tracking_people import tracking_people
 from am_hub_auth import crear_token_sesion, validar_token_sesion
 from am_hub_tax_calendar import announce_release
 from am_hub_verified_iva import (eligible as iva_legacy_eligible,
@@ -11152,8 +11153,15 @@ def editorial_repo(cliente):
     if cliente not in allowed or not editorial_para_cliente(cliente):
         st.error("No tenés acceso editorial para este cliente.")
         return None
-    return open_editorial(cliente, username, role, allowed,
-                          get_postgres_engine() if usar_postgres() else None)
+    repo = open_editorial(cliente, username, role, allowed,
+                         get_postgres_engine() if usar_postgres() else None)
+    if repo:
+        def people():
+            assignments = cargar_asignaciones_equipo()
+            return tracking_people(cliente, load_users(),
+                                   assignments.to_dict("records") if assignments is not None else ())
+        repo.tracking_people = people
+    return repo
 
 
 def editorial_para_cliente(cliente):

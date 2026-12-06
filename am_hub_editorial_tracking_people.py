@@ -6,15 +6,40 @@ from sqlalchemy import insert, select
 
 from am_hub_editorial import ASSETS, Conflict, _scope, now, valid_url
 
-TYPES = ("Rutinaria", "Extraordinaria")
 STATES = ("Pendiente", "En curso", "En revisión", "Finalizada", "Pausada")
-OWNERS = ("AM", "Cliente", "Ninguna")
 MAX_INSUMO = 12 * 1024 * 1024
 ATTACHMENTS = {
     "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
     "image/jpeg": (".jpg", b"\xff\xd8\xff"),
     "application/pdf": (".pdf", b"%PDF-"),
 }
+
+
+def tracking_people(client, active_users, assignments):
+    """Use the existing username key; return only name and relationship."""
+    enabled = {"sí", "si", "true", "1", "activo"}
+    assigned = {str(row.get("username", "")).strip().casefold() for row in assignments
+                if str(row.get("cliente", "")).strip().casefold() == client.strip().casefold()
+                and str(row.get("activo", "")).strip().casefold() in enabled}
+    people = {}
+    for username, profile in active_users.items():
+        role = profile.get("role")
+        name = " ".join(profile.get("name", "").split())
+        if not name or "@" in name:
+            continue
+        if role == "cliente" and profile.get("cliente") == client:
+            people[username] = (name, "Cliente")
+        elif role in ("admin", "admin_general", "equipo") and (
+            username.casefold() in assigned or
+            (role in ("admin", "admin_general") and name.casefold() == "alan moreno")
+        ):
+            people[username] = (name, "Equipo AM")
+    return people
+
+
+def available_people(repo):
+    provider = getattr(repo, "tracking_people", None)
+    return provider() if provider else {}
 
 
 def list_tracking(repo):
@@ -47,27 +72,30 @@ def tracking_groups(rows, window):
     return [(label, group) for label, group in groups.items() if group]
 
 
-def save_tracking(repo, title, kind, state, progress, next_step, owner, due, request, ident=None, expected=0):
+def save_tracking(repo, title, state, progress, next_step, responsible, due, request, ident=None, expected=0):
     repo._staff()
     title, next_step, request = (s.strip() for s in (title, next_step, request))
     if not title or len(title) > 160 or len(next_step) > 500 or len(request) > 1000:
         raise ValueError("Revisá título, próximo paso e insumo solicitado.")
-    if kind not in TYPES or state not in STATES or owner not in OWNERS:
-        raise ValueError("Revisá tipo, estado y próxima acción.")
+    if state not in STATES:
+        raise ValueError("Revisá el estado del seguimiento.")
+    if responsible and responsible not in available_people(repo):
+        raise ValueError("Elegí un responsable activo de este cliente.")
     if progress is not None and (type(progress) is not int or not 0 <= progress <= 100):
         raise ValueError("Indicá avance entre 0 y 100 o dejalo sin informar.")
     if due:
         due = date.fromisoformat(due).isoformat()
-    if (owner == "Cliente" and (not request or state == "Finalizada")) or (request and owner != "Cliente"):
-        raise ValueError("Para pedir un insumo, indicá el pedido y asigná la próxima acción al cliente.")
+    if request and state == "Finalizada":
+        raise ValueError("Quitá el pedido de insumo antes de finalizar el seguimiento.")
     ident = ident or "trk-" + uuid4().hex
     with repo.engine.begin() as conn:
         rev, doc = repo._read(conn, "tracking", ident)
         if rev != expected or (expected and not doc):
             raise Conflict("El seguimiento cambió. Volvé a abrirlo.")
         doc = doc or {}
-        doc["draft"] = dict(title=title, type=kind, state=state, progress=progress, step=next_step,
-                            owner=owner, due=due or "", request_text=request, updated=now().isoformat())
+        doc["draft"] = dict(doc.get("draft", {}), title=title, state=state, progress=progress, step=next_step,
+                            responsible=responsible or "", owner="Cliente" if request else "Ninguna",
+                            due=due or "", request_text=request, updated=now().isoformat())
         repo._save(conn, "tracking", ident, rev, doc)
     return ident
 

@@ -22,12 +22,14 @@ El aviso es interno y queda a criterio del equipo cuándo compartir.
 
 ## Datos y seguridad
 
-- **En curso** reúne seguimientos editoriales elegidos por el equipo, sin
+- **Seguimiento** reúne seguimientos editoriales elegidos por el equipo, sin
   importar Tareas internas ni requerir Consultoría. Se guarda primero como
   borrador privado. Compartir publica una copia del estado en el portal:
   las próximas ediciones siguen privadas hasta volver a compartir.
-  El avance solo figura si se informa, y el tipo extraordinario no aprueba
-  ni factura un adicional. Un pedido admite una respuesta con observación,
+  El avance solo figura si se informa. El responsable puede quedar sin asignar,
+  ser Alan, un integrante activo asignado a la cuenta o un perfil cliente activo
+  de esa cuenta. Se guarda su identificador; se muestra su nombre y si es del
+  equipo o del cliente. Asignar no comparte ni notifica. Un pedido admite una respuesta con observación,
   link HTTPS y/o adjunto privado (PDF, JPG, PNG de hasta 12 MB). El equipo
   puede volver a solicitarlo sin borrar las entregas previas. Los archivos
   se recuperan por cuenta e identificador solo al preparar la descarga.

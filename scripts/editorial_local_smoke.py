@@ -41,11 +41,13 @@ def main():
                  [("Cuenta Demo A", "Activo", "Si", "Si", "No"), ("Cuenta Demo B", "Activo", "No", "No", "No"),
                   ("Cuenta Demo C", "Activo", "Si", "No", "No")])
         csv_file(folder, "usuarios", "username,password,role,name,cliente,activo,idioma", [
-            ("editorial-admin", "SoloFixture123", "admin_general", "Equipo Demo", "", "Si", "es"),
+            ("editorial-admin", "SoloFixture123", "admin_general", "Alan Moreno", "", "Si", "es"),
             ("editorial-a", "SoloFixture123", "cliente", "Auditor A", "Cuenta Demo A", "Si", "es"),
             ("editorial-b", "SoloFixture123", "cliente", "Auditor B", "Cuenta Demo B", "Si", "es"),
             ("editorial-c", "SoloFixture123", "cliente", "Auditor C", "Cuenta Demo C", "Si", "es"),
-            ("editorial-team", "SoloFixture123", "equipo", "Staff Demo", "", "Si", "es")])
+            ("editorial-team", "SoloFixture123", "equipo", "Staff Demo", "", "Si", "es"),
+            ("editorial-a2", "SoloFixture123", "cliente", "Segundo perfil demo", "Cuenta Demo A", "Si", "es"),
+            ("editorial-out", "SoloFixture123", "equipo", "Equipo no asignado", "", "Si", "es")])
         csv_file(folder, "asignaciones_equipo", "id,username,cliente,activo", [
             ("1", "editorial-team", "Cuenta Demo A", "Si")])
         csv_file(folder, "contenidos", "id,cliente,fecha,canal,formato,tema,objetivo,copy,link_canva,estado,comentario_cliente", [
@@ -371,15 +373,20 @@ def main():
                     tracking_title = admin.get_by_role("textbox", name="Título del seguimiento")
                     tracking_title.fill("Guía de aplicación digital de la marca")
                     tracking_title.press("Tab")
-                    for label, choice in [("Tipo de seguimiento", "Extraordinaria"),
-                                          ("Quién tiene la próxima acción", "Cliente")]:
-                        admin.get_by_role("combobox", name=re.compile(re.escape(label)+r"$")).click()
-                        admin.get_by_role("option", name=choice, exact=True).click()
+                    expect(admin.get_by_text("Tipo de seguimiento", exact=True)).to_have_count(0)
+                    admin.get_by_role("combobox", name=re.compile(r"Responsable$")).click()
+                    for choice in ("Alan Moreno · Equipo AM", "Staff Demo · Equipo AM", "Auditor A · Cliente",
+                                   "Segundo perfil demo · Cliente", "Sin asignar"):
+                        expect(admin.get_by_role("option", name=choice, exact=True)).to_be_visible()
+                    for choice in ("Equipo no asignado · Equipo AM", "Auditor B · Cliente", "Auditor C · Cliente"):
+                        expect(admin.get_by_role("option", name=choice, exact=True)).to_have_count(0)
+                    admin.get_by_role("option", name="Segundo perfil demo · Cliente", exact=True).click()
                     request = admin.get_by_role("textbox", name="Insumo a pedir al cliente")
                     request.fill("Compartí una referencia ficticia.")
                     request.press("Tab")
                     admin.get_by_role("button", name="Guardar seguimiento").click()
                     expect(admin.get_by_role("heading", name="Guía de aplicación digital de la marca")).to_be_visible()
+                    expect(admin.get_by_text("Cliente · Segundo perfil demo", exact=True)).to_be_visible()
                     action(admin, "Volver al seguimiento")
                     expect(admin.get_by_text("Pendientes sin vencimiento", exact=True)).to_be_visible()
                     expect(admin.get_by_role("textbox", name="Título del seguimiento")).to_have_count(0)
@@ -388,7 +395,9 @@ def main():
                         has=admin.get_by_text("Vencimiento", exact=True)).locator("input")
                     deadline.fill(next_monday.strftime("%Y/%m/%d"))
                     deadline.press("Enter")
-                    admin.get_by_role("button", name="Guardar seguimiento").click()
+                    expect(deadline).to_have_value(next_monday.strftime("%Y/%m/%d"))
+                    admin.get_by_role("button", name="Guardar seguimiento").press("Enter")
+                    expect(admin.get_by_role("textbox", name="Título del seguimiento")).to_have_count(0)
                     action(admin, "Volver al seguimiento")
                     expect(admin.get_by_text("Vencimientos de la semana", exact=True)).to_be_visible()
                     goto(client, "Calendario")
@@ -401,6 +410,7 @@ def main():
                     goto(client, "Calendario")
                     tab(client, "Seguimiento")
                     expect(client.get_by_text(re.compile(next_monday.strftime("%d/%m/%Y")))).to_be_visible()
+                    expect(client.get_by_text("Cliente · Segundo perfil demo", exact=True)).to_be_visible()
                     expect(client.get_by_role("button", name="Editar", exact=True)).to_have_count(0)
                     expect(client.get_by_role("textbox", name="Observación para AM")).to_have_count(0)
                     client.get_by_role("button", name="Aportar insumo").click()
