@@ -151,6 +151,12 @@ guardar se conservan al volver a la ficha en la misma sesión. **Listo** termina
 de editar una fila; **Guardar borrador** guarda toda la ficha. Para que el cliente
 la vea hay que usar **Compartir con el cliente**, fuera del editor.
 
+En **Contenidos** (equipo) o **Calendario** (cliente), las cuatro pestañas
+separan la agenda, la estrategia, el seguimiento y los informes. **Todas las
+fechas** es el punto de partida; al elegir una semana, estrategia e informes
+usan el mes de su jueves. Los filtros de la agenda no afectan el seguimiento.
+**Servicio contratado** abre la ficha en el mismo espacio.
+
 El avance usa versiones vigentes e IDs únicos. Las aprobaciones y la programación
 se imputan por fecha de agenda, las publicaciones por fecha real registrada, en
 horario argentino. Una cancelación anterior a la publicación queda en el historial

@@ -11186,8 +11186,13 @@ def render_editorial_module(cliente, mode="calendar"):
                                       legacy=lambda: load_contenidos(cliente), materials=materials,
                                       sources=lambda periodo: editoriales_fuentes(cliente, periodo))
                 if mode == "calendar" and repo.access.role == "cliente" and pieces is not None:
-                    if not st.checkbox("Ver historial del calendario anterior", key=f"editorial_history_{cliente}"):
+                    history_key = f"editorial_history_{cliente}"
+                    if not st.session_state.get(history_key):
+                        st.button("Ver historial del calendario anterior", key=f"{history_key}_open",
+                                  on_click=st.session_state.__setitem__, args=(history_key, True))
                         return
+                    st.button("Cerrar historial anterior", key=f"{history_key}_close",
+                              on_click=st.session_state.__setitem__, args=(history_key, False))
                     history = load_contenidos(cliente)
                     copied = {str(p["legacy_id"]) for p in pieces if p.get("legacy_id")}
                     # Legacy did not differentiate a private draft from an item sent to review.
