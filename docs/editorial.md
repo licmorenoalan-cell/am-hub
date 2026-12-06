@@ -25,7 +25,8 @@ El aviso es interno y queda a criterio del equipo cuándo compartir.
 - Una pantalla: Calendario (cliente) o Contenidos (equipo) reúne estrategia y
   agenda por día. Plan de trabajo enlaza a esa misma pantalla donde corresponde;
   Aprobaciones conserva el filtro de pendientes. La estrategia es una ficha
-  mensual breve con foco por semana/canal. Guardar no comparte. Una edición mantiene la
+  mensual breve con foco por semana/canal; el resumen muestra solo el foco de la
+  semana de la agenda que se está viendo. Guardar no comparte. Una edición mantiene la
   versión compartida anterior; responsables e insumos internos nunca se entregan
   al cliente. Las piezas pueden vincularse al mes sin saltarse la aprobación editorial.
 - Jornada es un evento, no una publicación. Puede pasar de propuesta a
@@ -48,7 +49,8 @@ El aviso es interno y queda a criterio del equipo cuándo compartir.
 - Los registros CSV/Postgres anteriores siguen intactos. El equipo puede copiar
   una pieza anterior como borrador idempotente; jamás se hereda una aprobación.
   Cargas de PDF antiguas marcadas Disponible/Compartido siguen accesibles.
-  Los reportes editoriales nuevos requieren cerrar y después compartir.
+  Los reportes editoriales nuevos requieren guardar la edición, cerrar el
+  borrador guardado y después compartir la versión cerrada.
 - El informe separa fecha prevista de fecha real. Solo toma métricas globales
   de un reporte previo del mismo mes explícitamente disponible o compartido
   y sin otra versión competidora; no les atribuye un canal ni las agrega a

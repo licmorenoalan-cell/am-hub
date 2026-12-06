@@ -8,7 +8,10 @@ import base64
 import csv
 import os
 from pathlib import Path
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -108,7 +111,23 @@ def main():
                     focus.press_sequentially("Casos breves para Instagram")
                     focus.press("Tab")
                     admin.get_by_role("button", name="Guardar foco").click()
-                    expect(admin.get_by_text("Casos breves para Instagram", exact=False).first).to_be_visible()
+                    admin.get_by_text("Ver estrategia completa", exact=True).click()
+                    expect(admin.get_by_text("Instagram: Casos breves para Instagram", exact=True)).to_be_visible()
+                    admin.get_by_text("Ver estrategia completa", exact=True).click()
+                    expect(admin.get_by_text("Foco de la semana del", exact=False)).to_have_count(0)
+                    today = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
+                    next_monday = today + timedelta(days=7 - today.weekday())
+                    focus_week = admin.get_by_role("combobox", name="Semana", exact=False).filter(visible=True)
+                    focus_week.click()
+                    admin.get_by_role("option", name=next_monday.isoformat(), exact=True).click()
+                    expect(focus_week).to_have_accessible_name(
+                        f"Selected {next_monday.isoformat()}. Semana")
+                    focus = admin.get_by_role("textbox", name="Foco semanal", exact=True)
+                    expect(focus).to_have_value("")
+                    focus.press_sequentially("Guías para la semana elegida")
+                    focus.press("Tab")
+                    admin.get_by_role("button", name="Guardar foco").click()
+                    expect(admin.get_by_text("Guías para la semana elegida", exact=False).first).to_be_visible()
                     admin.get_by_text("Agendar jornada", exact=True).click()
                     for label, value in [("Nombre de la jornada", "Grabación de prueba"),
                                          ("Responsable de la jornada", "Equipo ficticio"),
@@ -155,6 +174,7 @@ def main():
                     goto(client, "Calendario")
                     expect(client.get_by_role("heading", name="Pieza sintética semanal")).to_be_visible()
                     expect(client.get_by_text("Objetivo del mes: Mostrar experiencia con casos prácticos.", exact=True)).to_be_visible()
+                    expect(client.get_by_text("Foco de la semana del", exact=False).filter(has_text="Guías para la semana elegida")).to_be_visible()
                     expect(client.get_by_role("heading", name="Grabación de prueba")).to_be_visible()
                     client.get_by_text("Abrir jornada", exact=True).click()
                     expect(client.get_by_text("Grabar dos entrevistas.", exact=True)).to_be_visible()
@@ -169,21 +189,35 @@ def main():
                         admin.screenshot(path=os.environ["AM_HUB_SMOKE_DESKTOP_PNG"])
                     goto(admin, "Reportes")
                     admin.get_by_role("button", name="Generar borrador").click()
-                    expect(admin.get_by_role("button", name="Guardar y cerrar versión")).to_be_visible()
+                    close = admin.get_by_role("button", name="Cerrar versión guardada")
+                    expect(close).to_be_visible()
+                    goto(client, "Reportes")
+                    expect(client.get_by_text("Todavía no hay informes mensuales compartidos.")).to_be_visible()
+                    goto(client, "Calendario")
                     notes = admin.get_by_role("textbox", name="Lectura del mes y próximos pasos")
                     notes.press_sequentially("Texto del informe de prueba.")
                     notes.press("Tab")
                     admin.get_by_role("button", name="Guardar edición").click()
-                    expect(admin.get_by_text("Texto del informe de prueba.", exact=True)).to_be_visible()
-                    admin.get_by_role("button", name="Guardar y cerrar versión").click()
+                    expect(admin.get_by_text("Edición guardada.", exact=True)).to_be_visible()
+                    expect(notes).to_have_value("Texto del informe de prueba.")
+                    expect(admin.get_by_text("Texto del informe de prueba.", exact=True).and_(
+                        admin.locator("div"))).to_be_visible()
+                    admin.get_by_text("Confirmar cierre interno", exact=True).click()
+                    expect(close).to_be_enabled()
+                    close.click()
+                    closed = admin.get_by_text("Versión 1 · Cerrado · interno", exact=True)
+                    expect(closed).to_be_visible()
+                    expect(close).to_have_count(0)
                     goto(client, "Reportes")
                     expect(client.get_by_text("Todavía no hay informes mensuales compartidos.")).to_be_visible()
-                    admin.get_by_text("Versión 1 · Cerrado · interno", exact=True).click()
+                    closed.click()
                     admin.get_by_text("Revisé que este informe no incluye información interna", exact=False).click()
                     admin.get_by_role("button", name="Compartir con el cliente").click()
                     goto(client, "Calendario")
                     goto(client, "Reportes")
                     expect(client.get_by_text("Texto del informe de prueba.")).to_be_visible()
+                    goto(other, "Reportes")
+                    expect(other.get_by_text("Texto del informe de prueba.")).to_have_count(0)
                     client.get_by_text("Preparar PDF", exact=True).click()
                     download = client.frame_locator('iframe[srcdoc]').get_by_text("Descargar PDF")
                     with client.expect_download() as saved:
@@ -193,10 +227,15 @@ def main():
                     if os.environ.get("AM_HUB_SMOKE_PDF"):
                         saved.value.save_as(os.environ["AM_HUB_SMOKE_PDF"])
                     browser.close()
-                    print("OK: login, menús reales, borrador privado, aprobación, aislamiento, móvil y PDF.")
+                    print("OK: login, foco semanal, borrador y cierre privados, aprobación, aislamiento, móvil y PDF.")
             except Exception:
                 logs.seek(0)
                 print(logs.read()[-5000:], file=sys.stderr)
+                if (folder/"editorial.db").is_file():
+                    with sqlite3.connect(folder/"editorial.db") as db:
+                        print("Fixture report state:", db.execute(
+                            "SELECT revision, json_type(body, '$.draft'), json_array_length(body, '$.closed') "
+                            "FROM amhub_editorial_documents WHERE kind = 'report'").fetchall(), file=sys.stderr)
                 raise
             finally:
                 server.terminate()

@@ -176,7 +176,7 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=()):
     st.markdown("## Aprobaciones" if review_only else "## Calendario editorial")
     st.caption(repo.client + " · horarios de Argentina")
     if not review_only:
-        strategy_view(repo, scope, pieces)
+        strategy_slot = st.container()
         st.markdown("### Agenda semanal")
     if staff:
         st.caption("Compartir en AM HUB habilita la revisión. Programar y registrar publicaciones no envía avisos ni publica en redes.")
@@ -193,6 +193,9 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=()):
     chosen = st.date_input("Fecha dentro de la semana", next_week, key="pick_" + scope) if mode == "Elegir otra semana" else next_week
     lo = this_week if mode == "Esta semana" else week_start(chosen)
     hi = lo + timedelta(days=6)
+    if not review_only:
+        with strategy_slot:
+            strategy_view(repo, scope, pieces, lo if mode != "Todas" else None)
     if mode != "Todas":
         st.caption(f"{lo:%d/%m/%Y} al {hi:%d/%m/%Y}")
     visits = [] if review_only else repo.shoots()
@@ -374,7 +377,7 @@ STRATEGY_LABELS = {
 }
 
 
-def strategy_view(repo, scope, pieces):
+def strategy_view(repo, scope, pieces, selected_week):
     staff = repo.access.role == "staff"
     plans = repo.strategies()
     current = now().date().replace(day=1)
@@ -400,11 +403,9 @@ def strategy_view(repo, scope, pieces):
             for field in ("objective", "pillars"):
                 if draft.get(field):
                     safe_line(f"{STRATEGY_LABELS[field]}: {draft[field].splitlines()[0][:200]}")
-            first = sorted(draft.get("focus", {}).items())
-            targets = [row for row in first if row[0] >= week_start(now().date()).isoformat()] or first
-            if targets:
-                week, channels = targets[0]
-                safe_line(f'Foco del {date.fromisoformat(week):%d/%m}: ' +
+            channels = draft.get("focus", {}).get(selected_week.isoformat(), {}) if selected_week else {}
+            if channels:
+                safe_line(f'Foco de la semana del {selected_week:%d/%m}: ' +
                           " · ".join(f"{c}: {v[:90]}" for c, v in list(channels.items())[:2]))
             with st.expander("Ver estrategia completa"):
                 for field, caption in STRATEGY_LABELS.items():
@@ -628,12 +629,35 @@ def report_view(repo, sources=None):
         draft = record["draft"]
         if draft:
             manual = draft["manual"]
+            notes_key = "notes_"+key
+            feedback = st.session_state.pop("report_feedback_"+repo.client, None)
+            saved_key = "report_saved_"+repo.client
+            if feedback:
+                st.error(feedback)
+            if st.session_state.pop(saved_key, None) == period:
+                st.success("Edición guardada.")
+
+            def mutate_report(action):
+                # Callback runs before Streamlit rebuilds the widgets, so the
+                # action is bound to the revision the operator actually saw.
+                try:
+                    changes = dict(notes=st.session_state[notes_key], manual=manual) if action == "edit" else {}
+                    repo.save_report(period, rev, action, **changes)
+                    if action == "edit":
+                        st.session_state[saved_key] = period
+                except (ValueError, PermissionError) as exc:
+                    st.session_state["report_feedback_"+repo.client] = str(exc)
+                except SQLAlchemyError as exc:
+                    LOG.warning("Report storage failure: %s", type(exc).__name__)
+                    st.session_state["report_feedback_"+repo.client] = "No se pudo actualizar el informe."
+
             with st.form("draft_"+key):
-                notes = st.text_area("Lectura del mes y próximos pasos", draft["notes"], max_chars=10000)
-                if st.form_submit_button("Guardar edición"):
-                    attempt(lambda: repo.save_report(period, rev, "edit", notes=notes, manual=manual))
-                if st.form_submit_button("Guardar y cerrar versión"):
-                    attempt(lambda: repo.save_report(period, rev, "close", notes=notes, manual=manual))
+                st.text_area("Lectura del mes y próximos pasos", draft["notes"], max_chars=10000, key=notes_key)
+                st.form_submit_button("Guardar edición", on_click=mutate_report, args=("edit",))
+            st.caption("Guardá los cambios antes de cerrar. Se cierra el último borrador guardado y el cliente no lo verá hasta que lo compartas.")
+            confirm_close = st.checkbox("Confirmar cierre interno", key="confirm_close_"+key)
+            st.button("Cerrar versión guardada", key="close_saved_"+key, disabled=not confirm_close,
+                      on_click=mutate_report, args=("close",))
             with st.expander("Hitos, campañas, jornadas y métricas manuales"):
                 idx = st.selectbox("Registro manual", [None, *range(len(manual))], key="entry_"+key,
                                    format_func=lambda i: manual[i]["label"] if i is not None else "Agregar registro")
