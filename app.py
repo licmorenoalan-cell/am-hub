@@ -45,8 +45,12 @@ from am_hub_core import (
 from am_hub_i18n import LANGUAGES, normalize_language, translate
 # Separate module name so a live process can import the new workspace without
 # reusing the old editorial module or reloading it under concurrent sessions.
-from am_hub_editorial_workspace_ideas import editorial_enabled, open_editorial, calendar_view, report_view, EditorialUnavailable
+from am_hub_editorial_workspace_roles import editorial_enabled, open_editorial, calendar_view, EditorialUnavailable
 from am_hub_editorial_tracking_resources import tracking_people
+from am_hub_editorial_tracking_resources import list_tracking
+from am_hub_role_views import (
+    ACCOUNTING_PAGES, ADMIN_PAGES, attention, configured, pending_material, team_accounting, visible_campaign,
+)
 from am_hub_auth import crear_token_sesion, validar_token_sesion
 from am_hub_tax_calendar import announce_release
 from am_hub_verified_iva import (eligible as iva_legacy_eligible,
@@ -3191,16 +3195,17 @@ def servicios_activos_cliente(cliente_nombre):
 def menu_cliente_por_servicios(cliente_nombre):
     servicios = servicios_activos_cliente(cliente_nombre)
 
-    opciones = ["Inicio"]
+    opciones = ["Inicio", "Cuenta corriente"]
 
     if servicios["digital"]:
         opciones += [
             "Calendario",
             "Aprobaciones",
             "Materiales",
-            "Campañas",
             "Reportes",
         ]
+        if tiene_pauta_cliente(cliente_nombre):
+            opciones.insert(opciones.index("Reportes"), "Campañas")
 
     if servicios["consultoria"]:
         opciones += [
@@ -3221,6 +3226,25 @@ def menu_cliente_por_servicios(cliente_nombre):
             limpio.append(opcion)
 
     return limpio
+
+
+def tiene_pauta_cliente(cliente):
+    if not cliente:
+        return False
+    if configured(os.getenv("AM_HUB_PAUTA_CLIENTES", ""), cliente):
+        return True
+    return any(visible_campaign(r) for r in load_campanias(cliente).fillna("").to_dict("records"))
+
+
+def equipo_contable_habilitado(cliente):
+    return servicios_activos_cliente(cliente)["contabilidad"] and team_accounting(
+        st.session_state.get("username", ""), allow=os.getenv("AM_HUB_EQUIPO_CONTABLE"),
+        deny=os.getenv("AM_HUB_EQUIPO_SOLO_CONTENIDOS", ""),
+    )
+
+
+def menu_label(value):
+    return ui("Tareas internas" if value == "Tareas" else value)
 
 
 def usuarios_equipo_disponibles():
@@ -3391,7 +3415,7 @@ def menu_por_servicios_cliente_para_equipo(cliente_nombre):
     if servicios.get("consultoria"):
         opciones += ["Plan de trabajo"]
 
-    if servicios.get("contabilidad"):
+    if equipo_contable_habilitado(cliente_nombre):
         opciones += ["Cash Flow", "Plan de trabajo", "Ficha cliente", "Liquidaciones", "Contabilidad"]
 
     opciones += ["Tareas"]
@@ -3618,20 +3642,27 @@ def sidebar():
         )
     elif role in ["admin_general", "admin"]:
         opciones_admin = [
-            "Dashboard AM", "Edición rápida", "Usuarios", "Onboarding", "Clientes",
+            "Dashboard AM", "Clientes",
             "Ficha cliente", "Plan de trabajo", "Cash Flow", "Cuenta corriente",
             "Liquidaciones", "Contabilidad", "Contenidos", "Materiales", "Campañas",
-            "Reportes", "Tareas", "Actividad", "Vista cliente",
+            "Reportes", "Tareas", "Vista cliente", "Administración",
         ]
         destino_admin = st.session_state.pop("menu_admin_destino", None)
+        if not destino_admin and st.session_state.get("menu_admin") in ADMIN_PAGES:
+            destino_admin = st.session_state.get("menu_admin")
+        if destino_admin in ADMIN_PAGES:
+            st.session_state["menu_admin_section"] = destino_admin
+            destino_admin = "Administración"
         if destino_admin in opciones_admin:
             st.session_state["menu_admin"] = destino_admin
         menu = st.sidebar.radio(
             ui("Menú"),
             opciones_admin,
-            format_func=ui,
+            format_func=menu_label,
             key="menu_admin",
         )
+        if menu == "Administración":
+            menu = st.sidebar.radio("Administración", ADMIN_PAGES, format_func=ui, key="menu_admin_section")
     elif role == "contador":
         clientes_contables = clientes_visibles_para_usuario()
         if not clientes_contables:
@@ -3720,7 +3751,7 @@ def sidebar():
             menu = st.sidebar.radio(
                 ui("Portal del cliente"),
                 opciones_equipo,
-                format_func=ui,
+                format_func=menu_label,
                 key="menu_equipo_cliente",
             )
 
@@ -3978,9 +4009,12 @@ def render_inicio_cliente(cliente, contenidos, materiales, campanias, reportes):
 
 
 
-def render_contenidos_equipo(cliente):
+def render_contenidos_equipo(cliente, *, reports=False):
     if editorial_para_cliente(cliente):
-        render_editorial_module(cliente)
+        render_editorial_module(cliente, "reports" if reports else "calendar")
+        return
+    if reports:
+        render_reportes_gestion_legacy(cliente, "equipo")
         return
     header("Contenidos", f"Planificación digital | {cliente}")
 
@@ -4853,6 +4887,7 @@ def render_materiales(cliente, materiales=None):
     df = df_all[
         df_all["cliente"].astype(str) == str(cliente)
     ].copy()
+    df = df[df["solicitud"].astype(str).str.strip().ne("")]
 
     if df.empty:
         st.info("No hay pedidos de material para este cliente.")
@@ -4905,6 +4940,7 @@ def render_materiales(cliente, materiales=None):
             ascending=True,
         )
 
+        all_ids = load_materiales()["id"].astype(str).value_counts()
         for idx, row in pendientes.iterrows():
             material_id = str(row.get("id", idx))
             solicitud = str(
@@ -4980,6 +5016,14 @@ def render_materiales(cliente, materiales=None):
                     st.markdown("**Última devolución de AM**")
                     st.warning(observacion_am)
 
+                if not pending_material(row):
+                    continue
+                if not cliente or st.session_state.get("cliente") != cliente or st.session_state.get("role") != "cliente":
+                    continue
+                # Legacy attachments are keyed only by material ID. Never expose an ambiguous ID.
+                if not material_id or all_ids.get(material_id, 0) != 1:
+                    st.caption("No se puede adjuntar a este pedido. Consultá a AM.")
+                    continue
                 st.divider()
                 st.markdown("#### Entrega del material")
 
@@ -5058,7 +5102,7 @@ def render_materiales(cliente, materiales=None):
                         mask = (
                             materiales_full["id"].astype(str)
                             == material_id
-                        )
+                        ) & materiales_full["cliente"].astype(str).eq(cliente)
 
                         if not mask.any():
                             st.error("No se encontró el pedido.")
@@ -5116,7 +5160,7 @@ def render_materiales(cliente, materiales=None):
                         mask = (
                             materiales_full["id"].astype(str)
                             == material_id
-                        )
+                        ) & materiales_full["cliente"].astype(str).eq(cliente)
 
                         if not mask.any():
                             st.error("No se encontró el pedido.")
@@ -5184,6 +5228,8 @@ def render_campanias(cliente, campanias):
     header("Campañas publicitarias", f"Seguimiento de pauta | {cliente}")
 
     df = filter_cliente(campanias, cliente)
+    if not df.empty:
+        df = df[df.apply(lambda row: visible_campaign(row.fillna("")), axis=1)]
 
     if df.empty:
         st.info("No hay campañas cargadas.")
@@ -5217,16 +5263,19 @@ def render_campanias(cliente, campanias):
 
 
 def render_reportes(cliente, reportes=None):
-    import base64
-
     if editorial_para_cliente(cliente):
         render_editorial_module(cliente, "reports")
-        # No expose legacy drafts: only reports marked available in the old workflow.
-        reportes = load_reportes(cliente) if reportes is None else filter_cliente(reportes, cliente)
-        reportes = reportes[reportes["estado"].str.strip().str.casefold().isin(["disponible", "compartido"])]
-        if reportes.empty:
-            return
-        st.divider()
+        return
+    render_reportes_archivo_cliente(cliente, reportes)
+
+
+def render_reportes_archivo_cliente(cliente, reportes=None):
+    import base64
+
+    reportes = load_reportes(cliente) if reportes is None else filter_cliente(reportes, cliente)
+    if editorial_para_cliente(cliente):
+        reportes = reportes[reportes["estado"].fillna("").str.strip().str.casefold().isin(
+            ["disponible", "compartido"])]
     header("Reportería", f"Resultados mensuales y documentos | {cliente}")
 
     if reportes is None:
@@ -6351,8 +6400,8 @@ def puede_ver_cuenta_corriente():
 
 
 
-def render_resumen_cuenta_corriente_inicio(cliente):
-    if not puede_ver_cuenta_corriente():
+def render_resumen_cuenta_corriente_inicio(cliente, *, preview=False):
+    if not preview and not puede_ver_cuenta_corriente():
         return
 
     columnas = [
@@ -6377,6 +6426,8 @@ def render_resumen_cuenta_corriente_inicio(cliente):
     if usar_postgres():
         asegurar_columnas_cuenta_corriente_postgres()
     cuenta = read_csv_cliente(CUENTA_CORRIENTE_PATH, columnas, cliente)
+    if cuenta is None or cuenta.empty:
+        return
 
     def formato_moneda(valor, moneda="ARS"):
         try:
@@ -6470,295 +6521,64 @@ def render_resumen_cuenta_corriente_inicio(cliente):
             else:
                 st.success(estado_label)
 
-            if st.button(boton_label, use_container_width=True, key=f"btn_registrar_pago_inicio_{cliente}"):
+            if st.button(boton_label, use_container_width=True, key=f"btn_registrar_pago_inicio_{cliente}",
+                         disabled=preview):
                 st.session_state["menu_cliente_destino"] = "Cuenta corriente"
                 st.rerun()
 
 
 
-def render_inicio_cliente_ejecutivo(cliente):
-    header("Inicio", f"Panel ejecutivo | {cliente}")
-
-    # ------------------------------------------------------------
-    # Cuenta corriente: solo cliente/admin, no equipo.
-    # ------------------------------------------------------------
-    render_resumen_cuenta_corriente_inicio(cliente)
-
+def render_inicio_cliente_ejecutivo(cliente, *, preview=False, show_balance=True):
+    if not cliente or cliente not in clientes_visibles_para_usuario():
+        st.warning("No hay una cuenta disponible para esta vista.")
+        return
+    header("Inicio", f"Portal cliente | {html.escape(str(cliente))}")
     servicios = servicios_activos_cliente(cliente)
-
-    # ------------------------------------------------------------
-    # Servicios activos.
-    # ------------------------------------------------------------
-    servicios_visibles = []
-
+    pieces, requests, materials = [], [], []
     if servicios.get("digital"):
-        servicios_visibles.append("Ecosistema digital")
-
-    if servicios.get("consultoria"):
-        servicios_visibles.append("Consultoría")
-
-    if servicios.get("contabilidad"):
-        servicios_visibles.append("Contabilidad / gestión")
-
-    if servicios_visibles:
-        st.markdown("### Servicios activos")
-        cols_servicios = st.columns(len(servicios_visibles))
-
-        for idx, servicio in enumerate(servicios_visibles):
-            with cols_servicios[idx]:
-                with st.container(border=True):
-                    st.caption("Servicio contratado")
-                    st.markdown(f"**{servicio}**")
-
-    # ------------------------------------------------------------
-    # Carga de datos del cliente.
-    # ------------------------------------------------------------
-    columnas_objetivos = [
-        "id",
-        "cliente",
-        "mes",
-        "objetivo",
-        "descripcion",
-        "responsable",
-        "responsable_am",
-        "responsable_cliente",
-        "responsable_tipo",
-        "prioridad",
-        "estado",
-        "avance",
-        "checklist",
-        "fecha_limite",
-        "comentarios",
-        "fecha_carga",
-        "creado_por",
-        "fecha_actualizacion",
-        "actualizado_por",
-    ]
-
-    columnas_contenidos = [
-        "id",
-        "cliente",
-        "mes",
-        "tipo",
-        "titulo",
-        "copy",
-        "fecha",
-        "estado",
-        "observaciones",
-    ]
-
-    columnas_materiales = [
-        "id",
-        "cliente",
-        "titulo",
-        "descripcion",
-        "link",
-        "estado",
-        "fecha_carga",
-        "observaciones",
-    ]
-
-    objetivos = read_csv_cliente(OBJETIVOS_PATH, columnas_objetivos, cliente)
-    contenidos = (None if editorial_para_cliente(cliente) else
-                  read_csv_cliente(CONTENIDOS_PATH, columnas_contenidos, cliente))
-    materiales = read_csv_cliente(MATERIALES_PATH, columnas_materiales, cliente)
-
-    if objetivos is None or objetivos.empty:
-        objetivos = pd.DataFrame(columns=columnas_objetivos)
-    else:
-        objetivos = objetivos.copy().fillna("")
-
-    if contenidos is None or contenidos.empty:
-        contenidos = pd.DataFrame(columns=columnas_contenidos)
-    else:
-        contenidos = contenidos.copy().fillna("")
-
-    if materiales is None or materiales.empty:
-        materiales = pd.DataFrame(columns=columnas_materiales)
-    else:
-        materiales = materiales.copy().fillna("")
-
-    for col in columnas_objetivos:
-        if col not in objetivos.columns:
-            objetivos[col] = ""
-
-    for col in columnas_contenidos:
-        if col not in contenidos.columns:
-            contenidos[col] = ""
-
-    for col in columnas_materiales:
-        if col not in materiales.columns:
-            materiales[col] = ""
-
-    objetivos = objetivos[columnas_objetivos].fillna("")
-    contenidos = contenidos[columnas_contenidos].fillna("")
-    materiales = materiales[columnas_materiales].fillna("")
-
-    objetivos["avance"] = pd.to_numeric(objetivos["avance"], errors="coerce").fillna(0)
-    objetivos["estado"] = objetivos["estado"].astype(str).replace("", "Pendiente")
-
-    objetivos_activos = objetivos[
-        ~objetivos["estado"].astype(str).isin(["Finalizado", "Finalizada"])
-    ].copy()
-
-    avance_promedio = 0
-    if not objetivos.empty:
-        avance_promedio = int(objetivos["avance"].mean())
-
-    aprobaciones_pendientes = 0
-    if editorial_para_cliente(cliente):
-        try:
-            repo = editorial_repo(cliente)
-            if repo:
-                aprobaciones_pendientes = sum(p["review_open"] for p in repo.pieces())
-        except EditorialUnavailable:
-            st.caption("Calendario editorial no instalado.")
-    elif not contenidos.empty and "estado" in contenidos.columns:
-        aprobaciones_pendientes = len(
-            contenidos[
-                contenidos["estado"].astype(str).str.lower().isin(
-                    ["pendiente", "pendiente de aprobación", "en revisión", "a aprobar"]
-                )
-            ]
-        )
-
-    materiales_pendientes = 0
-    if not materiales.empty and "estado" in materiales.columns:
-        materiales_pendientes = len(
-            materiales[
-                materiales["estado"].astype(str).str.lower().isin(
-                    ["pendiente", "solicitado", "faltante", "a enviar"]
-                )
-            ]
-        )
-
-    # ------------------------------------------------------------
-    # Resumen operativo.
-    # ------------------------------------------------------------
-    st.markdown("### Resumen operativo")
-
-    k1, k2, k3, k4 = st.columns(4)
-
-    with k1:
+        if editorial_para_cliente(cliente):
+            try:
+                repo = editorial_repo(cliente, client_view=True)
+                if repo:
+                    pieces, requests = repo.pieces(), list_tracking(repo)
+            except EditorialUnavailable:
+                st.caption("El calendario no está disponible en este momento.")
+        else:
+            legacy = load_contenidos(cliente).fillna("").to_dict("records")
+            pieces = [dict(p, review_open=True) for p in legacy if str(p.get("estado", "")).strip().casefold()
+                      in ("pendiente de aprobación", "en revisión", "a aprobar")]
+        materials = load_materiales(cliente).fillna("").to_dict("records")
+    approvals, deliveries, work = attention(pieces, requests, materials)
+    if approvals or deliveries or work:
+        st.subheader("Qué necesita tu atención")
         with st.container(border=True):
-            st.caption("Frentes activos")
-            st.markdown(f"## {len(objetivos_activos)}")
-
-    with k2:
-        with st.container(border=True):
-            st.caption("Avance promedio")
-            st.markdown(f"## {avance_promedio}%")
-
-    with k3:
-        with st.container(border=True):
-            st.caption("Aprobaciones pendientes")
-            st.markdown(f"## {aprobaciones_pendientes}")
-
-    with k4:
-        with st.container(border=True):
-            st.caption("Materiales pendientes")
-            st.markdown(f"## {materiales_pendientes}")
-
-    # ------------------------------------------------------------
-    # Acciones sugeridas: transforma métricas en próximos pasos.
-    # ------------------------------------------------------------
-    acciones = []
-
-    if aprobaciones_pendientes > 0:
-        acciones.append((
-            "Revisar aprobaciones",
-            "Aprobaciones",
-            f"{aprobaciones_pendientes} pendiente(s)",
-        ))
-
-    if materiales_pendientes > 0:
-        acciones.append((
-            "Revisar materiales",
-            "Materiales",
-            f"{materiales_pendientes} pendiente(s)",
-        ))
-
-    if (
-        not objetivos_activos.empty
-        and (servicios.get("consultoria") or servicios.get("contabilidad"))
-    ):
-        acciones.append((
-            "Ver plan de trabajo",
-            "Plan de trabajo",
-            f"{len(objetivos_activos)} activo(s)",
-        ))
-
-    if acciones:
-        st.markdown("### Qué requiere tu atención")
-        columnas_acciones = st.columns(len(acciones))
-
-        for indice, (etiqueta, destino, detalle) in enumerate(acciones):
-            with columnas_acciones[indice]:
-                st.caption(detalle)
-                if st.button(
-                    etiqueta,
-                    use_container_width=True,
-                    key=f"accion_inicio_{cliente}_{destino}",
-                ):
-                    st.session_state["menu_cliente_destino"] = destino
+            if approvals:
+                st.write(f"{len(approvals)} pieza(s) para aprobar")
+                if st.button("Revisar aprobaciones", key="inicio_aprobaciones", disabled=preview):
+                    st.session_state["menu_cliente_destino"] = "Aprobaciones"
                     st.rerun()
-    else:
-        st.success(
-            "Todo al día: no tenés aprobaciones ni materiales pendientes."
-        )
+            if work:
+                st.write(f"{len(work)} pedido(s) de material")
+                if st.button("Ver pedidos de material", key="inicio_materiales", disabled=preview):
+                    st.session_state["menu_cliente_destino"] = "Materiales"
+                    st.rerun()
+            for request in deliveries[:3]:
+                st.write(request["title"])
+                if st.button("Ver solicitud de insumo", key="inicio_insumo_"+request["id"], disabled=preview):
+                    st.session_state["menu_cliente_destino"] = "Calendario"
+                    st.session_state["client_tracking_destination"] = (cliente, request["id"])
+                    st.rerun()
+            if len(deliveries) > 3:
+                st.caption(f"Hay {len(deliveries)} solicitudes en Seguimiento con cliente.")
+    labels = [name for field, name in (("digital", "Ecosistema digital"), ("consultoria", "Consultoría"),
+              ("contabilidad", "Contabilidad / gestión")) if servicios.get(field)]
+    if labels:
+        st.subheader("Servicios activos")
+        st.write(" · ".join(labels))
+    if show_balance:
+        render_resumen_cuenta_corriente_inicio(cliente, preview=preview)
 
-    # ------------------------------------------------------------
-    # Próximas acciones + pendientes digitales.
-    # ------------------------------------------------------------
-    col_acciones, col_digital = st.columns([1.2, 1])
 
-    with col_acciones:
-        st.markdown("### Próximas acciones")
-
-        if objetivos_activos.empty:
-            st.info("No hay próximas acciones cargadas.")
-        else:
-            proximos = objetivos_activos.copy()
-
-            if "fecha_limite" in proximos.columns:
-                proximos = proximos.sort_values("fecha_limite", ascending=True)
-
-            proximos = proximos.head(3)
-
-            for _, row in proximos.iterrows():
-                objetivo_txt = str(row.get("objetivo", "") or "Sin título")
-                descripcion_txt = str(row.get("descripcion", "") or "")
-                estado_txt = str(row.get("estado", "") or "Pendiente")
-                prioridad_txt = str(row.get("prioridad", "") or "Media")
-                fecha_limite_txt = str(row.get("fecha_limite", "") or "")
-                avance_val = int(float(row.get("avance", 0) or 0))
-
-                with st.container(border=True):
-                    st.markdown(f"**{objetivo_txt}**")
-
-                    if descripcion_txt:
-                        st.write(descripcion_txt)
-
-                    st.caption(f"Estado: {estado_txt} · Prioridad: {prioridad_txt} · Límite: {fecha_limite_txt}")
-                    st.progress(avance_val / 100)
-                    st.caption(f"Avance: {avance_val}%")
-
-    with col_digital:
-        st.markdown("### Pendientes digitales")
-
-        pendientes = []
-
-        if aprobaciones_pendientes > 0:
-            pendientes.append(f"{aprobaciones_pendientes} aprobación(es) pendiente(s).")
-
-        if materiales_pendientes > 0:
-            pendientes.append(f"{materiales_pendientes} material(es) pendiente(s).")
-
-        if pendientes:
-            for item in pendientes:
-                st.warning(item)
-        else:
-            st.success("No hay pendientes digitales críticos.")
 
 
 
@@ -10727,8 +10547,9 @@ def render_cuenta_corriente_admin():
 
 
 
-def render_cuenta_corriente_cliente(cliente):
-    if not puede_ver_cuenta_corriente():
+def render_cuenta_corriente_cliente(cliente, *, preview=False):
+    if not cliente or cliente not in clientes_visibles_para_usuario() or (
+            not preview and not puede_ver_cuenta_corriente()):
         st.warning("No tenés permisos para ver cuenta corriente.")
         return
 
@@ -10815,8 +10636,8 @@ def render_cuenta_corriente_cliente(cliente):
         ~cuenta_vista["estado"].astype(str).isin(["Pagado", "Bonificado"])
     ].copy()
 
-    if pendientes.empty:
-        st.success("No hay honorarios pendientes de pago.")
+    if preview or pendientes.empty:
+        render_comprobantes_cliente(cuenta_vista)
         return
 
     st.markdown("### Informar pago")
@@ -10853,7 +10674,8 @@ def render_cuenta_corriente_cliente(cliente):
                 st.error("Agregá una observación o adjuntá un comprobante.")
             else:
                 cuenta_full = cargar_cuenta_corriente()
-                mask = cuenta_full["id"].astype(str) == str(mov_id)
+                mask = (cuenta_full["id"].astype(str) == str(mov_id)) & (
+                    cuenta_full["cliente"].astype(str) == str(cliente))
 
                 if not mask.any():
                     st.error("No se encontró el movimiento en la base.")
@@ -10883,6 +10705,10 @@ def render_cuenta_corriente_cliente(cliente):
                     st.success("Pago informado correctamente.")
                     st.rerun()
 
+    render_comprobantes_cliente(cuenta_vista)
+
+
+def render_comprobantes_cliente(cuenta):
     with st.expander("Comprobantes cargados"):
         con_comprobante = cuenta[
             cuenta.get("comprobante_base64", "").astype(str).str.strip() != ""
@@ -10903,7 +10729,7 @@ def render_cuenta_corriente_cliente(cliente):
                         data=data,
                         file_name=nombre,
                         mime=tipo,
-                        key=f"download_cc_{row.get('id', '')}",
+                        key=f"download_cc_{row.get('cliente', '')}_{row.get('id', '')}",
                     )
                 except Exception:
                     st.caption(f"No se pudo preparar el comprobante de {row.get('mes', '')}.")
@@ -11139,7 +10965,7 @@ def columnas_reportes_completas():
     ]
 
 
-def editorial_repo(cliente):
+def editorial_repo(cliente, *, client_view=False):
     username = st.session_state.get("username", "")
     role = st.session_state.get("role", "")
     current_user = load_users().get(username)
@@ -11153,7 +10979,7 @@ def editorial_repo(cliente):
     if cliente not in allowed or not editorial_para_cliente(cliente):
         st.error("No tenés acceso editorial para este cliente.")
         return None
-    repo = open_editorial(cliente, username, role, allowed,
+    repo = open_editorial(cliente, username, "cliente" if client_view else role, allowed,
                          get_postgres_engine() if usar_postgres() else None)
     if repo:
         def people():
@@ -11186,15 +11012,17 @@ def render_editorial_module(cliente, mode="calendar"):
     try:
         repo = editorial_repo(cliente)
         if repo:
-            if mode == "reports":
-                report_view(repo, lambda periodo: editoriales_fuentes(cliente, periodo))
-            else:
-                def materials():
-                    return [(str(r["id"]), str(r["solicitud"])) for r in load_materiales(cliente).to_dict("records")
-                            if r.get("id")]
-                calendar_view(repo, review_only=mode == "approvals",
-                                      legacy=lambda: load_contenidos(cliente).fillna(""), materials=materials,
-                                      sources=lambda periodo: editoriales_fuentes(cliente, periodo))
+            def materials():
+                return [(str(r["id"]), str(r["solicitud"])) for r in load_materiales(cliente).to_dict("records")
+                        if r.get("id")]
+            target = st.session_state.pop("client_tracking_destination", None) if mode == "calendar" else None
+            calendar_view(repo, review_only=mode == "approvals",
+                          legacy=lambda: load_contenidos(cliente).fillna(""), materials=materials,
+                          sources=lambda periodo: editoriales_fuentes(cliente, periodo),
+                          reports=mode == "reports" and st.session_state.get("sidebar_page_changed", True),
+                          tracking_target=target[1] if target and target[0] == cliente and repo.access.role == "cliente" else None,
+                          historical=(lambda: render_reportes_gestion_legacy(cliente, "equipo"))
+                          if repo.access.role == "staff" else lambda: render_reportes_archivo_cliente(cliente))
     except EditorialUnavailable:
         st.info("El módulo editorial necesita la migración de datos antes de habilitarse.")
 
@@ -11212,11 +11040,7 @@ def render_reportes_gestion(cliente_fijo="", modo="admin"):
         if not editorial_para_cliente(cliente_fijo):
             render_reportes_gestion_legacy(cliente_fijo, "equipo")
             return
-        nuevo, anterior = st.tabs(["Informes mensuales", "Carga de PDF anterior"])
-        with nuevo:
-            render_editorial_module(cliente_fijo, "reports")
-        with anterior:
-            render_reportes_gestion_legacy(cliente_fijo, "equipo")
+        render_editorial_module(cliente_fijo, "reports")
         return
     render_reportes_gestion_legacy(cliente_fijo, modo)
 
@@ -12165,16 +11989,19 @@ def render_crud_table(title, path, df=None, cliente_preview=""):
 
 
 
-def render_vista_cliente_admin(clientes, contenidos, materiales, campanias, reportes):
+def render_vista_cliente_admin():
     header("Vista cliente", "Previsualización del portal según cliente.")
-
-    if clientes.empty:
+    clients = clientes_visibles_para_usuario()
+    if not clients or st.session_state.get("role") not in ("admin", "admin_general"):
         st.info("No hay clientes.")
         return
-
-    cliente = st.selectbox("Cliente", clientes["cliente"].astype(str).tolist())
-
-    render_inicio_cliente(cliente, contenidos, materiales, campanias, reportes)
+    cliente = st.selectbox("Cliente", clients, key="admin_portal_preview_client")
+    st.caption("Vista de solo lectura. No modifica datos ni actúa por el cliente.")
+    section = st.segmented_control("Previsualizar", ("Inicio", "Cuenta corriente"), default="Inicio")
+    if section == "Cuenta corriente":
+        render_cuenta_corriente_cliente(cliente, preview=True)
+    else:
+        render_inicio_cliente_ejecutivo(cliente, preview=True)
 
 
 # ============================================================
@@ -19706,6 +19533,8 @@ def main():
         return
 
     menu = sidebar()
+    st.session_state["sidebar_page_changed"] = menu != st.session_state.get("sidebar_previous_page")
+    st.session_state["sidebar_previous_page"] = menu
     if not (menu in ("Calendario", "Aprobaciones") and st.session_state.get("role") == "cliente"
             and editorial_para_cliente(st.session_state.get("cliente", ""))):
         banner_cliente_global()
@@ -19737,7 +19566,7 @@ def main():
         elif menu == "Campañas":
             render_campanias(cliente, load_campanias(cliente))
         elif menu == "Reportes":
-            render_reportes(cliente, load_reportes(cliente))
+            render_reportes(cliente)
         elif menu == "Plan de trabajo":
             render_plan_trabajo(cliente, modo="cliente")
         elif menu == "Cash Flow":
@@ -19763,8 +19592,10 @@ def main():
             if menu == "Sin clientes asignados":
                 header("Sin clientes asignados", "Pedile a un administrador que te asigne clientes desde Usuarios.")
                 st.info("Todavía no tenés clientes asignados para operar.")
+            elif role_actual == "equipo" and menu in ACCOUNTING_PAGES and not equipo_contable_habilitado(cliente_equipo):
+                st.warning("Tu usuario no tiene habilitada esta función contable para el cliente seleccionado.")
             elif menu == "Portal cliente":
-                render_inicio_cliente_ejecutivo(cliente_equipo)
+                render_inicio_cliente_ejecutivo(cliente_equipo, preview=True, show_balance=False)
             elif menu == "Plan de trabajo":
                 render_plan_trabajo("", modo="equipo")
             elif menu == "Cash Flow":
@@ -19810,10 +19641,7 @@ def main():
                     cliente_equipo,
                 )
             elif menu == "Reportes":
-                render_reportes_gestion(
-                    cliente_fijo=cliente_equipo,
-                    modo="equipo",
-                )
+                render_contenidos_equipo(cliente_equipo, reports=True)
             elif menu == "Tareas":
                 render_tareas_internas(cliente_fijo=cliente_equipo, modo="equipo")
 
@@ -19853,8 +19681,7 @@ def main():
             elif menu == "Actividad":
                 render_actividad_admin()
             elif menu == "Vista cliente":
-                clientes, contenidos, materiales, campanias, reportes, _ = load_data()
-                render_vista_cliente_admin(clientes, contenidos, materiales, campanias, reportes)
+                render_vista_cliente_admin()
 
     perf_log(
         f"menu role={role or '-'} opción={menu}",

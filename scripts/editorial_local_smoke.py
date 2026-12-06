@@ -24,6 +24,9 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from am_hub_editorial_period import month_label, weeks_in_month
+from sqlalchemy import create_engine
+from am_hub_editorial import Access, Editorial, META, now, planned_piece
+from am_hub_editorial_tracking_resources import save_tracking, share_tracking
 
 
 def csv_file(root, name, columns, rows):
@@ -70,6 +73,26 @@ def main():
         env.update(AM_HUB_DATA_DIR=tmp, AM_HUB_EDITORIAL_LOCAL_DB=str(folder/"editorial.db"),
                    AM_HUB_EDITORIAL_V2="1",
                    STREAMLIT_BROWSER_GATHER_USAGE_STATS="false")
+        if "--role-views" in sys.argv:
+            csv_file(folder, "campanias", "id,cliente,campania,estado",
+                     [("1","Cuenta Demo C","Pauta de prueba","Entregada"),
+                      ("2","Cuenta Demo A","Campaña interna","Borrador")])
+            csv_file(folder, "materiales", "id,cliente,solicitud,estado",
+                     [("mat-a","Cuenta Demo A","Grabación pedida","Solicitado"),
+                      ("mat-b","Cuenta Demo C","Insumo de otra cuenta","Solicitado")])
+            csv_file(folder, "cuenta_corriente", "id,cliente,mes,concepto,importe,moneda,estado,comprobante_nombre,comprobante_base64",
+                     [("1","Cuenta Demo A","2026-12","Honorarios A",350,"ARS","Pendiente","demo-a.pdf","JVBERi0="),
+                      ("1","Cuenta Demo C","2026-12","Honorarios C",400,"ARS","Pagado","demo-otra.pdf","JVBERi0=")])
+            db = create_engine(f"sqlite:///{folder/'editorial.db'}")
+            META.create_all(db)
+            repo = Editorial(db, Access("Demo", "staff", ("Cuenta Demo A",)), "Cuenta Demo A")
+            item = repo.save_piece(planned_piece("Pieza compartida de prueba", now(), "Instagram", "Feed", "Texto"))
+            repo.transition([(item, 1)], "Enviado")
+            repo.save_piece(planned_piece("Pieza secreta de prueba", now(), "Instagram", "Feed", "Texto"))
+            tracking_id = save_tracking(repo, "Pedido de logo de prueba", "Pendiente", None, "", "", "", "Pasar logo.")
+            share_tracking(repo, tracking_id, 1)
+            save_tracking(repo, "Pedido no compartido", "Pendiente", None, "", "", "", "No mostrar.")
+            db.dispose()
         url = f"http://127.0.0.1:{port}"
         with (folder/"server.log").open("w+") as logs:
             server = subprocess.Popen([sys.executable, "-m", "streamlit", "run", "app.py",
@@ -120,6 +143,8 @@ def main():
                         if page.viewport_size["width"] < 768 and sidebar.get_attribute("aria-expanded") == "true":
                             sidebar.locator('[data-testid="stSidebarCollapseButton"] button, [data-testid="stSidebarHeader"] button').first.click()
                     def tab(page, label):
+                        if label == "Seguimiento":
+                            label = "Seguimiento con cliente"
                         page.get_by_test_id("stMain").get_by_text(label, exact=True).first.click()
                     def action(page, label):
                         page.get_by_role("button", name=label, exact=True).click()
@@ -142,6 +167,44 @@ def main():
                     def week_for(page, day):
                         lo, hi = next((lo, hi) for lo, hi in weeks_in_month(day.replace(day=1)) if lo <= day <= hi)
                         week(page, f"{lo:%d/%m} al {hi:%d/%m}")
+                    if "--role-views" in sys.argv:
+                        client = sign_in("editorial-a", 390)
+                        expect(client.get_by_text("Qué necesita tu atención", exact=True)).to_be_visible()
+                        expect(client.get_by_role("radio", name="Campañas")).to_have_count(0)
+                        expect(client.get_by_text("Pedido no compartido", exact=True)).to_have_count(0)
+                        action(client, "Ver solicitud de insumo")
+                        expect(client.get_by_role("heading", name="Pedido de logo de prueba")).to_be_visible()
+                        expect(client.get_by_role("textbox", name="Observación para AM")).to_be_visible()
+                        goto(client, "Inicio")
+                        action(client, "Revisar aprobaciones")
+                        expect(client.get_by_role("heading", name="Pieza compartida de prueba")).to_be_visible()
+                        expect(client.get_by_text("Pieza secreta de prueba", exact=True)).to_have_count(0)
+                        goto(client, "Inicio")
+                        action(client, "Ver pedidos de material")
+                        expect(client.get_by_text("Grabación pedida", exact=True)).to_be_visible()
+                        expect(client.get_by_text("Insumo de otra cuenta", exact=True)).to_have_count(0)
+                        other = sign_in("editorial-c", 390)
+                        expect(other.get_by_role("radio", name="Campañas")).to_be_attached()
+                        admin = sign_in("editorial-admin", 1280)
+                        goto(admin, "Vista cliente")
+                        expect(admin.get_by_text("Qué necesita tu atención", exact=True)).to_be_visible()
+                        expect(admin.get_by_role("button", name="Ver solicitud de insumo")).to_be_disabled()
+                        expect(admin.get_by_text("Pedido no compartido", exact=True)).to_have_count(0)
+                        action(admin, "Cuenta corriente")
+                        expect(admin.get_by_role("button", name="Marcar como pagado")).to_have_count(0)
+                        admin.get_by_text("Comprobantes cargados", exact=True).click()
+                        expect(admin.get_by_text(re.compile("Descargar demo-a.pdf"))).to_be_visible()
+                        expect(admin.get_by_text(re.compile("demo-otra.pdf"))).to_have_count(0)
+                        goto(admin, "Administración")
+                        expect(admin.get_by_role("radio", name="Edición rápida")).to_be_attached()
+                        team = sign_in("editorial-team", 1280)
+                        goto(team, "Reportes")
+                        expect(team.get_by_role("heading", name="Informes mensuales")).to_be_visible()
+                        expect(team.get_by_role("button", name="Carga de PDF anterior", exact=True)).to_be_visible()
+                        expect(team.get_by_role("radio", name="Tareas internas")).to_be_attached()
+                        browser.close()
+                        print("OK: Inicio, accesos a insumos/aprobaciones, pauta, vista previa y reportes del equipo.")
+                        return
                     if "--weekly-ideas" in sys.argv:
                         team = sign_in("editorial-team", 1280)
                         goto(team, "Contenidos")
