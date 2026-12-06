@@ -1,4 +1,4 @@
-# Piloto editorial y de informes mensuales
+# Espacio editorial e informes mensuales
 
 Los menús de Contenidos, Calendario, Aprobaciones e Informes incorporan el flujo v2
 para las cuentas con Ecosistema digital activo. `AM_HUB_EDITORIAL_V2=0` es
@@ -134,3 +134,21 @@ El aviso es interno y queda a criterio del equipo cuándo compartir.
   y permisos, entrega de datos de AM Hub y retiro de accesos. Acordar inventario,
   documentación administrativa, retención, eliminación, copias y manejo de datos;
   no remitir datos confidenciales a IA o terceros sin autorización escrita.
+## Servicio contratado
+
+Desde **Contenidos** (equipo/admin) o **Calendario** (cliente), la ficha vive en
+el mismo espacio editorial. Es editable por el equipo autorizado para la cuenta;
+el portal del cliente solo muestra la última copia compartida. Guardar no reemplaza
+esa copia. Las observaciones internas nunca forman parte de la copia compartida.
+Retirar la ficha no borra su borrador. Los enlaces HTTPS se abren sin pedirlos al
+servidor y mantienen los permisos del proveedor: no se publican ni se conceden accesos.
+
+El avance usa versiones vigentes e IDs únicos. Las aprobaciones y la programación
+se imputan por fecha de agenda, las publicaciones por fecha real registrada, en
+horario argentino. Una cancelación anterior a la publicación queda en el historial
+pero deja de sumar. El mes muestra sus ventanas semanales individualmente y no
+prorratea límites cortados. Una condición se muestra junto a la cantidad y no se
+infiere un incumplimiento; un tope es una referencia, no un mínimo. El borrador de
+informe toma las metas de la copia compartida; informes ya cerrados no se actualizan.
+Las copias anteriores continúan funcionando. No hace falta una migración adicional:
+se usa la misma tabla editorial por cuenta, con un tipo de registro separado.

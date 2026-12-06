@@ -4408,6 +4408,19 @@ def render_contenidos_equipo(cliente):
                         st.error(f"No se pudo eliminar el contenido: {error}")
 
 
+def selector_cliente_editorial(clientes, widget):
+    """Share the last selection across admin views without retaining a removed account."""
+    selected = st.session_state.get("cliente_editorial_activo")
+    if selected not in clientes:
+        selected = clientes[0]
+    st.session_state[widget] = selected
+
+    def remember():
+        st.session_state["cliente_editorial_activo"] = st.session_state[widget]
+
+    return st.selectbox("Cliente", clientes, key=widget, on_change=remember)
+
+
 def render_contenidos_admin():
     clientes_df = load_clientes()
 
@@ -4435,11 +4448,7 @@ def render_contenidos_admin():
         st.info("No hay clientes disponibles.")
         return
 
-    cliente_seleccionado = st.selectbox(
-        "Cliente",
-        clientes,
-        key="cliente_contenidos_admin",
-    )
+    cliente_seleccionado = selector_cliente_editorial(clientes, "cliente_contenidos_admin")
 
     render_contenidos_equipo(cliente_seleccionado)
 
@@ -11174,8 +11183,9 @@ def render_editorial_module(cliente, mode="calendar"):
                     return [(str(r["id"]), str(r["solicitud"])) for r in load_materiales(cliente).to_dict("records")
                             if r.get("id")]
                 pieces = calendar_view(repo, review_only=mode == "approvals",
-                                      legacy=lambda: load_contenidos(cliente), materials=materials)
-                if mode == "calendar" and repo.access.role == "cliente":
+                                      legacy=lambda: load_contenidos(cliente), materials=materials,
+                                      sources=lambda periodo: editoriales_fuentes(cliente, periodo))
+                if mode == "calendar" and repo.access.role == "cliente" and pieces is not None:
                     if not st.checkbox("Ver historial del calendario anterior", key=f"editorial_history_{cliente}"):
                         return
                     history = load_contenidos(cliente)
@@ -11205,7 +11215,7 @@ def render_reportes_gestion(cliente_fijo="", modo="admin"):
             if not clientes:
                 st.info("No hay clientes disponibles.")
                 return
-            cliente_fijo = st.selectbox("Cliente", clientes, key="editorial_reports_customer")
+            cliente_fijo = selector_cliente_editorial(clientes, "editorial_reports_customer")
         if not editorial_para_cliente(cliente_fijo):
             render_reportes_gestion_legacy(cliente_fijo, "equipo")
             return

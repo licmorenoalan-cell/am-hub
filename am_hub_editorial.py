@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 CHANNELS = ("Instagram", "Facebook", "LinkedIn", "Web", "Mailing", "TikTok", "YouTube", "Otro")
 FORMATS = ("Feed", "Placa", "Carrusel", "Reel", "Story", "Video", "Circular", "Novedad", "Otro")
-STATES = ("Borrador", "Enviado", "Cambios solicitados", "Aprobado", "Programado", "Publicado")
+STATES = ("Borrador", "Enviado", "Cambios solicitados", "Aprobado", "Programado", "Publicado", "Cancelado")
 SHOOT_STATES = ("Propuesta", "Confirmada", "Realizada", "Reprogramada")
 SHOOT_MODES = ("Presencial", "Remota", "Híbrida")
 STRATEGY_FIELDS = ("objective", "audience", "pillars", "metrics", "owners", "inputs")
@@ -177,7 +177,7 @@ class Editorial:
                     visible = dict(visible, state="Revisión cerrada")
                     versions = versions[:-1] + [visible]
                 history = [e for e in doc["history"] if e["action"] in (
-                    "Enviado", "Cambios solicitados", "Aprobado", "Programado", "Publicado",
+                    "Enviado", "Cambios solicitados", "Aprobado", "Programado", "Publicado", "Cancelado",
                     "Aprobación invalidada por nueva versión")
                            and e["version"] in {v["number"] for v in versions}]
             else:
@@ -212,8 +212,8 @@ class Editorial:
             old = doc["versions"][-1] if doc["versions"] else None
             if old and old.get("legacy_id"):
                 fields = dict(fields, legacy_id=old["legacy_id"])
-            if old and old["state"] == "Publicado":
-                raise ValueError("Una publicación registrada no se reescribe. Creá otra pieza.")
+            if old and old["state"] in ("Publicado", "Cancelado"):
+                raise ValueError("Una pieza publicada o cancelada no se reescribe. Creá otra pieza.")
             number = len(doc["versions"]) + 1
             asset = number if media else old.get("asset") if old and keep_media else None
             doc["versions"].append(dict(fields, number=number, state="Borrador", asset=asset, shared=False,
@@ -248,7 +248,8 @@ class Editorial:
             raise ValueError("Hay piezas duplicadas en la selección.")
         allowed = {"Enviado": ("Borrador",), "Aprobado": ("Enviado",),
                    "Cambios solicitados": ("Enviado",), "Programado": ("Aprobado",),
-                   "Publicado": ("Aprobado", "Programado")}
+                   "Publicado": ("Aprobado", "Programado"),
+                   "Cancelado": ("Borrador", "Enviado", "Cambios solicitados", "Aprobado", "Programado")}
         with self.engine.begin() as conn:
             for ident, expected in sorted(selected):
                 rev, doc = self._read(conn, "piece", ident)
@@ -270,6 +271,8 @@ class Editorial:
                 if action == "Aprobado":
                     v["approved"] = True
                     v["approved_at"] = now().isoformat(timespec="minutes")
+                if action == "Cancelado":
+                    v["approved"] = False
                 v["state"] = action
                 doc["history"].append(self._event(v["number"], action, note))
                 self._save(conn, "piece", ident, rev, doc)
@@ -460,6 +463,8 @@ def quota_rows(pieces, start, end, settings):
         return bool(value) and start.isoformat() <= value[:10] <= end.isoformat()
     groups = {}
     for p in pieces:
+        if p["state"] in ("Cancelado", "Revisión cerrada"):
+            continue
         group = groups.setdefault((p["channel"], p["format"]), [0, 0, 0])
         if inside(p["scheduled"]):
             group[0] += 1

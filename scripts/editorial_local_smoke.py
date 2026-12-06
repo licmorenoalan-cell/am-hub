@@ -114,6 +114,30 @@ def main():
                     goto(admin, "Contenidos")
                     expect(admin.get_by_role("heading", name="Calendario editorial")).to_be_visible()
                     print(f"PERF desktop contenidos {(time.perf_counter()-started)*1000:.0f}ms", flush=True)
+                    admin.get_by_text("Servicio contratado", exact=True).click()
+                    admin.get_by_text("Editar ficha de servicio", exact=True).click()
+                    for label, value in [("Descripción breve", "Servicio editorial de prueba"),
+                                         ("Qué incluye", "Planificación y piezas de prueba"),
+                                         ("Observaciones internas", "Ficha interna: no compartir")]:
+                        widget = admin.get_by_role("textbox", name=label, exact=True)
+                        widget.fill(value)
+                        widget.press("Tab")
+                    admin.get_by_role("button", name="Guardar borrador de ficha").click()
+                    expect(admin.get_by_role("button", name="Compartir ficha guardada con el cliente")).to_be_visible()
+                    admin.get_by_text("Metas y vigencia", exact=True).click()
+                    goal = admin.get_by_role("textbox", name="Nombre visible", exact=True)
+                    goal.fill("Feed de prueba")
+                    goal.press("Tab")
+                    formats = admin.get_by_role("combobox", name=re.compile(r"Formatos incluidos$"))
+                    formats.click()
+                    admin.get_by_role("option", name="Feed", exact=True).click()
+                    formats.press("Escape")
+                    qty = admin.get_by_role("spinbutton", name="Cantidad (se ignora en Sin meta)")
+                    qty.fill("4")
+                    qty.press("Tab")
+                    admin.get_by_role("button", name="Guardar meta").click()
+                    expect(admin.get_by_text(re.compile(r"Feed de prueba · Instagram · "))).to_be_visible()
+                    admin.get_by_text("Servicio contratado", exact=True).click()
                     # Build the calendar first; the tracking form is exercised after
                     # the editorial/mobile checks so its data cannot mask regressions.
                     admin.get_by_text("Gestionar estrategia", exact=True).click()
@@ -178,6 +202,12 @@ def main():
                     client.get_by_role("button", name="Ver estrategia y agenda editorial").click()
                     expect(client.get_by_text("No hay piezas ni jornadas para esta vista.")).to_be_visible()
                     expect(client.get_by_text("Todavía no hay estrategia compartida.", exact=True)).to_be_visible()
+                    expect(client.get_by_text("Servicio contratado", exact=True)).to_have_count(0)
+                    admin.get_by_text("Servicio contratado", exact=True).click()
+                    admin.get_by_text("Editar ficha de servicio", exact=True).click()
+                    admin.get_by_role("button", name="Compartir ficha guardada con el cliente").click()
+                    expect(admin.get_by_role("button", name="Retirar ficha del portal")).to_be_visible()
+                    admin.get_by_text("Servicio contratado", exact=True).click()
                     admin.get_by_role("button", name="Compartir estrategia con el cliente").click()
                     admin.get_by_text("Abrir jornada", exact=True).click()
                     admin.get_by_role("button", name="Compartir jornada con el cliente").click()
@@ -209,6 +239,11 @@ def main():
                     goto(team, "Contenidos")
                     expect(team.get_by_role("heading", name="Calendario editorial")).to_be_visible()
                     assert "Cuenta Demo C" not in team.get_by_test_id("stSidebar").inner_text()
+                    workspace = team.get_by_test_id("stMain")
+                    for tab, heading in [("Estrategia", "Estrategia editorial"), ("Seguimiento", "Seguimiento editorial"),
+                                         ("Reportes", "Informes mensuales"), ("Calendario", "Calendario editorial")]:
+                        workspace.get_by_text(tab, exact=True).first.click()
+                        expect(team.get_by_role("heading", name=heading, exact=True)).to_be_visible()
                     started = time.perf_counter()
                     goto(client, "Calendario")
                     first_piece = client.get_by_role("heading", name="Pieza sintética semanal")
@@ -226,6 +261,13 @@ def main():
                     client.get_by_test_id("stMain").evaluate("el => el.scrollTop = 0")
                     first_piece_top = first_piece.evaluate("el => el.getBoundingClientRect().top")
                     assert 0 < first_piece_top < 750, f"Primera pieza fuera del primer tramo: {first_piece_top}px"
+                    client.get_by_text("Servicio contratado", exact=True).click()
+                    expect(client.get_by_text("Servicio editorial de prueba", exact=True)).to_be_visible()
+                    expect(client.get_by_text(re.compile(r"Aprobadas 1 de 4 \(25%\) · Publicadas 0 de 4 \(0%\)"))).to_be_visible()
+                    expect(client.get_by_text("Ficha interna: no compartir", exact=True)).to_have_count(0)
+                    expect(client.get_by_text("Editar ficha de servicio", exact=True)).to_have_count(0)
+                    assert client.get_by_test_id("stMain").evaluate("el => el.scrollWidth <= el.clientWidth + 3")
+                    client.get_by_text("Servicio contratado", exact=True).click()
                     print(f"Primera pieza en el calendario móvil (sin scroll): {first_piece_top:.0f}px", flush=True)
                     expect(client.get_by_text("Objetivo del mes: Mostrar experiencia con casos prácticos.", exact=True)).to_be_visible()
                     expect(client.get_by_text("Foco de la semana del", exact=False).filter(has_text="Guías para la semana elegida")).to_be_visible()
@@ -338,6 +380,7 @@ def main():
                     expect(client.get_by_text("Texto del informe de prueba.")).to_be_visible()
                     separate = sign_in("editorial-c", 390)
                     goto(separate, "Calendario")
+                    expect(separate.get_by_text("Servicio contratado", exact=True)).to_have_count(0)
                     expect(separate.get_by_text(re.compile(r"^En curso ·"))).to_have_count(0)
                     goto(separate, "Reportes")
                     expect(separate.get_by_text("Todavía no hay informes mensuales compartidos.")).to_be_visible()
@@ -347,6 +390,11 @@ def main():
                         download.click()
                     pdf = Path(saved.value.path()).read_bytes()
                     assert pdf.startswith(b"%PDF-") and len(pdf) > 1000
+                    from pypdf import PdfReader
+                    pages = PdfReader(saved.value.path()).pages
+                    pdf_text = " ".join(" ".join(page.extract_text().split()) for page in pages)
+                    assert "Avance del servicio contratado" in pdf_text and "Feed de prueba" in pdf_text
+                    assert "Ficha interna: no compartir" not in pdf_text
                     if os.environ.get("AM_HUB_SMOKE_PDF"):
                         saved.value.save_as(os.environ["AM_HUB_SMOKE_PDF"])
                     browser.close()

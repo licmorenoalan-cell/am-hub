@@ -23,6 +23,9 @@ from am_hub_editorial_tracking import (
     TYPES as TRACK_TYPES, STATES as TRACK_STATES, OWNERS as TRACK_OWNERS, MAX_INSUMO,
     list_tracking, save_tracking, share_tracking, respond_tracking, tracking_asset,
 )
+from am_hub_editorial_service import (
+    MODES, PERIODS, RESOURCE_TYPES, mutate_service, progress_labels, service_card, service_progress,
+)
 
 LOG = logging.getLogger(__name__)
 LOGO = Path(__file__).parent / "assets" / "isologo_login_limpio.png"
@@ -176,7 +179,7 @@ def stats(repo, pieces, lo, hi, settings, month=False):
         st.caption("Facebook no suma una cuota de producción. Las semanas cortadas no se prorratean.")
 
 
-def calendar_view(repo, *, review_only=False, legacy=None, materials=None):
+def calendar_view(repo, *, review_only=False, legacy=None, materials=None, sources=None):
     with st.container(key="am_editorial_surface"):
         st.markdown("""<style>
         .st-key-am_editorial_surface [data-testid="stVerticalBlock"] {gap:.58rem}
@@ -190,26 +193,48 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=None):
         @media(max-width:600px) {.st-key-am_editorial_surface h2 {font-size:1.45rem}
           .st-key-am_editorial_surface [data-testid="stVerticalBlock"] {gap:.42rem}}
         </style>""", unsafe_allow_html=True)
-        return _calendar_view(repo, review_only=review_only, legacy=legacy, materials=materials)
+        return _calendar_view(repo, review_only=review_only, legacy=legacy, materials=materials, sources=sources)
 
 
-def _calendar_view(repo, *, review_only=False, legacy=None, materials=None):
+def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sources=None):
     staff = repo.access.role == "staff"
     scope = f"{repo.client}_{staff}_{review_only}"
-    pieces = repo.pieces()
-    plans = repo.strategies()
     # Request-local only: lazily share one lookup between open forms.
     def get_materials():
         nonlocal materials
         if callable(materials):
             materials = materials()
         return materials or ()
-    setting_rev, settings = repo.settings() if staff else (0, {})
     today = now().date()
     this_week = week_start(today)
     next_week = this_week + timedelta(days=7)
-    st.markdown("## Aprobaciones" if review_only else "## Calendario editorial")
+    section = "Calendario"
+    if not review_only:
+        section = st.radio("Vista editorial", ("Calendario", "Estrategia", "Seguimiento", "Reportes"),
+                           horizontal=True, label_visibility="collapsed", key="workspace_" + scope)
+    service_record = service_card(repo) if not review_only else (0, None)
+    has_service = bool(staff and service_record[1] and service_record[1].get("shared"))
+    if section == "Reportes":
+        service_view(repo, scope, repo.pieces, this_week, service_record)
+        report_view(repo, sources)
+        return None
+    pieces = repo.pieces() if section != "Seguimiento" else []
+    st.markdown("## Aprobaciones" if review_only else
+                "## Calendario editorial" if section == "Calendario" else f"## {section} editorial")
     st.caption(repo.client + " · hora Argentina")
+    if not review_only:
+        service_slot = st.container()
+        if section != "Calendario":
+            with service_slot:
+                service_view(repo, scope, lambda: pieces if section == "Estrategia" else repo.pieces(),
+                             this_week, service_record)
+            if section == "Estrategia":
+                strategy_view(repo, scope, pieces, this_week, repo.strategies())
+            else:
+                tracking_view(repo, scope)
+            return None
+    plans = repo.strategies()
+    setting_rev, settings = repo.settings() if staff else (0, {})
     if not review_only:
         status_slot = st.container()
         strategy_slot = st.container()
@@ -221,7 +246,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None):
         with st.expander("Configuración de la cuenta"):
             with st.form("settings_" + scope):
                 days = st.number_input("Anticipación operativa (días)", 0, 60, value=settings["days"])
-                contract = st.checkbox("Usar perfil editorial con cuotas", value=settings["contract"])
+                contract = st.checkbox("Usar perfil anterior para la regla de anticipación" if has_service
+                                       else "Usar perfil editorial con cuotas", value=settings["contract"])
                 start = st.date_input("Fecha de inicio acordada (si aplica)", value=date.fromisoformat(settings["start"]) if settings["start"] else None)
                 st.caption("Solo activar en la cuenta que tiene ese Anexo. Después del primer mes se respeta un mínimo de 7 días, sujeto a insumos y novedades.")
                 if st.form_submit_button("Guardar configuración"):
@@ -237,6 +263,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None):
     lo = this_week if mode == "Esta semana" else week_start(chosen)
     hi = lo + timedelta(days=6)
     if not review_only:
+        with service_slot:
+            service_view(repo, scope, lambda: pieces, lo if mode != "Todas" else this_week, service_record)
         with strategy_slot:
             strategy_view(repo, scope, pieces, lo if mode != "Todas" else None, plans)
     if mode == "Elegir otra semana":
@@ -316,11 +344,11 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None):
         if tools_panel:
             with st.expander("Contadores de semana y mes"):
                 st.markdown("**Semana seleccionada**")
-                stats(repo, pieces, lo, hi, settings)
+                stats(repo, pieces, lo, hi, settings if not has_service else {})
                 month = st.date_input("Mes de los contadores", lo, key="count_" + scope)
                 start, end = month_bounds(month.strftime("%Y-%m"))
                 st.markdown("**Mes seleccionado**")
-                stats(repo, pieces, start, end, settings, month=True)
+                stats(repo, pieces, start, end, settings if not has_service else {}, month=True)
     candidates = {p["id"]: p for p in display if (p["state"] == "Borrador" if staff else p["review_open"])}
     if candidates:
         token = sha256(repr([(i, p["revision"]) for i, p in candidates.items()]).encode()).hexdigest()[:16]
@@ -395,10 +423,13 @@ def piece_card(repo, p, staff, plans, opened=False):
                         hour = st.time_input("Hora real", now().time().replace(second=0, microsecond=0))
                         if st.form_submit_button("Confirmar registro interno"):
                             attempt(lambda: repo.transition(action, "Publicado", published_at=datetime.combine(day, hour, TZ)))
-            if state != "Publicado":
+            if state not in ("Publicado", "Cancelado"):
                 if st.checkbox("Editar y crear versión", key=key+"_edit"):
                     st.caption("Una nueva versión cierra la revisión anterior y deja sin efecto su aprobación y programación.")
                     piece_editor(repo, p, plans=plans)
+                if st.checkbox("Anular esta pieza", key=key+"_cancel_check"):
+                    if st.button("Confirmar cancelación", key=key+"_cancel"):
+                        attempt(lambda: repo.transition(action, "Cancelado"))
         elif p["review_open"]:
             with st.form(key+"_review"):
                 note = st.text_area("Motivo del cambio", max_chars=2000)
@@ -425,6 +456,140 @@ def safe_line(line):
                 + html.escape(line) + "</div>", unsafe_allow_html=True)
 
 
+def service_view(repo, scope, get_pieces, week, service_record):
+    staff = repo.access.role == "staff"
+    rev, record = service_record
+    if not staff and not record:
+        return
+    draft = record.get("draft") if staff else None
+    shared = record.get("shared") if staff else record
+    suffix = f"service_{scope}"
+    label = "Servicio contratado"
+    if not st.checkbox(label, key=suffix + "_open"):
+        return
+    if staff:
+        if not shared:
+            st.caption("Ficha interna. El cliente no la ve hasta que la compartas.")
+        elif any(draft.get(k) != v for k, v in shared.items()):
+            st.caption("Hay cambios de borrador. El cliente sigue viendo la versión compartida.")
+        if st.checkbox("Editar ficha de servicio", key=suffix + "_edit"):
+            service_editor(repo, rev, draft or {}, bool(shared), suffix)
+    if staff and shared and draft and any(draft.get(k) != v for k, v in shared.items()):
+        view = st.radio("Versión de la ficha", ("Compartida", "Borrador interno"), horizontal=True,
+                        key=suffix + "_view")
+        card = shared if view == "Compartida" else draft
+    else:
+        card = shared or draft
+    if not card:
+        return
+    card_title("Alcance y recursos")
+    safe_line(card["description"])
+    for field, title in (("included", "Incluye"), ("excluded", "No incluye"), ("notes", "Observaciones")):
+        if card.get(field):
+            st.markdown(f"**{title}**")
+            safe_line(card[field])
+    if staff and draft.get("internal") and st.checkbox("Ver notas internas", key=suffix+"_notes"):
+        safe_line(draft["internal"])
+    if card["resources"]:
+        st.markdown("**Recursos de la cuenta**")
+        for item in card["resources"]:
+            label = html.escape(item["kind"] + " · " + item["label"])
+            url = html.escape(item["url"], quote=True)
+            st.markdown(f'<a href="{url}" rel="noopener noreferrer" target="_blank">{label}</a>',
+                        unsafe_allow_html=True)
+        st.caption("Cada recurso conserva sus permisos originales. AM Hub no cambia el acceso al enlace.")
+    if card["goals"]:
+        card_title("Avance del calendario")
+        pieces = get_pieces()
+        chosen = st.radio("Período del avance", ("Semana de la agenda", "Mes"), horizontal=True,
+                          key=suffix + "_period")
+        if chosen == "Mes":
+            month = st.date_input("Mes del avance", week + timedelta(days=3), key=suffix + "_month")
+            begin, end = month_bounds(month.strftime("%Y-%m"))
+            rows = service_progress(pieces, card["goals"], begin, end)
+        else:
+            rows = service_progress(pieces, card["goals"], week, week + timedelta(days=6), ("Semanal",))
+            st.caption(f"Semana del {week:%d/%m/%Y}. Para las metas mensuales, elegí Mes.")
+        if not rows:
+            st.caption("No hay metas o referencias vigentes para este período.")
+        for row in rows:
+            safe_line(service_line(row))
+        if rows:
+            st.caption("Aprobación vigente según fecha de agenda; publicación según fecha real registrada. "
+                       "Programar no publica. Las ventanas parciales no se prorratean.")
+
+
+def service_line(row):
+    lo, hi = (date.fromisoformat(row[k]).strftime("%d/%m") for k in ("start", "end"))
+    approved, published, scheduled = progress_labels(row)
+    mode = row["mode"]
+    target = row["target"]
+    period = "semana" if row["window"] == "Semanal" else "mes"
+    reference = (f"Sin meta numérica · {period}" if target is None else
+                 f"Hasta {target} por {period}" if mode == "Hasta" else f"{mode}: {target} por {period}")
+    if row["partial"]:
+        reference += " · período parcial"
+    detail = f' · {row["note"]}' if row["note"] else ""
+    return f'{row["label"]} · {row["channel"]} · {lo}–{hi} · {reference} · {approved} · {published} · {scheduled}{detail}'
+
+
+def service_editor(repo, rev, draft, shared, key):
+    def save(card):
+        mutate_service(repo, rev, "save", card)
+    with st.form(f"{key}_text_{rev}"):
+        cols = (("description", "Descripción breve", 220), ("included", "Qué incluye", 1800),
+                ("excluded", "Qué no incluye", 1800), ("notes", "Observaciones compartibles", 1800),
+                ("internal", "Observaciones internas", 1800))
+        edited = {k: st.text_area(label, draft.get(k, ""), max_chars=limit) for k, label, limit in cols}
+        if st.form_submit_button("Guardar borrador de ficha"):
+            attempt(lambda: save(dict(draft, **edited)))
+    if not draft:
+        return
+    for field, title in (("resources", "Enlaces y recursos"), ("goals", "Metas y vigencia")):
+        if not st.checkbox(title, key=f"{key}_{field}_open"):
+            continue
+        items = draft[field]
+        index = st.selectbox(f"Editar {title.lower()}", [None, *range(len(items))],
+                             format_func=lambda i: items[i]["label"] if i is not None else "Agregar",
+                             key=f"{key}_{field}_selected_{rev}")
+        current = items[index] if index is not None else {}
+        with st.form(f"{key}_{field}_{rev}_{index}"):
+            label = st.text_input("Nombre visible", current.get("label", ""), max_chars=100)
+            if field == "resources":
+                kind = st.selectbox("Tipo de recurso", RESOURCE_TYPES,
+                                    index=RESOURCE_TYPES.index(current.get("kind", RESOURCE_TYPES[0])))
+                url = st.text_input("Enlace HTTPS con sus permisos de origen", current.get("url", ""), max_chars=2048)
+                new = dict(label=label, kind=kind, url=url)
+            else:
+                def option(label, key, values):
+                    return st.selectbox(label, values, index=values.index(current.get(key, values[0])))
+                channel = option("Canal", "channel", CHANNELS)
+                formats = st.multiselect("Formatos incluidos", FORMATS, default=current.get("formats", []))
+                window = option("Frecuencia", "window", PERIODS)
+                mode = option("Tipo de meta", "mode", MODES)
+                target = st.number_input("Cantidad (se ignora en Sin meta)", 1, 999, current.get("target") or 1)
+                start = st.date_input("Vigente desde", date.fromisoformat(current["start"]) if current else now().date())
+                end = st.date_input("Vigente hasta (opcional)", date.fromisoformat(current["end"]) if current.get("end") else None)
+                note = st.text_input("Condición o referencia", current.get("note", ""), max_chars=240)
+                new = dict(label=label, channel=channel, formats=formats, window=window, mode=mode,
+                           target=target, start=start.isoformat() if start else "", end=end.isoformat() if end else "",
+                           note=note)
+            if st.form_submit_button("Guardar recurso" if field == "resources" else "Guardar meta"):
+                updated = list(items)
+                if index is None:
+                    updated.append(new)
+                else:
+                    updated[index] = new
+                attempt(lambda: save(dict(draft, **{field: updated})))
+            if index is not None and st.form_submit_button("Quitar del borrador"):
+                attempt(lambda: save(dict(draft, **{field: [v for i, v in enumerate(items) if i != index]})))
+    st.caption("Compartir publica solo el alcance, los enlaces, las metas y las observaciones compartibles. No envía avisos.")
+    if st.button("Compartir ficha guardada con el cliente", key=key + "_share"):
+        attempt(lambda: mutate_service(repo, rev, "share"))
+    if shared and st.button("Retirar ficha del portal", key=key + "_hide"):
+        attempt(lambda: mutate_service(repo, rev, "hide"))
+
+
 def card_title(value):
     st.markdown(f'<h3 class="am-ed-title">{html.escape(value)}</h3>', unsafe_allow_html=True)
 
@@ -434,6 +599,7 @@ def card_meta(kind, state, *details, title=None):
         "Pendiente": ("#fff0c9", "#624100"), "En curso": ("#e6effa", "#22476b"),
         "En revisión": ("#eee8fa", "#453462"), "Finalizada": ("#e1f2e9", "#17563e"),
         "Enviado": ("#fff0c9", "#624100"), "Cambios solicitados": ("#fce5e2", "#80271d"),
+        "Cancelado": ("#fce5e2", "#80271d"),
         "Aprobado": ("#e1f2e9", "#17563e"), "Publicado": ("#e1f2e9", "#17563e"),
         "Confirmada": ("#e1f2e9", "#17563e"), "Realizada": ("#e1f2e9", "#17563e"),
         "Reprogramada": ("#fff0c9", "#624100"), "Propuesta": ("#e6effa", "#22476b"),
@@ -707,6 +873,7 @@ def report_sections(data):
           f'{r["publicado"]} publicadas', f'{r["pendiente"]} pendientes']) for r in auto["calendar"]]),
         ("Alcance de referencia", [f"{label}: {plan} previstas, {done} publicadas. {target}."
                                   for label, plan, done, target in auto["contract"]]),
+        ("Avance del servicio contratado", [service_line(row) for row in auto.get("service_progress", [])]),
         ("Calendario y publicaciones (automático)", [
             f'{p["title"]} · {p["channel"]} · {p["format"]} · v{p["version"]} · {p["state"]} · '
             f'Prevista: {p["planned"][:16].replace("T", " ")} · Real: {(p["real"] or "")[:16].replace("T", " ") or "sin dato"}'
@@ -809,7 +976,13 @@ def report_view(repo, sources=None):
             cols = sources(period)
             saved_periods = [{"mes": p} for p, (_, r) in reports.items() if r["closed"]]
             cols["previous"].extend(saved_periods)
-            snapshot = report_snapshot(period, repo.pieces(), repo.settings()[1], shoots=repo.shoots(), **cols)
+            pieces = repo.pieces()
+            card = service_card(repo)[1]["shared"]
+            snapshot = report_snapshot(period, pieces, {} if card else repo.settings()[1], shoots=repo.shoots(), **cols)
+            if card:
+                start, end = month_bounds(period)
+                snapshot["service_progress"] = service_progress(
+                    [p for p in pieces if p.get("shared")], card["goals"], start, end)
             repo.save_report(period, rev, "regenerate", auto=snapshot)
         if st.button("Regenerar datos automáticos" if record["draft"] else "Generar borrador", key="generate_"+key):
             attempt(generate)
