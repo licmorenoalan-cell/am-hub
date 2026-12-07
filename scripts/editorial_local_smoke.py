@@ -27,6 +27,7 @@ from am_hub_editorial_period import month_label, weeks_in_month
 from sqlalchemy import create_engine
 from am_hub_editorial import Access, Editorial, META, now, planned_piece
 from am_hub_editorial_tracking_resources import save_tracking, share_tracking
+from am_hub_editorial_service_plan import mutate_service
 
 
 def csv_file(root, name, columns, rows):
@@ -92,6 +93,18 @@ def main():
             tracking_id = save_tracking(repo, "Pedido de logo de prueba", "Pendiente", None, "", "", "", "Pasar logo.")
             share_tracking(repo, tracking_id, 1)
             save_tracking(repo, "Pedido no compartido", "Pendiente", None, "", "", "", "No mostrar.")
+            mutate_service(repo, 0, "save", {
+                "description": "Ficha visible de prueba", "internal": "Nota interna de prueba",
+                "goals": [{"label":"Cuota demo", "channel":"Instagram", "formats":["Feed"], "window":"Semanal",
+                           "mode":"Fija", "target":3, "start":active_month.isoformat()}],
+            })
+            mutate_service(repo, 1, "share")
+            period = active_month.strftime("%Y-%m")
+            repo.save_strategy(period, 0, {"objective":"Estrategia visible de prueba", "audience":"Empresas"}, {})
+            repo.share_strategy(period, 1)
+            other_repo = Editorial(db, Access("Demo", "staff", ("Cuenta Demo B","Cuenta Demo C")), "Cuenta Demo C")
+            other_repo.save_strategy(period, 0, {"objective":"Estrategia interna de prueba", "audience":"Empresas"}, {})
+            save_tracking(other_repo, "Tarjeta interna de prueba", "Pendiente", None, "", "", "", "No mostrar.")
             db.dispose()
         url = f"http://127.0.0.1:{port}"
         with (folder/"server.log").open("w+") as logs:
@@ -143,6 +156,9 @@ def main():
                         if page.viewport_size["width"] < 768 and sidebar.get_attribute("aria-expanded") == "true":
                             sidebar.locator('[data-testid="stSidebarCollapseButton"] button, [data-testid="stSidebarHeader"] button').first.click()
                     def tab(page, label):
+                        if page.get_by_test_id("stSidebar").get_by_role("radio", name="Estrategia", exact=True).count():
+                            goto(page, label)
+                            return
                         if label == "Seguimiento":
                             label = "Seguimiento con cliente"
                         page.get_by_test_id("stMain").get_by_text(label, exact=True).first.click()
@@ -170,6 +186,17 @@ def main():
                     if "--role-views" in sys.argv:
                         client = sign_in("editorial-a", 390)
                         expect(client.get_by_text("Qué necesita tu atención", exact=True)).to_be_visible()
+                        expect(client.get_by_text("Instagram · Feed · 3 · Fija · Semanal", exact=True)).to_be_visible()
+                        expect(client.get_by_text("Nota interna de prueba", exact=True)).to_have_count(0)
+                        action(client, "Ver estrategia")
+                        expect(client.get_by_text("Estrategia visible de prueba", exact=True)).to_be_visible()
+                        goto(client, "Calendario")
+                        expect(client.get_by_role("combobox", name=re.compile("Mes$"))).to_be_visible()
+                        expect(client.get_by_role("button", name="Seguimiento con cliente")).to_have_count(0)
+                        expect(client.get_by_role("button", name="Estrategia", exact=True)).to_have_count(0)
+                        goto(client, "Reportes")
+                        expect(client.get_by_role("heading", name="Informes mensuales")).to_be_visible()
+                        goto(client, "Inicio")
                         expect(client.get_by_role("radio", name="Campañas")).to_have_count(0)
                         expect(client.get_by_text("Pedido no compartido", exact=True)).to_have_count(0)
                         action(client, "Ver solicitud de insumo")
@@ -185,6 +212,10 @@ def main():
                         expect(client.get_by_text("Insumo de otra cuenta", exact=True)).to_have_count(0)
                         other = sign_in("editorial-c", 390)
                         expect(other.get_by_role("radio", name="Campañas")).to_be_attached()
+                        expect(other.get_by_text("Qué necesita tu atención", exact=True)).to_be_visible()
+                        expect(other.get_by_text("Todavía no hay cantidades contratadas compartidas.", exact=True)).to_be_visible()
+                        expect(other.get_by_text("Estrategia interna de prueba", exact=False)).to_have_count(0)
+                        expect(other.get_by_text("Tarjeta interna de prueba", exact=True)).to_have_count(0)
                         admin = sign_in("editorial-admin", 1280)
                         goto(admin, "Vista cliente")
                         expect(admin.get_by_text("Qué necesita tu atención", exact=True)).to_be_visible()
@@ -532,14 +563,13 @@ def main():
                         client.screenshot(path=os.environ["AM_HUB_SMOKE_MOBILE_PNG"])
                     if os.environ.get("AM_HUB_SMOKE_DESKTOP_PNG"):
                         team.screenshot(path=os.environ["AM_HUB_SMOKE_DESKTOP_PNG"])
-                    client.get_by_text("Servicio contratado", exact=True).click()
+                    goto(client, "Inicio")
                     expect(client.get_by_text("Servicio editorial de prueba", exact=True)).to_be_visible()
-                    expect(client.get_by_text(re.compile(r"Aprobadas 1 de 4 \(25%\) · Publicadas 0 de 4 \(0%\)"))).to_be_visible()
+                    expect(client.get_by_text("Instagram · Feed · 4 · Fija · Semanal", exact=True)).to_be_visible()
                     expect(client.get_by_text("Ficha interna: no compartir", exact=True)).to_have_count(0)
                     expect(client.get_by_text("Solo si hay material de prueba", exact=False)).to_have_count(0)
                     expect(client.get_by_role("button", name="Editar ficha", exact=True)).to_have_count(0)
                     assert client.get_by_test_id("stMain").evaluate("el => el.scrollWidth <= el.clientWidth + 3")
-                    action(client, "Volver")
                     print(f"Primera pieza en el calendario móvil (sin scroll): {first_piece_top:.0f}px", flush=True)
                     goto(client, "Materiales")
                     goto(client, "Calendario")

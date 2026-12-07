@@ -45,9 +45,11 @@ from am_hub_core import (
 from am_hub_i18n import LANGUAGES, normalize_language, translate
 # Separate module name so a live process can import the new workspace without
 # reusing the old editorial module or reloading it under concurrent sessions.
-from am_hub_editorial_workspace_roles import editorial_enabled, open_editorial, calendar_view, EditorialUnavailable
+from am_hub_editorial_workspace_home import editorial_enabled, open_editorial, calendar_view, EditorialUnavailable
 from am_hub_editorial_tracking_resources import tracking_people
 from am_hub_editorial_tracking_resources import list_tracking
+from am_hub_editorial_service_plan import service_card
+from am_hub_editorial import now as editorial_now
 from am_hub_role_views import (
     ACCOUNTING_PAGES, ADMIN_PAGES, attention, configured, pending_material, team_accounting, visible_campaign,
 )
@@ -3204,6 +3206,8 @@ def menu_cliente_por_servicios(cliente_nombre):
             "Materiales",
             "Reportes",
         ]
+        if editorial_enabled(cliente_nombre):
+            opciones[opciones.index("Calendario")+1:opciones.index("Calendario")+1] = ["Estrategia", "Seguimiento"]
         if tiene_pauta_cliente(cliente_nombre):
             opciones.insert(opciones.index("Reportes"), "Campañas")
 
@@ -6535,23 +6539,42 @@ def render_inicio_cliente_ejecutivo(cliente, *, preview=False, show_balance=True
     header("Inicio", f"Portal cliente | {html.escape(str(cliente))}")
     servicios = servicios_activos_cliente(cliente)
     pieces, requests, materials = [], [], []
+    shared_service, strategy = None, {}
+    checked = True
+    month = editorial_now().strftime("%Y-%m")
+    def line(value):
+        st.markdown('<div style="overflow-wrap:anywhere;white-space:pre-wrap">' + html.escape(value)
+                    + '</div>', unsafe_allow_html=True)
     if servicios.get("digital"):
         if editorial_para_cliente(cliente):
             try:
                 repo = editorial_repo(cliente, client_view=True)
                 if repo:
                     pieces, requests = repo.pieces(), list_tracking(repo)
+                    shared_service = service_card(repo)[1]
+                    strategy = repo.strategies().get(month, (None, {}))[1]
+                else:
+                    checked = False
             except EditorialUnavailable:
-                st.caption("El calendario no está disponible en este momento.")
+                checked = False
         else:
             legacy = load_contenidos(cliente).fillna("").to_dict("records")
             pieces = [dict(p, review_open=True) for p in legacy if str(p.get("estado", "")).strip().casefold()
                       in ("pendiente de aprobación", "en revisión", "a aprobar")]
         materials = load_materiales(cliente).fillna("").to_dict("records")
     approvals, deliveries, work = attention(pieces, requests, materials)
-    if approvals or deliveries or work:
+    if servicios.get("digital"):
+        active = [row for row in requests if row.get("state") != "Finalizada"]
         st.subheader("Qué necesita tu atención")
         with st.container(border=True):
+            count = len(approvals) + len(deliveries) + len(work)
+            if not checked:
+                st.caption("No pudimos comprobar todos los pendientes editoriales en este momento.")
+            elif count:
+                st.write(f"{count} por revisar · {len(active)} seguimientos compartidos activos")
+            else:
+                st.write("Por ahora no hay aprobaciones ni pedidos de insumos pendientes.")
+                st.caption(f"{len(active)} seguimientos compartidos activos")
             if approvals:
                 st.write(f"{len(approvals)} pieza(s) para aprobar")
                 if st.button("Revisar aprobaciones", key="inicio_aprobaciones", disabled=preview):
@@ -6565,11 +6588,57 @@ def render_inicio_cliente_ejecutivo(cliente, *, preview=False, show_balance=True
             for request in deliveries[:3]:
                 st.write(request["title"])
                 if st.button("Ver solicitud de insumo", key="inicio_insumo_"+request["id"], disabled=preview):
-                    st.session_state["menu_cliente_destino"] = "Calendario"
+                    st.session_state["menu_cliente_destino"] = "Seguimiento"
                     st.session_state["client_tracking_destination"] = (cliente, request["id"])
                     st.rerun()
             if len(deliveries) > 3:
-                st.caption(f"Hay {len(deliveries)} solicitudes en Seguimiento con cliente.")
+                st.caption(f"Hay {len(deliveries)} solicitudes en Seguimiento.")
+            if active and st.button("Ver seguimientos", key="inicio_seguimientos", disabled=preview):
+                st.session_state["menu_cliente_destino"] = "Seguimiento"
+                st.rerun()
+        with st.container(border=True):
+            st.markdown("**Ficha del servicio**")
+            data = read_csv_cliente(CLIENTES_PATH, ["cliente", "rubro"], cliente)
+            activity = str(data.iloc[0]["rubro"]).strip() if not data.empty and pd.notna(data.iloc[0]["rubro"]) else ""
+            line(f"Actividad principal: {activity}" if activity else "Actividad principal no informada.")
+            if shared_service:
+                if shared_service.get("plan"):
+                    line("Plan: " + shared_service["plan"])
+                if shared_service.get("description"):
+                    line(shared_service["description"])
+                for goal in shared_service.get("goals", []):
+                    quantity = goal.get("target")
+                    value = "Sin meta numérica" if quantity is None else f"{quantity} · {goal['mode']}"
+                    formats = ", ".join(goal.get("formats", [])) or "Sin formato especificado"
+                    line(f"{goal['channel']} · {formats} · {value} · {goal['window']}")
+                extras = [("included", "Incluye"), ("excluded", "No incluye"), ("notes", "Observaciones")]
+                if any(shared_service.get(field) for field, _ in extras) or shared_service.get("resources"):
+                    with st.expander("Detalle del servicio"):
+                        for field, label in extras:
+                            if shared_service.get(field):
+                                line(f"{label}: {shared_service[field]}")
+                        for resource in shared_service.get("resources", []):
+                            if not preview:
+                                st.markdown(f'<a href="{html.escape(resource["url"], quote=True)}" '
+                                            f'rel="noopener noreferrer" target="_blank">{html.escape(resource["label"])}</a>',
+                                            unsafe_allow_html=True)
+                            else:
+                                line(resource["label"])
+            if not (shared_service or {}).get("goals"):
+                st.caption("Todavía no hay cantidades contratadas compartidas." if checked else
+                           "No pudimos consultar las cantidades contratadas.")
+        with st.container(border=True):
+            st.markdown(f"**Estrategia del mes · {month[5:]}/{month[:4]}**")
+            if strategy:
+                for field, label in (("objective", "Objetivo"), ("pillars", "Pilares")):
+                    if strategy.get(field):
+                        line(f"{label}: {strategy[field]}")
+            else:
+                st.caption("Todavía no hay una estrategia compartida para este mes." if checked else
+                           "No pudimos consultar la estrategia del mes.")
+            if editorial_para_cliente(cliente) and st.button("Ver estrategia", key="inicio_estrategia", disabled=preview):
+                st.session_state["menu_cliente_destino"] = "Estrategia"
+                st.rerun()
     labels = [name for field, name in (("digital", "Ecosistema digital"), ("consultoria", "Consultoría"),
               ("contabilidad", "Contabilidad / gestión")) if servicios.get(field)]
     if labels:
@@ -11015,11 +11084,14 @@ def render_editorial_module(cliente, mode="calendar"):
             def materials():
                 return [(str(r["id"]), str(r["solicitud"])) for r in load_materiales(cliente).to_dict("records")
                         if r.get("id")]
-            target = st.session_state.pop("client_tracking_destination", None) if mode == "calendar" else None
+            target = st.session_state.pop("client_tracking_destination", None) if mode == "tracking" else None
+            client_section = {"calendar": "Calendario", "strategy": "Estrategia", "tracking": "Seguimiento",
+                              "reports": "Reportes"}.get(mode) if repo.access.role == "cliente" else None
             calendar_view(repo, review_only=mode == "approvals",
                           legacy=lambda: load_contenidos(cliente).fillna(""), materials=materials,
                           sources=lambda periodo: editoriales_fuentes(cliente, periodo),
                           reports=mode == "reports" and st.session_state.get("sidebar_page_changed", True),
+                          client_section=client_section,
                           tracking_target=target[1] if target and target[0] == cliente and repo.access.role == "cliente" else None,
                           historical=(lambda: render_reportes_gestion_legacy(cliente, "equipo"))
                           if repo.access.role == "staff" else lambda: render_reportes_archivo_cliente(cliente))
@@ -19559,6 +19631,8 @@ def main():
             render_cuenta_corriente_cliente(cliente)
         elif menu == "Calendario":
             render_calendario(cliente, None if editorial_para_cliente(cliente) else load_contenidos(cliente))
+        elif menu in ("Estrategia", "Seguimiento"):
+            render_editorial_module(cliente, "strategy" if menu == "Estrategia" else "tracking")
         elif menu == "Aprobaciones":
             render_aprobaciones(cliente, None if editorial_para_cliente(cliente) else load_contenidos(cliente))
         elif menu == "Materiales":
