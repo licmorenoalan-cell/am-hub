@@ -15,11 +15,14 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-test.txt
       - name: Instalar dependencias
-        run: pip install -r requirements.txt
+        run: python -m pip install -r requirements-test.txt
       - name: Compilar módulos
         run: python -m py_compile app.py pocket_app.py am_hub_core.py scripts/*.py
       - name: Ejecutar pruebas
-        run: python -m unittest discover -s tests -v
+        run: python -m pytest tests -ra
       - name: Verificar dependencias
         run: python -m pip check
