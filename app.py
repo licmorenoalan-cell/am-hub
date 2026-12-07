@@ -45,7 +45,7 @@ from am_hub_core import (
 from am_hub_i18n import LANGUAGES, normalize_language, translate
 # Separate module name so a live process can import the new workspace without
 # reusing the old editorial module or reloading it under concurrent sessions.
-from am_hub_editorial_workspace_home import editorial_enabled, open_editorial, calendar_view, EditorialUnavailable
+from am_hub_editorial_workspace_marketing import editorial_enabled, open_editorial, calendar_view, EditorialUnavailable
 from am_hub_editorial_tracking_resources import tracking_people
 from am_hub_editorial_tracking_resources import list_tracking
 from am_hub_editorial_service_plan import service_card
@@ -3252,6 +3252,15 @@ def menu_label(value):
     return ui("Tareas internas" if value == "Tareas" else value)
 
 
+def marketing_destination(widget, destination):
+    old = destination or st.session_state.get(widget)
+    if old in ("Contenidos", "Reportes"):
+        if old == "Reportes":
+            st.session_state["marketing_open_reports"] = True
+        return "Marketing digital"
+    return destination
+
+
 def usuarios_equipo_disponibles():
     usuarios_df = load_users_df()
 
@@ -3415,7 +3424,7 @@ def menu_por_servicios_cliente_para_equipo(cliente_nombre):
     opciones = ["Portal cliente"]
 
     if servicios.get("digital"):
-        opciones += ["Contenidos", "Materiales", "Campañas", "Reportes"]
+        opciones += ["Marketing digital", "Materiales", "Campañas"]
 
     if servicios.get("consultoria"):
         opciones += ["Plan de trabajo"]
@@ -3649,10 +3658,11 @@ def sidebar():
         opciones_admin = [
             "Dashboard AM", "Clientes",
             "Ficha cliente", "Plan de trabajo", "Cash Flow", "Cuenta corriente",
-            "Liquidaciones", "Contabilidad", "Contenidos", "Materiales", "Campañas",
-            "Reportes", "Tareas", "Vista cliente", "Administración",
+            "Liquidaciones", "Contabilidad", "Marketing digital", "Materiales", "Campañas",
+            "Tareas", "Vista cliente", "Administración",
         ]
         destino_admin = st.session_state.pop("menu_admin_destino", None)
+        destino_admin = marketing_destination("menu_admin", destino_admin)
         if not destino_admin and st.session_state.get("menu_admin") in ADMIN_PAGES:
             destino_admin = st.session_state.get("menu_admin")
         if destino_admin in ADMIN_PAGES:
@@ -3751,6 +3761,7 @@ def sidebar():
 
             opciones_equipo = menu_por_servicios_cliente_para_equipo(cliente_equipo)
             destino_equipo = st.session_state.pop("menu_equipo_destino", None)
+            destino_equipo = marketing_destination("menu_equipo_cliente", destino_equipo)
             if destino_equipo in opciones_equipo:
                 st.session_state["menu_equipo_cliente"] = destino_equipo
             menu = st.sidebar.radio(
@@ -4471,7 +4482,7 @@ def render_contenidos_admin():
         or clientes_df.empty
         or "cliente" not in clientes_df.columns
     ):
-        header("Contenidos", "Gestión de contenidos por cliente")
+        header("Marketing digital", "Gestión de contenidos por cliente")
         st.info("No hay clientes disponibles.")
         return
 
@@ -4486,13 +4497,29 @@ def render_contenidos_admin():
     )
 
     if not clientes:
-        header("Contenidos", "Gestión de contenidos por cliente")
+        header("Marketing digital", "Gestión de contenidos por cliente")
         st.info("No hay clientes disponibles.")
         return
 
     cliente_seleccionado = selector_cliente_editorial(clientes, "cliente_contenidos_admin")
 
-    render_contenidos_equipo(cliente_seleccionado)
+    render_marketing_digital(cliente_seleccionado)
+
+
+def render_marketing_digital(cliente):
+    if not cliente or cliente not in clientes_visibles_para_usuario():
+        st.warning("No tenés acceso a Marketing digital para este cliente.")
+        return
+    open_reports = st.session_state.pop("marketing_open_reports", False)
+    if editorial_para_cliente(cliente):
+        render_editorial_module(cliente, "reports" if open_reports else "calendar", marketing=True)
+    else:
+        # Preserve historical editing for accounts outside the modern workspace.
+        legacy_key = "marketing_legacy_"+cliente
+        if open_reports or legacy_key not in st.session_state:
+            st.session_state[legacy_key] = "Reportes" if open_reports else "Calendario"
+        mode = st.segmented_control("Marketing digital", ("Calendario", "Reportes"), key=legacy_key)
+        render_contenidos_equipo(cliente, reports=mode == "Reportes")
 
 
 
@@ -11066,7 +11093,7 @@ def editoriales_fuentes(cliente, periodo):
                 recordings=recordings, previous=rows(load_reportes(cliente)))
 
 
-def render_editorial_module(cliente, mode="calendar"):
+def render_editorial_module(cliente, mode="calendar", *, marketing=False):
     try:
         repo = editorial_repo(cliente)
         if repo:
@@ -11076,10 +11103,16 @@ def render_editorial_module(cliente, mode="calendar"):
             target = st.session_state.pop("client_tracking_destination", None) if mode == "tracking" else None
             client_section = {"calendar": "Calendario", "strategy": "Estrategia", "tracking": "Seguimiento",
                               "reports": "Reportes"}.get(mode) if repo.access.role == "cliente" else None
+            activity = ""
+            if marketing:
+                data = read_csv_cliente(CLIENTES_PATH, ["cliente", "rubro"], cliente)
+                if not data.empty and pd.notna(data.iloc[0]["rubro"]):
+                    activity = str(data.iloc[0]["rubro"]).strip()
             calendar_view(repo, review_only=mode == "approvals",
                           legacy=lambda: load_contenidos(cliente).fillna(""), materials=materials,
                           sources=lambda periodo: editoriales_fuentes(cliente, periodo),
-                          reports=mode == "reports" and st.session_state.get("sidebar_page_changed", True),
+                          reports=mode == "reports" and (marketing or st.session_state.get("sidebar_page_changed", True)),
+                          marketing=marketing, activity=activity,
                           client_section=client_section,
                           tracking_target=target[1] if target and target[0] == cliente and repo.access.role == "cliente" else None,
                           historical=(lambda: render_reportes_gestion_legacy(cliente, "equipo"))
@@ -19678,8 +19711,8 @@ def main():
                     cliente_fijo=cliente_equipo,
                     modo="equipo",
                 )
-            elif menu == "Contenidos":
-                render_contenidos_equipo(cliente_equipo)
+            elif menu in ("Marketing digital", "Contenidos"):
+                render_marketing_digital(cliente_equipo)
             elif menu == "Materiales":
                 render_materiales_gestion(
                     cliente_fijo=cliente_equipo,
@@ -19731,7 +19764,7 @@ def main():
                 render_liquidaciones_fiscales(modo="admin")
             elif menu == "Contabilidad":
                 render_contabilidad(modo="admin")
-            elif menu == "Contenidos":
+            elif menu in ("Marketing digital", "Contenidos"):
                 render_contenidos_admin()
             elif menu == "Materiales":
                 render_materiales_gestion(modo="admin")

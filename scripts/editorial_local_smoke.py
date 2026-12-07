@@ -74,7 +74,7 @@ def main():
         env.update(AM_HUB_DATA_DIR=tmp, AM_HUB_EDITORIAL_LOCAL_DB=str(folder/"editorial.db"),
                    AM_HUB_EDITORIAL_V2="1",
                    STREAMLIT_BROWSER_GATHER_USAGE_STATS="false")
-        if "--role-views" in sys.argv:
+        if "--role-views" in sys.argv or "--marketing" in sys.argv:
             csv_file(folder, "campanias", "id,cliente,campania,estado",
                      [("1","Cuenta Demo C","Pauta de prueba","Entregada"),
                       ("2","Cuenta Demo A","Campaña interna","Borrador")])
@@ -142,6 +142,11 @@ def main():
                         return page
                     def goto(page, item):
                         sidebar = page.get_by_test_id("stSidebar")
+                        if item in ("Contenidos", "Reportes") and sidebar.get_by_role(
+                                "radio", name="Marketing digital", exact=True).count():
+                            goto(page, "Marketing digital")
+                            tab(page, "Calendario" if item == "Contenidos" else "Reportes")
+                            return
                         option = sidebar.get_by_text(item, exact=True).last
                         control = page.locator(
                             '[data-testid="stExpandSidebarButton"], [data-testid="collapsedControl"], '
@@ -159,7 +164,8 @@ def main():
                         if page.get_by_test_id("stSidebar").get_by_role("radio", name="Estrategia", exact=True).count():
                             goto(page, label)
                             return
-                        if label == "Seguimiento":
+                        if label == "Seguimiento" and not page.get_by_test_id("stSidebar").get_by_role(
+                                "radio", name="Marketing digital", exact=True).count():
                             label = "Seguimiento con cliente"
                         page.get_by_test_id("stMain").get_by_text(label, exact=True).first.click()
                     def action(page, label):
@@ -183,6 +189,46 @@ def main():
                     def week_for(page, day):
                         lo, hi = next((lo, hi) for lo, hi in weeks_in_month(day.replace(day=1)) if lo <= day <= hi)
                         week(page, f"{lo:%d/%m} al {hi:%d/%m}")
+                    if "--marketing" in sys.argv:
+                        team = sign_in("editorial-team", 390)
+                        goto(team, "Marketing digital")
+                        surface = team.get_by_test_id("stMain")
+                        expect(surface.get_by_role("button", name="Editar ficha", exact=True)).to_be_visible()
+                        for label in ("Inicio", "Calendario", "Estrategia", "Seguimiento", "Reportes"):
+                            expect(surface.get_by_role("button", name=label, exact=True)).to_be_visible()
+                        expect(team.get_by_test_id("stSidebar").get_by_text("Cuenta Demo A", exact=True).first).to_be_attached()
+                        expect(team.get_by_test_id("stSidebar").get_by_text("Cuenta Demo C", exact=True)).to_have_count(0)
+                        expect(surface.get_by_text("Nota interna de prueba", exact=True)).not_to_be_visible()
+                        action(team, "Editar ficha")
+                        expect(surface.get_by_role("button", name="Guardar borrador", exact=True)).to_be_visible()
+                        summary = surface.get_by_role("textbox", name="¿Qué contrató el cliente?")
+                        summary.fill("Cambio de prueba privado")
+                        summary.press("Tab")
+                        action(team, "Guardar borrador")
+                        expect(surface.get_by_role("button", name="Compartir con el cliente", exact=True)).to_be_visible()
+                        client = sign_in("editorial-a", 390)
+                        expect(client.get_by_role("table", name="Contenido contratado")).to_be_visible()
+                        expect(client.get_by_text("Cambio de prueba privado", exact=True)).to_have_count(0)
+                        expect(client.get_by_role("radio", name="Marketing digital")).to_have_count(0)
+                        tab(team, "Calendario")
+                        expect(surface.get_by_text("Propuestas IA · internas", exact=True)).to_be_visible()
+                        tab(team, "Estrategia")
+                        expect(surface.get_by_text("Estrategia visible de prueba", exact=True)).to_be_visible()
+                        tab(team, "Seguimiento")
+                        expect(surface.get_by_role("button", name="Nuevo seguimiento")).to_be_visible()
+                        tab(team, "Reportes")
+                        expect(surface.get_by_role("heading", name="Informes mensuales")).to_be_visible()
+                        expect(surface.get_by_role("button", name="Carga de PDF anterior")).to_be_visible()
+                        assert surface.evaluate("el => el.scrollWidth <= el.clientWidth + 3")
+                        admin = sign_in("editorial-admin", 1280)
+                        goto(admin, "Marketing digital")
+                        expect(admin.get_by_role("button", name="Editar ficha")).to_be_visible()
+                        expect(admin.get_by_role("table", name="Contenido contratado")).to_be_visible()
+                        expect(admin.get_by_role("radio", name="Contenidos", exact=True)).to_have_count(0)
+                        expect(admin.get_by_role("radio", name="Reportes", exact=True)).to_have_count(0)
+                        browser.close()
+                        print("OK: Marketing digital, roles, navegación a 390 px y borradores.")
+                        return
                     if "--role-views" in sys.argv:
                         client = sign_in("editorial-a", 390)
                         expect(client.get_by_text("Qué necesita tu atención", exact=True)).to_be_visible()
@@ -383,8 +429,7 @@ def main():
                     print(f"PERF desktop contenidos {(time.perf_counter()-started)*1000:.0f}ms", flush=True)
                     if os.environ.get("AM_HUB_SMOKE_EMPTY_DESKTOP_PNG"):
                         admin.screenshot(path=os.environ["AM_HUB_SMOKE_EMPTY_DESKTOP_PNG"])
-                    tab(admin, "Estrategia")
-                    admin.get_by_text("Servicio contratado", exact=True).click()
+                    tab(admin, "Inicio")
                     admin.get_by_role("button", name="Editar ficha", exact=True).click()
                     admin.get_by_text("Exclusiones y observaciones", exact=True).click()
                     for label, value in [("¿Qué contrató el cliente?", "Servicio editorial de prueba"),
@@ -422,7 +467,6 @@ def main():
                     admin.get_by_role("button", name="Guardar borrador", exact=True).click()
                     expect(admin.get_by_role("button", name="Compartir con el cliente", exact=True)).to_be_visible()
                     expect(admin.get_by_role("link", name=re.compile("Guía ficticia"))).to_be_visible()
-                    action(admin, "Volver")
                     # Build the calendar first; the tracking form is exercised after
                     # the editorial/mobile checks so its data cannot mask regressions.
                     action(admin, "Crear estrategia")
@@ -491,10 +535,9 @@ def main():
                     tab(client, "Estrategia")
                     expect(client.get_by_text("Todavía no hay estrategia compartida.", exact=True)).to_be_visible()
                     expect(client.get_by_text("Servicio contratado", exact=True)).to_have_count(0)
-                    admin.get_by_text("Servicio contratado", exact=True).click()
+                    tab(admin, "Inicio")
                     admin.get_by_role("button", name="Compartir con el cliente", exact=True).click()
                     expect(admin.get_by_text("Visibilidad en el portal", exact=True)).to_be_visible()
-                    action(admin, "Volver")
                     tab(admin, "Estrategia")
                     action(admin, "Compartir estrategia con el cliente")
                     expect(admin.get_by_role("button", name="Compartir estrategia con el cliente")).to_have_count(0)
@@ -537,7 +580,7 @@ def main():
                     expect(team.get_by_role("heading", name="Informes mensuales", exact=True)).to_be_visible()
                     tab(team, "Calendario")
                     team.set_viewport_size(dict(width=390, height=980))
-                    team.get_by_text("Servicio contratado", exact=True).click()
+                    tab(team, "Inicio")
                     team.get_by_role("button", name="Editar ficha", exact=True).click()
                     expect(team.get_by_role("textbox", name="¿Qué contrató el cliente?")).to_have_value("Servicio editorial de prueba")
                     team.get_by_role("button", name="Agregar meta", exact=True).click()
@@ -555,7 +598,7 @@ def main():
                     team.get_by_role("button", name="Guardar borrador", exact=True).click()
                     expect(team.get_by_role("button", name="Compartir con el cliente", exact=True)).to_be_visible()
                     assert workspace.evaluate("el => el.scrollWidth <= el.clientWidth + 3")
-                    action(team, "Volver")
+                    tab(team, "Calendario")
                     team.set_viewport_size(dict(width=1280, height=1160))
                     started = time.perf_counter()
                     goto(client, "Calendario")
