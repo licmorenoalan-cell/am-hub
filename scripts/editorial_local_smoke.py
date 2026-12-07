@@ -186,7 +186,18 @@ def main():
                     if "--role-views" in sys.argv:
                         client = sign_in("editorial-a", 390)
                         expect(client.get_by_text("Qué necesita tu atención", exact=True)).to_be_visible()
-                        expect(client.get_by_text("Instagram · Feed · 3 · Fija · Semanal", exact=True)).to_be_visible()
+                        summary = client.get_by_role("table", name="Contenido contratado")
+                        expect(summary.get_by_text("3 por semana", exact=True)).to_be_visible()
+                        expect(summary.get_by_text("Instagram", exact=True)).to_be_visible()
+                        assert summary.evaluate("el => el.scrollWidth <= el.clientWidth + 2")
+                        assert client.get_by_test_id("stMain").evaluate("el => el.scrollWidth <= el.clientWidth + 3")
+                        assert client.evaluate("""() => {
+                            const card = document.querySelector('.am-svc');
+                            const attention = [...document.querySelectorAll('h3')].find(h => h.textContent.includes('Qué necesita tu atención'));
+                            return card.getBoundingClientRect().bottom <= attention.getBoundingClientRect().top;
+                        }""")
+                        if os.environ.get("AM_HUB_SMOKE_SERVICE_MOBILE_PNG"):
+                            client.locator(".am-svc").screenshot(path=os.environ["AM_HUB_SMOKE_SERVICE_MOBILE_PNG"])
                         expect(client.get_by_text("Nota interna de prueba", exact=True)).to_have_count(0)
                         action(client, "Ver estrategia")
                         expect(client.get_by_text("Estrategia visible de prueba", exact=True)).to_be_visible()
@@ -219,6 +230,11 @@ def main():
                         admin = sign_in("editorial-admin", 1280)
                         goto(admin, "Vista cliente")
                         expect(admin.get_by_text("Qué necesita tu atención", exact=True)).to_be_visible()
+                        desktop_summary = admin.get_by_role("table", name="Contenido contratado")
+                        expect(desktop_summary).to_be_visible()
+                        assert desktop_summary.evaluate("el => el.scrollWidth <= el.clientWidth + 2")
+                        if os.environ.get("AM_HUB_SMOKE_SERVICE_DESKTOP_PNG"):
+                            admin.locator(".am-svc").screenshot(path=os.environ["AM_HUB_SMOKE_SERVICE_DESKTOP_PNG"])
                         expect(admin.get_by_role("button", name="Ver solicitud de insumo")).to_be_disabled()
                         expect(admin.get_by_text("Pedido no compartido", exact=True)).to_have_count(0)
                         action(admin, "Cuenta corriente")
@@ -564,8 +580,8 @@ def main():
                     if os.environ.get("AM_HUB_SMOKE_DESKTOP_PNG"):
                         team.screenshot(path=os.environ["AM_HUB_SMOKE_DESKTOP_PNG"])
                     goto(client, "Inicio")
-                    expect(client.get_by_text("Servicio editorial de prueba", exact=True)).to_be_visible()
-                    expect(client.get_by_text("Instagram · Feed · 4 · Fija · Semanal", exact=True)).to_be_visible()
+                    expect(client.get_by_role("table", name="Contenido contratado").get_by_text(
+                        "4 por semana", exact=True)).to_be_visible()
                     expect(client.get_by_text("Ficha interna: no compartir", exact=True)).to_have_count(0)
                     expect(client.get_by_text("Solo si hay material de prueba", exact=False)).to_have_count(0)
                     expect(client.get_by_role("button", name="Editar ficha", exact=True)).to_have_count(0)

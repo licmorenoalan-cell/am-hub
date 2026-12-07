@@ -49,6 +49,7 @@ from am_hub_editorial_workspace_home import editorial_enabled, open_editorial, c
 from am_hub_editorial_tracking_resources import tracking_people
 from am_hub_editorial_tracking_resources import list_tracking
 from am_hub_editorial_service_plan import service_card
+from am_hub_service_summary import service_summary_html
 from am_hub_editorial import now as editorial_now
 from am_hub_role_views import (
     ACCOUNTING_PAGES, ADMIN_PAGES, attention, configured, pending_material, team_accounting, visible_campaign,
@@ -6536,8 +6537,9 @@ def render_inicio_cliente_ejecutivo(cliente, *, preview=False, show_balance=True
     if not cliente or cliente not in clientes_visibles_para_usuario():
         st.warning("No hay una cuenta disponible para esta vista.")
         return
-    header("Inicio", f"Portal cliente | {html.escape(str(cliente))}")
     servicios = servicios_activos_cliente(cliente)
+    if not servicios.get("digital"):
+        header("Inicio", f"Portal cliente | {html.escape(str(cliente))}")
     pieces, requests, materials = [], [], []
     shared_service, strategy = None, {}
     checked = True
@@ -6565,6 +6567,9 @@ def render_inicio_cliente_ejecutivo(cliente, *, preview=False, show_balance=True
     approvals, deliveries, work = attention(pieces, requests, materials)
     if servicios.get("digital"):
         active = [row for row in requests if row.get("state") != "Finalizada"]
+        data = read_csv_cliente(CLIENTES_PATH, ["cliente", "rubro"], cliente)
+        activity = str(data.iloc[0]["rubro"]).strip() if not data.empty and pd.notna(data.iloc[0]["rubro"]) else ""
+        st.markdown(service_summary_html(activity, shared_service, checked), unsafe_allow_html=True)
         st.subheader("Qué necesita tu atención")
         with st.container(border=True):
             count = len(approvals) + len(deliveries) + len(work)
@@ -6596,37 +6601,21 @@ def render_inicio_cliente_ejecutivo(cliente, *, preview=False, show_balance=True
             if active and st.button("Ver seguimientos", key="inicio_seguimientos", disabled=preview):
                 st.session_state["menu_cliente_destino"] = "Seguimiento"
                 st.rerun()
-        with st.container(border=True):
-            st.markdown("**Ficha del servicio**")
-            data = read_csv_cliente(CLIENTES_PATH, ["cliente", "rubro"], cliente)
-            activity = str(data.iloc[0]["rubro"]).strip() if not data.empty and pd.notna(data.iloc[0]["rubro"]) else ""
-            line(f"Actividad principal: {activity}" if activity else "Actividad principal no informada.")
-            if shared_service:
-                if shared_service.get("plan"):
-                    line("Plan: " + shared_service["plan"])
-                if shared_service.get("description"):
-                    line(shared_service["description"])
-                for goal in shared_service.get("goals", []):
-                    quantity = goal.get("target")
-                    value = "Sin meta numérica" if quantity is None else f"{quantity} · {goal['mode']}"
-                    formats = ", ".join(goal.get("formats", [])) or "Sin formato especificado"
-                    line(f"{goal['channel']} · {formats} · {value} · {goal['window']}")
-                extras = [("included", "Incluye"), ("excluded", "No incluye"), ("notes", "Observaciones")]
-                if any(shared_service.get(field) for field, _ in extras) or shared_service.get("resources"):
-                    with st.expander("Detalle del servicio"):
-                        for field, label in extras:
-                            if shared_service.get(field):
-                                line(f"{label}: {shared_service[field]}")
-                        for resource in shared_service.get("resources", []):
-                            if not preview:
-                                st.markdown(f'<a href="{html.escape(resource["url"], quote=True)}" '
-                                            f'rel="noopener noreferrer" target="_blank">{html.escape(resource["label"])}</a>',
-                                            unsafe_allow_html=True)
-                            else:
-                                line(resource["label"])
-            if not (shared_service or {}).get("goals"):
-                st.caption("Todavía no hay cantidades contratadas compartidas." if checked else
-                           "No pudimos consultar las cantidades contratadas.")
+        if shared_service:
+            extras = (("description", "Alcance"), ("included", "Incluye"),
+                      ("excluded", "No incluye"), ("notes", "Observaciones"))
+            if any(shared_service.get(field) for field, _ in extras) or shared_service.get("resources"):
+                with st.expander("Detalle del servicio"):
+                    for field, label in extras:
+                        if shared_service.get(field):
+                            line(f"{label}: {shared_service[field]}")
+                    for resource in shared_service.get("resources", []):
+                        if not preview:
+                            st.markdown(f'<a href="{html.escape(resource["url"], quote=True)}" '
+                                        f'rel="noopener noreferrer" target="_blank">{html.escape(resource["label"])}</a>',
+                                        unsafe_allow_html=True)
+                        else:
+                            line(resource["label"])
         with st.container(border=True):
             st.markdown(f"**Estrategia del mes · {month[5:]}/{month[:4]}**")
             if strategy:
