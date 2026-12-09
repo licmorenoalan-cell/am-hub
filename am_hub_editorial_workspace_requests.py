@@ -41,7 +41,7 @@ from am_hub_report_samples import (
 )
 
 LOG = logging.getLogger(__name__)
-print("AM_HUB_EDITORIAL_WORKSPACE content-request-v1", flush=True)
+print("AM_HUB_EDITORIAL_WORKSPACE report-month-v1", flush=True)
 LOGO = Path(__file__).parent / "assets" / "isologo_login_limpio.png"
 
 
@@ -363,7 +363,10 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
     mode = "Todas" if review_only else "Semana" if selected else "Mes"
     if section == "Reportes":
         history_key = "editorial_report_history_" + scope
-        if historical and state.get(history_key):
+        if staff and marketing:
+            report_view(repo, sources, default_month=month, embedded=True,
+                        history_key=history_key, period_history=historical)
+        elif historical and state.get(history_key):
             back_panel(history_key, "Volver a informes mensuales")
             historical()
         else:
@@ -1554,14 +1557,35 @@ def show_report(repo, period, data, key):
                         'Descargar PDF</a>', height=34)
 
 
-def report_view(repo, sources=None, default_month=None, embedded=False):
+def report_view(repo, sources=None, default_month=None, embedded=False, *, history_key=None,
+                period_history=None):
     staff = repo.access.role == "staff"
     st.title("Informes mensuales")
     if not embedded:
         st.caption(repo.client)
     reports = {p: (rev, r) for p, rev, r in repo.reports()}
     # Editorial snapshots are a separate workflow; historical uploads remain untouched.
-    if embedded and default_month:
+    if staff and history_key:
+        today = now().date()
+        choice_key = history_key + "_month_selected"
+        widget_key = choice_key + "_widget"
+        selected = st.session_state.setdefault(choice_key, default_month or today.replace(day=1))
+        options = month_options(today, [selected, *(as_day(p + "-01") for p in reports)])
+
+        def remember_month():
+            st.session_state[choice_key] = st.session_state[widget_key]
+
+        chosen = st.selectbox("Mes del informe", options, index=options.index(selected), format_func=month_label,
+                              key=widget_key, on_change=remember_month)
+        period = chosen.strftime("%Y-%m")
+        st.caption(f"Período del informe: {chosen:%m/%Y}")
+        if period_history and st.session_state.get(history_key):
+            back_panel(history_key, "Volver a informes mensuales")
+            period_history(period)
+            return
+        if period_history:
+            open_panel(history_key, "Carga de PDF anterior")
+    elif embedded and default_month:
         period = default_month.strftime("%Y-%m")
         st.caption(f"Período: {default_month:%m/%Y}. Para cambiar el mes, elegí una semana de ese mes.")
         if not staff and period not in reports:
@@ -1578,6 +1602,11 @@ def report_view(repo, sources=None, default_month=None, embedded=False):
     rev, record = reports.get(period, (0, {"draft": None, "closed": []}))
     key = f"{repo.client}_{period}_{rev}_{staff}"
     if staff:
+        feedback_key = f"report_feedback_{repo.client}_{period}"
+        feedback = st.session_state.pop(feedback_key, None)
+        if feedback:
+            st.error(feedback)
+
         def generate():
             cols = sources(period)
             saved_periods = [{"mes": p} for p, (_, r) in reports.items() if r["closed"]]
@@ -1592,16 +1621,23 @@ def report_view(repo, sources=None, default_month=None, embedded=False):
                 snapshot["service_progress"] = service_progress(
                     [p for p in pieces if p.get("shared")], card["goals"], start, end)
             repo.save_report(period, rev, "regenerate", auto=snapshot)
-        if st.button("Regenerar datos automáticos" if record["draft"] else "Generar borrador", key="generate_"+key):
-            attempt(generate)
+
+        def generate_from_selection():
+            try:
+                generate()
+            except (ValueError, PermissionError) as exc:
+                st.session_state[feedback_key] = str(exc)
+            except SQLAlchemyError as exc:
+                LOG.warning("Report generation failure: %s", type(exc).__name__)
+                st.session_state[feedback_key] = "No se pudo generar el borrador."
+
+        st.button("Regenerar datos automáticos" if record["draft"] else "Generar borrador", key="generate_"+key,
+                  on_click=generate_from_selection)
         draft = record["draft"]
         if draft:
             manual = draft["manual"]
             notes_key = "notes_"+key
-            feedback = st.session_state.pop("report_feedback_"+repo.client, None)
-            saved_key = "report_saved_"+repo.client
-            if feedback:
-                st.error(feedback)
+            saved_key = f"report_saved_{repo.client}_{period}"
             if st.session_state.pop(saved_key, None) == period:
                 st.success("Edición guardada.")
 
@@ -1614,10 +1650,10 @@ def report_view(repo, sources=None, default_month=None, embedded=False):
                     if action == "edit":
                         st.session_state[saved_key] = period
                 except (ValueError, PermissionError) as exc:
-                    st.session_state["report_feedback_"+repo.client] = str(exc)
+                    st.session_state[feedback_key] = str(exc)
                 except SQLAlchemyError as exc:
                     LOG.warning("Report storage failure: %s", type(exc).__name__)
-                    st.session_state["report_feedback_"+repo.client] = "No se pudo actualizar el informe."
+                    st.session_state[feedback_key] = "No se pudo actualizar el informe."
 
             with st.form("draft_"+key):
                 st.text_area("Lectura del mes y próximos pasos", draft["notes"], max_chars=10000, key=notes_key)

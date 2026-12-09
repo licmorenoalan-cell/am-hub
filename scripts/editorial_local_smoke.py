@@ -60,6 +60,12 @@ def main():
         active_month = current_day.replace(day=1)
         earlier_month = (active_month - timedelta(days=1)).replace(day=1)
         earlier_weeks = weeks_in_month(earlier_month)
+        if "--report-month" in sys.argv:
+            csv_file(folder, "reportes", "id,cliente,mes,estado,que_funciono", [
+                ("old-nov", "Cuenta Demo A", earlier_month.strftime("%Y-%m"), "Publicado", "Historial anterior A"),
+                ("old-dec", "Cuenta Demo A", active_month.strftime("%Y-%m"), "Borrador", "Historial actual A"),
+                ("old-c", "Cuenta Demo C", earlier_month.strftime("%Y-%m"), "Publicado", "Historial privado C"),
+            ])
         csv_file(folder, "contenidos", "id,cliente,fecha,canal,formato,tema,objetivo,copy,link_canva,estado,comentario_cliente", [
             ("1","Cuenta Demo A",earlier_weeks[0][0],"Instagram","Feed","Historial aprobado","","","https://www.canva.com/design/fixture","Aprobado",""),
             ("2","Cuenta Demo A",earlier_weeks[0][0],"Instagram","Feed","Borrador anterior privado","","","","En diseño",""),
@@ -190,6 +196,72 @@ def main():
                     def week_for(page, day):
                         lo, hi = next((lo, hi) for lo, hi in weeks_in_month(day.replace(day=1)) if lo <= day <= hi)
                         week(page, f"{lo:%d/%m} al {hi:%d/%m}")
+                    if "--report-month" in sys.argv:
+                        def select_report_month(page, value):
+                            label = month_label(value)
+                            combo = page.get_by_role("combobox", name=re.compile("Mes del informe$"))
+                            expect(combo).to_have_count(1)
+                            if combo.get_attribute("aria-label") != f"Selected {label}. Mes del informe":
+                                combo.click()
+                                combo.fill(label)
+                                page.get_by_role("option", name=label, exact=True).click()
+                            expect(combo).to_have_accessible_name(f"Selected {label}. Mes del informe")
+                            expect(page.get_by_test_id("stApp")).to_have_attribute("data-test-script-state", "notRunning")
+                            expect(page.get_by_text(f"Período del informe: {value:%m/%Y}", exact=True)).to_be_visible()
+
+                        admin = sign_in("editorial-admin", 1440)
+                        goto(admin, "Marketing digital")
+                        tab(admin, "Reportes")
+                        select_report_month(admin, active_month)
+                        select_report_month(admin, earlier_month)
+                        admin.get_by_role("button", name="Generar borrador", exact=True).press("Enter")
+                        notes = admin.get_by_role("textbox", name="Lectura del mes y próximos pasos")
+                        try:
+                            notes.fill("Nota de un solo mes.")
+                        except Exception:
+                            print(admin.get_by_test_id("stMain").inner_text())
+                            raise
+                        notes.press("Tab")
+                        action(admin, "Guardar edición")
+                        expect(admin.get_by_text("Edición guardada.", exact=True)).to_be_visible()
+                        action(admin, "Preparar PDF")
+                        with admin.expect_download() as download:
+                            admin.frame_locator('iframe[srcdoc]').get_by_text("Descargar PDF").click()
+                        assert download.value.suggested_filename == f"informe-{earlier_month:%Y-%m}.pdf"
+                        from pypdf import PdfReader
+                        assert "Nota de un solo mes." in PdfReader(download.value.path()).pages[0].extract_text()
+                        select_report_month(admin, active_month)
+                        expect(notes).to_have_count(0)
+                        action(admin, "Generar borrador")
+                        expect(notes).to_have_value("")
+                        tab(admin, "Calendario")
+                        expect(admin.get_by_role("combobox", name=re.compile("Mes$"))).to_have_accessible_name(
+                            f"Selected {month_label(active_month)}. Mes")
+                        tab(admin, "Reportes")
+                        select_report_month(admin, earlier_month)
+                        expect(notes).to_have_value("Nota de un solo mes.")
+                        action(admin, "Carga de PDF anterior")
+                        expect(admin.get_by_role("textbox", name="Período", exact=True)).to_have_count(0)
+                        expect(admin.get_by_role("combobox", name=re.compile("Reporte$"))).to_have_accessible_name(
+                            f"Selected Cuenta Demo A · {earlier_month:%Y-%m}. Reporte")
+                        select_report_month(admin, active_month)
+                        expect(admin.get_by_role("combobox", name=re.compile("Reporte$"))).to_have_accessible_name(
+                            f"Selected Cuenta Demo A · {active_month:%Y-%m}. Reporte")
+                        team = sign_in("editorial-team", 390)
+                        goto(team, "Marketing digital")
+                        tab(team, "Reportes")
+                        select_report_month(team, earlier_month)
+                        expect(team.get_by_role("textbox", name="Lectura del mes y próximos pasos")).to_have_value(
+                            "Nota de un solo mes.")
+                        select_report_month(team, active_month)
+                        expect(team.get_by_role("textbox", name="Lectura del mes y próximos pasos")).to_have_value("")
+                        client = sign_in("editorial-a", 390)
+                        goto(client, "Reportes")
+                        expect(client.get_by_label("Mes del informe")).to_have_count(0)
+                        expect(client.get_by_text("Nota de un solo mes.", exact=True)).to_have_count(0)
+                        browser.close()
+                        print("OK: mes independiente, borradores y PDF por período, historial filtrado y cliente sin cambios.")
+                        return
                     if "--content-request" in sys.argv:
                         client = sign_in("editorial-a", 390)
                         goto(client, "Calendario")
@@ -885,7 +957,7 @@ def main():
                 if (folder/"editorial.db").is_file():
                     with sqlite3.connect(folder/"editorial.db") as db:
                         print("Fixture report state:", db.execute(
-                            "SELECT revision, json_type(body, '$.draft'), json_array_length(body, '$.closed') "
+                            "SELECT client, id, revision, json_type(body, '$.draft'), json_array_length(body, '$.closed') "
                             "FROM amhub_editorial_documents WHERE kind = 'report'").fetchall(), file=sys.stderr)
                 raise
             finally:

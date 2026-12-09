@@ -11115,7 +11115,8 @@ def render_editorial_module(cliente, mode="calendar", *, marketing=False):
                           marketing=marketing, activity=activity,
                           client_section=client_section,
                           tracking_target=target[1] if target and target[0] == cliente and repo.access.role == "cliente" else None,
-                          historical=(lambda: render_reportes_gestion_legacy(cliente, "equipo"))
+                          historical=(lambda period=None: render_reportes_gestion_legacy(cliente, "equipo",
+                                                                                        period=period))
                           if repo.access.role == "staff" else lambda: render_reportes_archivo_cliente(cliente))
     except EditorialUnavailable:
         st.info("El módulo editorial necesita la migración de datos antes de habilitarse.")
@@ -11139,7 +11140,7 @@ def render_reportes_gestion(cliente_fijo="", modo="admin"):
     render_reportes_gestion_legacy(cliente_fijo, modo)
 
 
-def render_reportes_gestion_legacy(cliente_fijo="", modo="admin"):
+def render_reportes_gestion_legacy(cliente_fijo="", modo="admin", *, period=None):
     import base64
 
     role = st.session_state.get("role", "")
@@ -11203,9 +11204,10 @@ def render_reportes_gestion_legacy(cliente_fijo="", modo="admin"):
         st.info("No hay clientes disponibles.")
         return
 
+    period_key = f"_{period}" if period else ""
     with st.expander("Cargar nuevo reporte", expanded=True):
         with st.form(
-            f"form_nuevo_reporte_{modo}_{cliente_fijo or 'general'}"
+            f"form_nuevo_reporte_{modo}_{cliente_fijo or 'general'}{period_key}"
         ):
             c1, c2 = st.columns([1.2, 1])
 
@@ -11223,7 +11225,7 @@ def render_reportes_gestion_legacy(cliente_fijo="", modo="admin"):
                         clientes_opciones,
                     )
 
-                mes = st.text_input(
+                mes = period or st.text_input(
                     "Período",
                     value=date.today().strftime("%Y-%m"),
                     placeholder="2026-07",
@@ -11279,7 +11281,7 @@ def render_reportes_gestion_legacy(cliente_fijo="", modo="admin"):
                     "Reporte PDF",
                     type=["pdf"],
                     help="Tamaño máximo: 5 MB.",
-                    key=f"pdf_nuevo_reporte_{modo}_{cliente_fijo}",
+                    key=f"pdf_nuevo_reporte_{modo}_{cliente_fijo}{period_key}",
                 )
 
             guardar = st.form_submit_button(
@@ -11353,8 +11355,10 @@ def render_reportes_gestion_legacy(cliente_fijo="", modo="admin"):
 
     st.markdown("### Reportes cargados")
 
+    if period:
+        vista = vista[vista["mes"].astype(str).str.strip() == period].copy()
     if vista.empty:
-        st.info("Todavía no hay reportes cargados.")
+        st.info("Todavía no hay reportes cargados para este mes." if period else "Todavía no hay reportes cargados.")
         return
 
     filtro_cliente = st.selectbox(
@@ -11399,14 +11403,14 @@ def render_reportes_gestion_legacy(cliente_fijo="", modo="admin"):
             "pdf_nombre",
             "fecha_carga",
             "cargado_por",
-        ],
-        key=f"editor_reportes_gestion_{modo}_{cliente_fijo}",
+        ] + (["mes"] if period else []),
+        key=f"editor_reportes_gestion_{modo}_{cliente_fijo}{period_key}",
     )
 
     if st.button(
         "Guardar modificaciones",
         use_container_width=True,
-        key=f"guardar_reportes_gestion_{modo}_{cliente_fijo}",
+        key=f"guardar_reportes_gestion_{modo}_{cliente_fijo}{period_key}",
     ):
         campos_editables = [
                 "mes",
@@ -11451,7 +11455,7 @@ def render_reportes_gestion_legacy(cliente_fijo="", modo="admin"):
             f"{vista[vista['id'].astype(str) == reporte_id].iloc[0].get('cliente', '')}"
             f" · {vista[vista['id'].astype(str) == reporte_id].iloc[0].get('mes', '')}"
         ),
-        key=f"reporte_pdf_selector_{modo}_{cliente_fijo}",
+        key=f"reporte_pdf_selector_{modo}_{cliente_fijo}{period_key}",
     )
 
     nuevo_pdf = st.file_uploader(
