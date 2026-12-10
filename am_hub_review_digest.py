@@ -1,0 +1,161 @@
+"""Manual, exact-preview review digest. No background or historical queue processing."""
+import json
+from datetime import timedelta, datetime
+from hashlib import sha256
+from uuid import uuid4
+from urllib.parse import urlsplit, urlencode
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from am_hub_editorial import DOCS, Conflict, now
+from am_hub_tracking_mail import MailPolicy, recipients, message
+
+SENDER = 'AM Hub | AM Consultora <avisos@amconsultora.ar>'
+SUBJECT = 'AM Hub: resumen de revisión'
+
+
+def authorize(repo):
+    repo._staff()
+    check = getattr(repo, 'review_actor_check', None)
+    if not callable(check) or not check():
+        raise PermissionError('No se pudo verificar tu permiso vigente para este cliente.')
+    policy = getattr(repo, 'tracking_mail', None)
+    if not isinstance(policy, MailPolicy) or not policy.enabled:
+        raise PermissionError('El canal de prueba no está habilitado.')
+    return policy
+
+
+def shared_version(doc):
+    return sha256(json.dumps([doc["shared"], doc.get("shared_resources", [])], sort_keys=True).encode()).hexdigest()
+
+
+def marker(ident, revision, address):
+    return sha256(f'{ident}|{revision}|{address}'.encode()).hexdigest()[:36]
+
+
+def build(repo, conn, selection):
+    policy = authorize(repo)
+    allowed = recipients(policy, conn, repo.client)
+    if len(allowed) != 1 or next(iter(allowed)) != 'alanmoreno@amconsultora.ar':
+        raise PermissionError('Falta destinatario de ficha con cuenta activa vinculada.')
+    address, subject = next(iter(allowed.items()))
+    parsed = urlsplit(policy.base_url)
+    if parsed.scheme != 'https' or not parsed.netloc or parsed.username or parsed.query or parsed.fragment:
+        raise ValueError('Falta URL autenticada HTTPS del portal.')
+    if not selection or len(selection) > 50 or len({i for i,v in selection}) != len(selection):
+        raise ValueError('Seleccioná entre 1 y 50 tarjetas distintas.')
+    parts=[];cards=[]
+    for ident, expected in selection:
+        revision, doc = repo._read(conn,'tracking',ident)
+        shared=(doc or {}).get('shared')
+        if revision != expected or not shared or shared.get('state') != 'En revisión' or doc['draft'].get('state') != 'En revisión':
+            raise Conflict('Cambió una tarjeta o ya no está en revisión. Prepará otra vista previa.')
+        public={k:str(shared.get(k) or '') for k in ('title','step','request_text')}
+        public['description']=str((shared.get('content_request') or {}).get('detail') or '')
+        url=policy.base_url.rstrip('/')+'/?'+urlencode(dict(tracking_client=repo.client,tracking_card=ident))
+        parts.append(message(public,address,url)['html'])
+        cards.append(dict(id=ident,revision=revision,title=public['title'],shared_version=shared_version(doc)))
+    return dict(to=address,recipient_subject=subject,sender=SENDER,subject=SUBJECT,html=''.join(parts),cards=cards)
+
+
+def choices(repo):
+    policy=authorize(repo)
+    with repo.engine.connect() as conn:
+        allowed=recipients(policy,conn,repo.client)
+        if len(allowed)!=1 or 'alanmoreno@amconsultora.ar' not in allowed:
+            raise PermissionError('Falta destinatario de ficha con cuenta activa vinculada.')
+        rows=[]
+        for ident, rev, doc in repo._list('tracking'):
+            shared=doc.get('shared') or {}
+            if shared.get('state')=='En revisión' and doc['draft'].get('state')=='En revisión':
+                _, mark=repo._read(conn,'digest_mark',marker(ident,shared_version(doc),'alanmoreno@amconsultora.ar'))
+                rows.append((ident,rev,shared['title'],(mark or {}).get('status','')))
+        return rows
+
+
+def prepare(repo,selection):
+    with repo.engine.begin() as conn:
+        payload=build(repo,conn,selection)
+        ident=str(uuid4())
+        doc=dict(actor=repo.access.name,selection=selection,payload=payload,status='preview',
+                 expires=(now()+timedelta(minutes=15)).isoformat())
+        repo._save(conn,'review_digest',ident,0,doc)
+    return ident, payload
+
+
+def confirm(repo,ident):
+    policy=authorize(repo)
+    with repo.engine.begin() as conn:
+        # Locks coordinate with ordinary task updates on PostgreSQL; CAS protects digest claim.
+        conn.execute(select(DOCS.c.id).where(DOCS.c.client==repo.client,DOCS.c.kind=='review_digest',DOCS.c.id==ident).with_for_update()).all()
+        rev,doc=repo._read(conn,'review_digest',ident)
+        if not doc or doc['actor']!=repo.access.name:
+            raise PermissionError('Confirmación ajena o inexistente.')
+        payload=doc['payload']
+        current=recipients(policy,conn,repo.client)
+        if current.get(payload['to'])!=payload['recipient_subject']:
+            raise PermissionError('El destinatario perdió acceso o cambió.')
+        if doc['status']!='preview':
+            return doc['status']
+        if now()>datetime.fromisoformat(doc['expires']):
+            raise PermissionError('Vista previa vencida.')
+        ids=[i for i,v in doc['selection']]
+        conn.execute(select(DOCS.c.id).where(DOCS.c.client==repo.client,DOCS.c.kind=='tracking',DOCS.c.id.in_(ids)).with_for_update()).all()
+        if build(repo,conn,doc['selection'])!=payload:
+            raise Conflict('Cambió el contenido o destinatario de la vista previa.')
+        for card in payload['cards']:
+            key=marker(card['id'],card['shared_version'],payload['to'])
+            _, prior=repo._read(conn,'digest_mark',key)
+            if prior:
+                raise Conflict('Esta versión ya fue notificada o tiene entrega pendiente/incierta.')
+            repo._save(conn,'digest_mark',key,0,dict(status='sending',digest=ident))
+        doc['status']='sending';repo._save(conn,'review_digest',ident,rev,doc)
+    try:
+        receipt=policy.sender(payload,ident)
+        status='sent' if receipt else 'uncertain'
+    except Exception:
+        status='uncertain'
+    with repo.engine.begin() as conn:
+        rev,doc=repo._read(conn,'review_digest',ident)
+        doc['status']=status;repo._save(conn,'review_digest',ident,rev,doc)
+        for card in payload['cards']:
+            key=marker(card['id'],card['shared_version'],payload['to']);mr,mark=repo._read(conn,'digest_mark',key)
+            mark['status']=status;repo._save(conn,'digest_mark',key,mr,mark)
+    return status
+
+
+def render_digest(st,repo,scope):
+    # Identity/client scoped state; previews remain server-owned, not widget payloads.
+    key='digest_'+scope+'_'+repo.client+'_'+repo.access.name
+    with st.expander('Enviar resumen de revisión'):
+        try:
+            rows=choices(repo)
+            selected=[]
+            for i,v,title,status in rows:
+                label=title+((' · Ya notificada' if status=='sent' else ' · Entrega pendiente/incierta') if status else '')
+                if st.checkbox(label,value=False,disabled=bool(status),key=key+i+str(v)+status):
+                    selected.append((i,v))
+            if st.button('Preparar vista previa',key=key+'prepare',disabled=not selected):
+                token,payload=prepare(repo,selected);st.session_state[key]=token
+            token=st.session_state.get(key)
+            if token:
+                with repo.engine.connect() as conn:
+                    _,doc=repo._read(conn,'review_digest',token)
+                    if not doc or doc['actor']!=repo.access.name:
+                        raise PermissionError('Vista previa no disponible.')
+                    if doc['status']=='preview' and sorted(selected)!=sorted(tuple(x) for x in doc['selection']):
+                        raise Conflict('Cambió la selección. Prepará otra vista previa.')
+                    p=build(repo,conn,doc['selection'])
+                    if p!=doc['payload']:raise Conflict('Vista previa desactualizada.')
+                st.caption('Estado: '+doc['status'])
+                st.text('De: '+p['sender']+'\nPara: '+p['to']+'\nAsunto: '+p['subject'])
+                st.markdown(p['html'],unsafe_allow_html=True)
+                accepted=st.checkbox('Confirmo enviar exactamente este resumen',key=key+token+'accept')
+                if st.button('Enviar resumen de revisión',key=key+token+'send',disabled=not accepted or doc['status']!='preview'):
+                    result=confirm(repo,token)
+                    st.info({'sent':'Envío confirmado.','sending':'Entrega pendiente: no reintentar.','uncertain':'Entrega incierta: no reenviar sin reconciliar.'}[result])
+        except (ValueError,PermissionError,Conflict) as exc:
+            st.session_state.pop(key,None)
+            st.warning(str(exc))
+
+        except SQLAlchemyError:
+            st.warning('No se pudo comprobar el resultado. No reenviar hasta revisar el registro de entrega.')

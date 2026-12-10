@@ -1,3 +1,5 @@
+> DOCUMENTO HISTÓRICO: el envío automático fue retirado. Ver MANUAL_REVIEW_DIGEST.md para el contrato vigente; no activar ni seguir instrucciones antiguas.
+
 # Correo de revisión en ficha/onboarding y canal Zoho
 
 Continuación de cd2fa0d, en la misma rama aislada. No publicación ni datos reales.

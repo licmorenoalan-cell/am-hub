@@ -16,10 +16,10 @@ def setup(tmp_path):
 
 def test_pending_binding_and_revocation(setup):
     r,u,b=setup
-    save_contact(r,'contabilidad@amconsultora.ar','client-test',0,lambda:u)
+    save_contact(r,'alanmoreno@amconsultora.ar','client-test',0,lambda:u)
     with r.engine.connect() as c:
         assert resolve_contact(r,c,lambda:u,b)==[]
-        b['client-test']='contabilidad@amconsultora.ar'
+        b['client-test']='alanmoreno@amconsultora.ar'
         assert len(resolve_contact(r,c,lambda:u,b))==1
         del u['client-test']
         assert resolve_contact(r,c,lambda:u,b)==[]
@@ -47,16 +47,19 @@ render_contact(st,st.session_state.r,lambda:st.session_state.users,st.session_st
 ''')
     app.session_state.r=r;app.session_state.users=u;app.session_state.bindings=b
     app.run()
-    app.text_input[0].set_value('contabilidad@amconsultora.ar')
+    app.text_input[0].set_value('alanmoreno@amconsultora.ar')
     app.selectbox[0].select('client-test')
     app.button[0].click().run()
     assert not app.exception and any('Falta vincular' in w.value for w in app.warning)
-    b['client-test']='contabilidad@amconsultora.ar';app.run();assert not app.warning
+    b['client-test']='alanmoreno@amconsultora.ar';app.run();assert not app.warning
     r.tracking_mail=MailPolicy(lambda c,cl:resolve_contact(r,c,lambda:u,b),lambda m,k:sent.append(m) or k,
-                              'https://synthetic.example.test',frozenset({'contabilidad@amconsultora.ar'}),True)
+                              'https://synthetic.example.test',frozenset({'alanmoreno@amconsultora.ar'}),True)
     i=save_tracking(r,'Synthetic','En revisión',None,'Visible','',None,'Review')
-    share_tracking(r,i,1,notify=True);share_tracking(r,i,2,notify=True)
-    assert len(sent)==1 and sent[0]['to']=='contabilidad@amconsultora.ar'
+    share_tracking(r,i,1);share_tracking(r,i,2)
+    from am_hub_review_digest import prepare,confirm
+    r.review_actor_check=lambda:True
+    token,_=prepare(r,[(i,2)]);confirm(r,token);confirm(r,token)
+    assert len(sent)==1 and sent[0]['to']=='alanmoreno@amconsultora.ar'
 
 @pytest.mark.parametrize('entrypoint',['render_onboarding_cliente','render_ficha_maestra_cliente'])
 def test_normal_entrypoint_reaches_private_form(setup,entrypoint):
@@ -87,8 +90,8 @@ st.radio=trial_radio
     app=AppTest.from_string(script);app.session_state.r=r;app.session_state.users=u
     app.run();assert not app.exception
     field=next(t for t in app.text_input if t.label=='Correo para avisos de revisión')
-    field.set_value('contabilidad@amconsultora.ar')
+    field.set_value('alanmoreno@amconsultora.ar')
     next(t for t in app.selectbox if t.label=='Cuenta con acceso vigente').select('client-test')
     next(t for t in app.button if t.label=='Guardar correo de revisión').click().run()
     assert not app.exception
-    assert read_contact(r)[1]['email']=='contabilidad@amconsultora.ar'
+    assert read_contact(r)[1]['email']=='alanmoreno@amconsultora.ar'

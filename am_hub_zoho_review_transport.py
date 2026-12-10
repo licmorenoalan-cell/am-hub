@@ -12,7 +12,7 @@ def send_zoho(payload, key, config, *, post=None, smtp_factory=None):
     if config.get('AMHUB_TRACKING_CREDENTIAL_PURPOSE') != 'amhub-exclusive':
         raise ValueError('Falta configurar la credencial exclusiva de AM Hub.')
     sender = email(config.get('AMHUB_TRACKING_MAIL_FROM', ''))
-    if sender != 'avisos@amconsultora.ar' or payload['to'] != 'contabilidad@amconsultora.ar':
+    if sender != 'avisos@amconsultora.ar' or payload['to'] != 'alanmoreno@amconsultora.ar':
         raise ValueError('Sólo está habilitado el destinatario interno de prueba.')
     mode = config.get('AMHUB_TRACKING_TRANSPORT')
     if mode != 'zeptomail-smtp':

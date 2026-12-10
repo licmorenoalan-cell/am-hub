@@ -976,6 +976,9 @@ def card_meta(kind, state, *details, title=None):
 
 def tracking_view(repo, scope, window, weekly):
     staff = repo.access.role == "staff"
+    if staff:
+        from am_hub_review_digest import render_digest
+        render_digest(st, repo, scope)
     rows = list_tracking(repo)
     people = available_people(repo) if rows or staff else {}
     saved = st.session_state.pop("track_saved_"+scope, None)
@@ -1126,7 +1129,7 @@ def tracking_card(repo, scope, row, staff, people):
                 confirmed = st.checkbox("Confirmo los archivos y enlaces que verá el cliente", key=key+"_visibility")
             if not row["shared_current"] and st.button("Compartir actualización", key=key+"_share",
                                                        disabled=bool(chosen) and not confirmed):
-                attempt(lambda: share_tracking(repo, item, row["revision"], confirm_resources=confirmed, notify=True))
+                attempt(lambda: share_tracking(repo, item, row["revision"], confirm_resources=confirmed))
             if row["shared_current"] and row["received"] and row["request_text"] and st.button(
                     "Volver a solicitar insumo", key=key+"_reopen"):
                 attempt(lambda: share_tracking(repo, item, row["revision"], reopen=True))

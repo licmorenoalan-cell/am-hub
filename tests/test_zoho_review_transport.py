@@ -9,7 +9,7 @@ def config():
 
 
 def payload():
-    return dict(to='contabilidad@amconsultora.ar',subject='Synthetic',html='<p>Test</p>')
+    return dict(to='alanmoreno@amconsultora.ar',subject='Synthetic',html='<p>Test</p>')
 
 
 @pytest.mark.parametrize('change',[
@@ -42,7 +42,7 @@ def test_smtp_display_name_and_tls():
         def send_message(self,msg):calls.append(msg);return {}
     assert send_zoho(payload(),'stable-key',config(),smtp_factory=SMTP)=='stable-key'
     assert str(calls[0]['From'])=='AM Hub | AM Consultora <avisos@amconsultora.ar>'
-    assert str(calls[0]['To'])=='contabilidad@amconsultora.ar'
+    assert str(calls[0]['To'])=='alanmoreno@amconsultora.ar'
 
 
 def test_no_retry_on_lost_response():

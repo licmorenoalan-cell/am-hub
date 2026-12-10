@@ -11103,6 +11103,11 @@ def editorial_repo(cliente, *, client_view=False):
         from am_hub_tracking_mail import configure_tracking_mail
         try:
             configure_tracking_mail(repo, load_users)
+            def review_actor_check():
+                current = load_users().get(username)
+                return bool(current and current.get("role") == role and role != "cliente"
+                            and cliente in clientes_visibles_para_usuario() and editorial_para_cliente(cliente))
+            repo.review_actor_check = review_actor_check
         except Exception:
             # Invalid mail configuration never prevents using/sharing the workspace.
             pass

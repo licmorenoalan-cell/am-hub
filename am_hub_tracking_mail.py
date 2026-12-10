@@ -1,8 +1,4 @@
-"""Transactional tracking notices. No credentials, recipients or transport defaults.
-
-The host installs a MailPolicy on the repository. Until then sharing still works,
-but no delivery is possible. No scanning of already-shared cards/backfill.
-"""
+"""Shared mail policy/projection; automatic per-card enqueue/dispatch retired."""
 from dataclasses import dataclass
 from hashlib import sha256
 from html import escape
@@ -57,80 +53,13 @@ def message(public, recipient, url):
                 html=body+'<p><a href="'+escape(url, quote=True)+'">Ver y responder en AM Hub</a></p>')
 
 
-def enqueue(repo, conn, ident, version, doc):
-    """Runs in the share transaction, exactly once per explicit version."""
-    policy = getattr(repo, 'tracking_mail', None)
-    event = str(uuid5(NAMESPACE_URL, f'{repo.client}/{ident}/{version}'))
-    draft = doc['shared']
-    # Content-request description is shown by the client renderer only once accepted.
-    proposal = draft.get('content_request') or {}
-    description = proposal.get('detail', '')
-    public = {k: str(draft.get(k) or '') for k in ('title', 'step', 'request_text')}
-    public['description'] = description
-    notice = dict(task=ident, version=version, actor=repo.access.name, at=now().isoformat(),
-                  public=public, deliveries={}, status='disabled')
-    if isinstance(policy, MailPolicy) and policy.enabled:
-        try:
-            parsed = urlsplit(policy.base_url)
-            if ((parsed.scheme != 'https' and not (policy.loopback_trial and parsed.scheme == 'http' and parsed.hostname == '127.0.0.1'))
-                    or not parsed.netloc or parsed.query or parsed.fragment or parsed.username):
-                raise ValueError('Invalid authenticated portal origin')
-            notice['url'] = policy.base_url.rstrip('/')+'/?'+urlencode({'tracking_client':repo.client,'tracking_card':ident})
-            notice['deliveries'] = {address:dict(subject=subject, status='pending')
-                                    for address,subject in recipients(policy,conn,repo.client).items()}
-            notice['status'] = 'queued' if notice['deliveries'] else 'no_authorized_internal_recipient'
-        except Exception:
-            # Provider failure cannot lose or roll back the shared version; no PII/error text.
-            notice['status'] = 'configuration_unavailable'
-    repo._save(conn, 'tracking_mail', event, 0, notice)
-    return event
+def enqueue(*args, **kwargs):
+    raise RuntimeError('Avisos automáticos retirados; usar resumen manual.')
 
 
-def dispatch(repo, event):
-    """Only explicit queued event, never list/backfill. At most one transport attempt.
-
-    A durable `sending` claim prevents duplicate delivery after response loss/crash.
-    Uncertain attempts are held for provider reconciliation, never blindly resent.
-    Mail errors cannot escape to the successful sharing action.
-    """
-    policy = getattr(repo, 'tracking_mail', None)
-    if not isinstance(policy, MailPolicy) or not policy.enabled:
-        return
-    try:
-        repo._staff()
-        with repo.engine.connect() as conn:
-            _, notice = repo._read(conn, 'tracking_mail', event)
-        if not notice or notice['status'] != 'queued':
-            return
-        for address in notice['deliveries']:
-            try:
-                with repo.engine.begin() as conn:
-                    rev, current = repo._read(conn, 'tracking_mail', event)
-                    delivery = current['deliveries'][address]
-                    if delivery['status'] != 'pending':
-                        continue
-                    allowed = recipients(policy, conn, repo.client)
-                    if allowed.get(address) != delivery['subject']:
-                        delivery['status'] = 'revoked'
-                        repo._save(conn, 'tracking_mail', event, rev, current)
-                        continue
-                    delivery['status'] = 'sending'
-                    repo._save(conn, 'tracking_mail', event, rev, current)
-                key = sha256((repo.client+'|'+event+'|'+address).encode()).hexdigest()
-                try:
-                    receipt = policy.sender(message(current['public'], address, current['url']), key)
-                    status = 'sent' if receipt else 'uncertain'
-                except Exception:
-                    status = 'uncertain'
-                with repo.engine.begin() as conn:
-                    rev, current = repo._read(conn, 'tracking_mail', event)
-                    current['deliveries'][address]['status'] = status
-                    repo._save(conn, 'tracking_mail', event, rev, current)
-            except Exception:
-                # Includes CAS conflict: losing dispatcher does not call transport.
-                continue
-    except Exception:
-        return
+def dispatch(*args, **kwargs):
+    # Never drain historical per-card queues, including explicit retries.
+    return None
 
 
 def client_destination(params, client):
@@ -152,7 +81,7 @@ def configure_tracking_mail(repo, active_users):
         return
     import json
     mapping = json.loads(os.environ.get('AMHUB_TRACKING_MAIL_RECIPIENTS', '{}'))
-    allowed = frozenset({'contabilidad@amconsultora.ar'})
+    allowed = frozenset({'alanmoreno@amconsultora.ar'})
     def resolve(conn, client):
         from am_hub_review_contact import resolve_contact
         return resolve_contact(repo, conn, active_users, mapping)

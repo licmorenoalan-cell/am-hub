@@ -1,3 +1,5 @@
+> DOCUMENTO HISTÓRICO: el envío automático fue retirado. Ver MANUAL_REVIEW_DIGEST.md para el contrato vigente; no activar ni seguir instrucciones antiguas.
+
 # Aviso de Seguimiento — entrega local, 10/12/2026
 
 Base: f7f0560f73242b746c1a15fb88da9e0fbced693d.
