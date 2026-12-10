@@ -34,3 +34,27 @@ def send_zoho(payload, key, config, *, post=None, smtp_factory=None):
         if smtp.send_message(msg):
             raise RuntimeError('Entrega no confirmada.')
     return key
+
+
+def check_connection(config, *, smtp_factory=None):
+    """Backend-only TLS/AUTH/NOOP check. No MAIL FROM, RCPT TO or DATA; no raw errors."""
+    if (config.get('AMHUB_TRACKING_TRANSPORT') != 'zeptomail-smtp'
+            or config.get('AMHUB_TRACKING_SMTP_HOST') not in SMTP_HOSTS
+            or str(config.get('AMHUB_TRACKING_SMTP_PORT', '465')) != '465'
+            or config.get('AMHUB_TRACKING_MAIL_FROM') != 'avisos@amconsultora.ar'
+            or config.get('AMHUB_TRACKING_CREDENTIAL_PURPOSE') != 'amhub-exclusive'):
+        return 'configuration_required'
+    user=config.get('AMHUB_TRACKING_SMTP_USER')
+    password=config.get('AMHUB_TRACKING_SMTP_PASSWORD')
+    if not user or not password:
+        return 'credential_required'
+    try:
+        with (smtp_factory or smtplib.SMTP_SSL)(config['AMHUB_TRACKING_SMTP_HOST'],465,
+                                               context=ssl.create_default_context(),timeout=20) as smtp:
+            smtp.login(user,password)
+            code,_=smtp.noop()
+            return 'authenticated_no_mail_sent' if code==250 else 'connection_not_confirmed'
+    except smtplib.SMTPAuthenticationError:
+        return 'authentication_rejected'
+    except Exception:
+        return 'connection_not_confirmed'

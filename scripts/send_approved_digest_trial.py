@@ -39,6 +39,9 @@ def trial():
 
 
 def main():
+    if '--check' not in sys.argv:
+        print('ENVÍO SUSPENDIDO: existe una prueba externa incierta. Sólo se permite comprobar conexión, sin correo.')
+        return
     r,config=trial()
     attempt=ROOT/'approved-real-attempt.json'
     if attempt.exists():
