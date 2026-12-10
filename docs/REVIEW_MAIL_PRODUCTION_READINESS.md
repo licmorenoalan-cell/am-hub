@@ -50,3 +50,12 @@ nuevo; la validación de interfaz aquí es AppTest del renderer real, no prueba 
 No hace falta DNS, compra, nuevo proveedor ni habilitar clientes. Este PR NO migra
 la base ni amplía permisos. Usa la tabla editorial existente y sus PK/CAS.
 No mezcla la rama del centro unificado ni modifica el piloto editorial.
+
+## Publicación segura solicitada posteriormente
+
+El host productivo NO pasa allow_internal_delivery=True: la factoría retorna
+OFF antes de leer la sección SMTP, independientemente de Secrets existentes.
+El renderer muestra el botón/expander a internos con envíos apagados. Los tests
+usan opt-in explícito sólo en fixtures. La prueba única real se realiza en el
+preview independiente, por el root. Activar SMTP en Hub requerirá una entrega
+posterior autorizada del host; cambiar sólo Secrets no lo habilita.

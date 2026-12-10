@@ -15,7 +15,7 @@ def test_missing_invalid_or_external_disabled_share_works(setup,value):
     from am_hub_editorial_tracking_resources import save_tracking, share_tracking
     r,s,a,ids=setup
     with patch('smtplib.SMTP_SSL',side_effect=AssertionError('network forbidden')) as network:
-        assert configure(r,lambda:{},lambda:value) in (OFF,INCOMPLETE)
+        assert configure(r,lambda:{},lambda:value,allow_internal_delivery=True) in (OFF,INCOMPLETE)
         with pytest.raises(PermissionError):prepare(r,ids)
         i=save_tracking(r,'Ficticia','En revisión',None,'Visible','',None,'Revisar')
         share_tracking(r,i,1,notify=True)
@@ -25,14 +25,14 @@ def test_missing_invalid_or_external_disabled_share_works(setup,value):
 def test_provider_failure_is_redacted_and_nonfatal(setup):
     r,*_=setup
     def broken():raise RuntimeError('DO NOT DISPLAY')
-    assert configure(r,lambda:{},broken)==INCOMPLETE
+    assert configure(r,lambda:{},broken,allow_internal_delivery=True)==INCOMPLETE
     assert r.tracking_mail is None
 
 def configured(r):
     users={'test-client':dict(role='cliente',cliente=r.client)}
     save_contact(r,'alanmoreno@amconsultora.ar','test-client',0,lambda:users)
     config=deepcopy(CONFIG)
-    assert configure(r,lambda:users,lambda:config)==READY
+    assert configure(r,lambda:users,lambda:config,allow_internal_delivery=True)==READY
     return config
 
 def test_revoke_before_claim_no_false_attempt(setup):
@@ -69,3 +69,30 @@ tracking_view(st.session_state.repo,'configured',None,False)
         app.run();assert not app.exception and len(calls)==1
         assert calls[0]['To']=='alanmoreno@amconsultora.ar'
         assert calls[0].get_body(preferencelist=('html',)).get_content().count('Ver y responder en AM Hub')==2
+
+
+def test_production_release_gate_does_not_read_secrets(setup):
+    r,*_=setup
+    def forbidden():raise AssertionError('must not read configured credentials')
+    assert configure(r,lambda:{},forbidden)==OFF
+    assert r.tracking_mail is None
+
+
+def test_actual_host_factory_stays_off_and_client_has_no_controls(setup):
+    from am_hub_tracking_mail import configure_tracking_mail
+    from am_hub_editorial import Editorial,Access
+    from streamlit.testing.v1 import AppTest
+    r,s,a,ids=setup
+    def forbidden():raise AssertionError('must not read SMTP configuration')
+    assert configure_tracking_mail(r,lambda:{},forbidden)==OFF
+    client=Editorial(r.engine,Access('test-client','cliente',(r.client,)),r.client)
+    app=AppTest.from_string('''import streamlit as st
+from am_hub_editorial_workspace_requests import tracking_view
+tracking_view(st.session_state.repo,'client-gate',None,False)
+''')
+    app.session_state.repo=client;app.session_state['track_detail_client-gate']=ids[0][0]
+    with patch('smtplib.SMTP_SSL',side_effect=AssertionError('no transport')) as smtp:
+        app.run();assert not app.exception
+        assert not any('resumen' in b.label.lower() for b in app.button)
+        assert not any('resumen' in e.label.lower() for e in app.expander)
+        smtp.assert_not_called()

@@ -44,8 +44,12 @@ def read_config(provider):
         return INCOMPLETE, None
 
 
-def configure(repo, active_users, provider):
+def configure(repo, active_users, provider, *, allow_internal_delivery=False):
     repo.tracking_mail = None
+    # Release gate: production host does not opt in. Do not even read SMTP secrets.
+    if allow_internal_delivery is not True:
+        repo.review_mail_status = OFF
+        return OFF
     status, config = read_config(provider)
     repo.review_mail_status = status
     if config is None:
