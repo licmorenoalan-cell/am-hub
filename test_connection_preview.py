@@ -38,6 +38,11 @@ def test_errors_redacted():
     def failed(*a, **kw): raise RuntimeError('synthetic-secret')
     assert check(CFG, smtp_factory=failed) == 'connection_not_confirmed'
 
+@pytest.fixture(autouse=True)
+def no_gate_network():
+    with patch('single_trial.read_gate', return_value=None):
+        yield
+
 def app(cfg):
     at = AppTest.from_file(str(Path(__file__).with_name('connection_preview.py')))
     at.secrets['connection_preview'] = cfg

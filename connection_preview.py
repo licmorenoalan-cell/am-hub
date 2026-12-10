@@ -4,8 +4,8 @@ from connection_check import HOST, PORT, SENDER, check, readiness
 
 st.set_page_config(page_title='AM Hub · Conexión de prueba', page_icon='🔌')
 st.title('AM Hub · Conexión de prueba')
-st.caption('Preview aislado · versión connection-preview-1')
-st.info('Sólo valida conexión y autenticación. No envía correos ni accede a tarjetas o bases de datos.')
+st.caption('Preview aislado · versión connection-preview-2')
+st.info('Sólo valida conexión y autenticación. No accede a tarjetas o bases de datos. La prueba única separada requiere reserva del root y confirmación manual.')
 st.write('Proveedor: Zoho CPaaS / ZeptoMail')
 st.write(f'Servidor: {HOST}:{PORT} · TLS con certificado verificado')
 st.write(f'Remitente previsto: AM Hub | AM Consultora <{SENDER}>')
@@ -35,4 +35,8 @@ messages = {
 if 'last_check' in st.session_state:
     st.write('Resultado de la última comprobación solicitada:')
     st.write(messages.get(st.session_state['last_check'], 'Sin resultado confirmado.'))
-st.caption('No hay botón de envío. No hay destinatarios ni colas de avisos en este preview.')
+from single_trial import Runtime, render
+@st.cache_resource
+def trial_runtime():
+    return Runtime()
+render(st, config, trial_runtime())
