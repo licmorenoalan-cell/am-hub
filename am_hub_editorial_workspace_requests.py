@@ -976,6 +976,9 @@ def card_meta(kind, state, *details, title=None):
 
 def tracking_view(repo, scope, window, weekly):
     staff = repo.access.role == "staff"
+    if staff:
+        from am_hub_review_digest import render_digest
+        render_digest(st, repo, scope)
     rows = list_tracking(repo)
     people = available_people(repo) if rows or staff else {}
     saved = st.session_state.pop("track_saved_"+scope, None)

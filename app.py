@@ -5664,6 +5664,27 @@ def render_gestion_clientes():
 
 
 
+def render_review_contact_settings(cliente):
+    # Private internal configuration; reuse current user/client/editorial checks.
+    if st.session_state.get("role") not in ("admin", "admin_general"):
+        return
+    if cliente not in clientes_visibles_para_usuario() or not editorial_para_cliente(cliente):
+        return
+    repo = editorial_repo(cliente)
+    if repo is None:
+        return
+    from am_hub_review_contact import render_contact
+    # Host-maintained binding, never populated from the editable email field.
+    try:
+        bindings = dict(st.secrets.get("review_mail", {}).get("recipients", {}))
+        if not isinstance(bindings, dict):
+            bindings = {}
+    except Exception:
+        # Missing/malformed optional secrets must not break ficha/onboarding.
+        bindings = {}
+    render_contact(st, repo, load_users, bindings)
+
+
 def render_onboarding_cliente():
     header("Onboarding", "Alta integral de cliente, servicios contratados y usuario de acceso.")
 
@@ -5672,6 +5693,14 @@ def render_onboarding_cliente():
     if role not in ["admin_general", "admin"]:
         st.error("No tenés permisos para acceder al onboarding.")
         return
+
+    with st.expander("Correo para avisos de revisión · después del alta"):
+        review_clients = [c for c in clientes_visibles_para_usuario() if editorial_para_cliente(c)]
+        if review_clients:
+            review_client = st.selectbox("Cliente para avisos de revisión", review_clients, key="onboarding_review_client")
+            render_review_contact_settings(review_client)
+        else:
+            st.info("Después de dar de alta al cliente y su acceso, configurá aquí el correo opcional. No se infieren destinatarios.")
 
     onboarding_flow = st.radio("Servicio / tipo de alta", ["Contabilidad / gestión", "Otros servicios y accesos"], key="onboarding_flow")
     if onboarding_flow == "Contabilidad / gestión":
@@ -11072,6 +11101,17 @@ def editorial_repo(cliente, *, client_view=False):
             return tracking_people(cliente, load_users(),
                                    assignments.to_dict("records") if assignments is not None else ())
         repo.tracking_people = people
+        from am_hub_tracking_mail import configure_tracking_mail
+        try:
+            configure_tracking_mail(repo, load_users, lambda: st.secrets.get("review_mail", {}))
+            def review_actor_check():
+                current = load_users().get(username)
+                return bool(current and current.get("role") == role and role != "cliente"
+                            and cliente in clientes_visibles_para_usuario() and editorial_para_cliente(cliente))
+            repo.review_actor_check = review_actor_check
+        except Exception:
+            # Invalid mail configuration never prevents using/sharing the workspace.
+            pass
     return repo
 
 
@@ -17097,6 +17137,8 @@ def render_ficha_maestra_cliente(cliente_fijo="", modo="admin"):
     cliente = cliente_fijo or st.selectbox(
         "Cliente", clientes, index=indice_destino, key="ficha_maestra_cliente",
     )
+    with st.expander("Avisos de revisión"):
+        render_review_contact_settings(cliente)
     perfil = cargar_perfil_fiscal(cliente)
     tabs = st.tabs(["Datos fiscales", "Documentación permanente", "Plan de cuentas"])
 
@@ -19630,6 +19672,15 @@ def main():
         login()
         return
 
+    # Deep link is a navigation hint after login, never a grant or bearer token.
+    if st.session_state.get("role") == "cliente":
+        from am_hub_tracking_mail import client_destination
+        destination = client_destination(st.query_params, st.session_state.get("cliente", ""))
+        link_key = (st.session_state.get("username"), st.session_state.get("cliente"), destination)
+        if destination and st.session_state.get("tracking_mail_link") != link_key:
+            st.session_state["menu_cliente_destino"] = "Seguimiento"
+            st.session_state["client_tracking_destination"] = (st.session_state.get("cliente"), destination)
+            st.session_state["tracking_mail_link"] = link_key
     menu = sidebar()
     st.session_state["sidebar_page_changed"] = menu != st.session_state.get("sidebar_previous_page")
     st.session_state["sidebar_previous_page"] = menu

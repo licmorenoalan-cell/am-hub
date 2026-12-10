@@ -1,0 +1,11 @@
+# Configuración propuesta para AM Hub; NO copiar los Secrets del preview.
+# No se aplicó al hosting. Despliegue y prueba interna requieren paso separado.
+[review_mail]
+mode = "disabled"
+clients_enabled = false
+portal_url = "https://amconsultora.streamlit.app"
+# El titular configura smtp_user y smtp_password de AM-Hub por gestor seguro.
+# recipients debe vincular una cuenta cliente ficticia activa a la casilla interna;
+# guardar un correo en la ficha NO concede acceso ni crea este vínculo.
+[review_mail.recipients]
+# usuario_ficticio = "alanmoreno@amconsultora.ar"

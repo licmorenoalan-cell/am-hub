@@ -1,0 +1,21 @@
+{
+  "to": "alanmoreno@amconsultora.ar",
+  "recipient_subject": "recipient-test",
+  "sender": "AM Hub | AM Consultora <avisos@amconsultora.ar>",
+  "subject": "AM Hub: resumen de revisión",
+  "html": "<p><strong>Título</strong><br>Tarjeta ficticia 1</p><p><strong>Estado</strong><br>En revisión</p><p><strong>Actualización visible</strong><br>Actualización de prueba 1.</p><p><strong>Acción esperada</strong><br>Revisar y responder en AM Hub.</p><p><a href=\"https://amconsultora.streamlit.app/?tracking_client=Cliente+ficticio&amp;tracking_card=trk-00000000000000000000000000000001\">Ver y responder en AM Hub</a></p><p><strong>Título</strong><br>Tarjeta ficticia 2</p><p><strong>Estado</strong><br>En revisión</p><p><strong>Actualización visible</strong><br>Actualización de prueba 2.</p><p><strong>Acción esperada</strong><br>Revisar y responder en AM Hub.</p><p><a href=\"https://amconsultora.streamlit.app/?tracking_client=Cliente+ficticio&amp;tracking_card=trk-00000000000000000000000000000002\">Ver y responder en AM Hub</a></p>",
+  "cards": [
+    {
+      "id": "trk-00000000000000000000000000000001",
+      "revision": 2,
+      "title": "Tarjeta ficticia 1",
+      "shared_version": "e4c9d10b7c52b157eb4ea3fb560a00ada1fae92999b1dc0dda2f4d23de14acac"
+    },
+    {
+      "id": "trk-00000000000000000000000000000002",
+      "revision": 2,
+      "title": "Tarjeta ficticia 2",
+      "shared_version": "a325c8a8ea234487b943ef191c617f39309351920df935314d3c0333fb96f6c5"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+# HISTÓRICO: integración vigente en REVIEW_MAIL_PRODUCTION_READINESS.md; las variables de entorno de este archivo ya no activan el canal.
+
+# Resumen manual de revisión — contrato vigente
+
+Reemplaza los documentos históricos de avisos automáticos. Rama codex/tracking-share-mail, integrada con main a983121 (fix Reportes), sin push ni despliegue de este cambio.
+
+Compartir actualización no genera eventos de correo y no despacha. enqueue antiguo deniega y dispatch antiguo no opera, incluso con colas previas. No hay backfill. La UI real tracking_view incorpora Enviar resumen de revisión; lista versiones compartidas En revisión cuyo estado actual sigue En revisión. No incluye borradores, notas ni adjuntos privados. Destinatario sólo de ficha activa y binding verificado; allowlist de ensayo exclusivamente alanmoreno@amconsultora.ar. Remitente fijo AM Hub | AM Consultora <avisos@amconsultora.ar>; sólo SMTP transaccional ZeptoMail, nunca Mail ordinario.
+
+Selección sin valores preseleccionados, marca ya notificadas/inciertas y las deshabilita. Se guarda vista previa exacta vinculada a actor/cliente/ID/revisión/texto/destinatario con 15 minutos de vigencia. Confirmación explícita, revalidación del actor por callback confiable del host, contacto y cada tarjeta. Un cambio de selección, revisión o destinatario obliga a preparar otra vista previa. Un cambio privado del borrador no crea una nueva versión compartida notificable.
+
+Registro review_digest + digest_mark en tabla documental existente. Claim duradero antes de SMTP, CAS y locks de filas PostgreSQL; marcador por cliente/ID/huella de versión compartida/destinatario. Sin reintento automático ante respuesta perdida. sent/sending/uncertain son estados terminales de la misma confirmación: un fallo después del commit no vuelve a enviar. Un recibo SMTP es aceptación del transporte, no prueba de llegada al buzón. Si no puede persistirse el resultado, el claim sending permanece y debe reconciliarse con el proveedor. No se han habilitado operadores de reenvío/reconciliación productivos.
+
+## Evidencia
+424 aprobadas, 1 omitida (constancia fiscal local ausente), Python3.9.6 y advertencia heredada urllib3/LibreSSL. Compilación y pip check aprobados. Pruebas de dos tarjetas/un correo, doble confirmación, dos propuestas concurrentes por versión, carrera de despacho, pérdida de respuesta, acceso/actor revocado, cliente ajeno, versión obsoleta, expiración, ausencia de host confiable, no filtración de borrador privado y no backfill automático. UI real de Seguimiento mediante AppTest: selección, vista previa, confirmación con transporte capturado, rerun sin duplicación. El primer intento AppTest en lista encontró una incompatibilidad del segmented_control con la versión instalada; el recorrido completo se hizo desde el detalle real de Seguimiento, donde el mismo componente manual está presente.
+
+Navegador loopback: dos tarjetas ficticias inicialmente desmarcadas, selección y vista previa exacta, confirmación sin marcar y botón final deshabilitado. No se pulsó enviar en navegador. SQLite ficticio registró una vista previa de dos tarjetas y cero confirmaciones. Servidor apagado al terminar. PostgreSQL/locks reales y main completo con identidad real NO probados en este tramo; no atribuirles las pruebas SQLite/AppTest.
+
+Vista previa exacta exportada del registro observado: REVIEW_DIGEST_PREVIEW.html y REVIEW_DIGEST_PREVIEW.json. IDs ficticios y enlaces con formato real del portal: no existen en producción. No se debe presentar esos links como tarjetas productivas accesibles. Descripciones opcionales vacías se omiten; actualización visible y acción esperada sí aparecen.
+
+## Conexión segura pendiente, sin exponer credenciales
+Según información del padre: dominio CPaaS verificado, canal AM-Hub, remitente avisos@amconsultora.ar. No se inspeccionó ni copió la credencial en este trabajo.
+
+Con autorización específica posterior, el responsable abre SMTP del canal AM-Hub en Zoho CPaaS y transfiere la credencial exclusiva directamente al almacén de secretos del hosting (por ejemplo, Secrets de la aplicación de Streamlit), sin pegarla en chat, repo, ficha, capturas ni logs. No hace falta revelar el valor al agente. Cargar allí los valores AMHUB_TRACKING_SMTP_USER/PASSWORD y su inyección al entorno del proceso, más host/datacenter verificado, puerto465, remitente fijo, URL del entorno y modo internal-test. Configurar AMHUB_TRACKING_CREDENTIAL_PURPOSE=amhub-exclusive sólo después de acreditar ese propósito. No reutilizar contraseña del buzón ni token de otro canal. Renovación/revocación se gestionan en CPaaS/almacén, no en ficha.
+
+El binding de cuenta ficticia al correo de Alan debe establecerse de manera confiable en el host y seleccionarse en ficha; guardarlo en ficha no concede permisos. Mantener desactivado el transporte hasta aprobar esta vista previa y el ensayo. A continuación probar salida desde hosting y una única entrega autorizada, con comprobación de recibo y buzón. No hay autorización actual para ese envío ni despliegue; no se efectuó ninguno. No compras, DNS, tarjetas ni mensajes a clientes.
