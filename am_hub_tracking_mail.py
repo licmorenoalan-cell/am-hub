@@ -151,31 +151,12 @@ def configure_tracking_mail(repo, active_users):
     if os.environ.get('AMHUB_TRACKING_MAIL_MODE') != 'internal-test':
         return
     import json
-    import smtplib
-    import ssl
-    from email.message import EmailMessage
     mapping = json.loads(os.environ.get('AMHUB_TRACKING_MAIL_RECIPIENTS', '{}'))
     allowed = frozenset({'contabilidad@amconsultora.ar'})
     def resolve(conn, client):
-        return [Recipient(user, address, profile['cliente'], True, True)
-                for user, profile in active_users().items()
-                if profile.get('role') == 'cliente' and profile.get('cliente') == client
-                for address in [mapping.get(user, '')] if address in allowed]
+        from am_hub_review_contact import resolve_contact
+        return resolve_contact(repo, conn, active_users, mapping)
     def send(payload, key):
-        # Standard submission transport, only after explicit test configuration.
-        # No automatic retries after SMTP acceptance/unknown response.
-        msg = EmailMessage()
-        msg['From'] = os.environ['AMHUB_TRACKING_MAIL_FROM']
-        msg['To'] = payload['to']
-        msg['Subject'] = payload['subject']
-        msg['Message-ID'] = '<'+key+'@am-hub.internal>'
-        msg.set_content('Hay una actualización compartida en AM Hub. Abrí la versión HTML para acceder.')
-        msg.add_alternative(payload['html'], subtype='html')
-        with smtplib.SMTP_SSL(os.environ['AMHUB_TRACKING_SMTP_HOST'],
-                              int(os.environ.get('AMHUB_TRACKING_SMTP_PORT', '465')),
-                              context=ssl.create_default_context(), timeout=20) as smtp:
-            smtp.login(os.environ['AMHUB_TRACKING_SMTP_USER'], os.environ['AMHUB_TRACKING_SMTP_PASSWORD'])
-            if smtp.send_message(msg):
-                raise RuntimeError('Delivery not confirmed')
-        return key
+        from am_hub_zoho_review_transport import send_zoho
+        return send_zoho(payload, key, os.environ)
     repo.tracking_mail = MailPolicy(resolve, send, os.environ['AMHUB_TRACKING_PORTAL_URL'], allowed, True)
