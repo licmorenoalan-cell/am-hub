@@ -1,3 +1,5 @@
+# HISTÓRICO: integración vigente en REVIEW_MAIL_PRODUCTION_READINESS.md; las variables de entorno de este archivo ya no activan el canal.
+
 # Conexión desde iPhone — estado verificado 10/12/2026
 
 Hosting existente: Streamlit Community Cloud, aplicación https://amconsultora.streamlit.app, repositorio licmorenoalan-cell/am-hub, rama main, entrypoint app.py (evidencia previa de administración). Rama manual de correo sigue LOCAL, no publicada. No se acreditó un entorno de ensayo alojado distinto; no crear uno ni almacenar secretos en otro proveedor por inferencia.

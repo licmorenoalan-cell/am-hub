@@ -1,14 +1,11 @@
-# Prepared only, NOT applied. Add only missing keys at TOML root, before table headers.
-# Do not replace existing secrets, duplicate keys, or paste placeholders as credentials.
-AMHUB_TRACKING_MAIL_MODE = "disabled"
-AMHUB_TRACKING_TRANSPORT = "zeptomail-smtp"
-AMHUB_TRACKING_MAIL_FROM = "avisos@amconsultora.ar"
-AMHUB_TRACKING_SMTP_HOST = "smtp.zeptomail.com"
-AMHUB_TRACKING_SMTP_PORT = "465"
-AMHUB_TRACKING_CREDENTIAL_PURPOSE = "amhub-exclusive"
-AMHUB_TRACKING_PORTAL_URL = "https://amconsultora.streamlit.app"
-AMHUB_TRACKING_MAIL_RECIPIENTS = "{}"
-# Only the owner enters these two existing channel credentials in the hosting secret editor:
-# AMHUB_TRACKING_SMTP_USER = (value from CPaaS channel AM-Hub; never ordinary mailbox login)
-# AMHUB_TRACKING_SMTP_PASSWORD = (channel SMTP credential; never chat/repository)
-# Keep disabled. No recipient mapping or enabled sending is configured by this template.
+# Configuración propuesta para AM Hub; NO copiar los Secrets del preview.
+# No se aplicó al hosting. Despliegue y prueba interna requieren paso separado.
+[review_mail]
+mode = "disabled"
+clients_enabled = false
+portal_url = "https://amconsultora.streamlit.app"
+# El titular configura smtp_user y smtp_password de AM-Hub por gestor seguro.
+# recipients debe vincular una cuenta cliente ficticia activa a la casilla interna;
+# guardar un correo en la ficha NO concede acceso ni crea este vínculo.
+[review_mail.recipients]
+# usuario_ficticio = "alanmoreno@amconsultora.ar"

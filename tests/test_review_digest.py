@@ -9,7 +9,8 @@ from am_hub_review_digest import prepare,confirm,choices
 
 @pytest.fixture
 def setup(tmp_path):
-    e=create_engine('sqlite:///'+str(tmp_path/'test.db'));META.create_all(e)
+    from review_pg_fixture import isolated_engine
+    e=isolated_engine(tmp_path);META.create_all(e)
     r=Editorial(e,Access('internal-test','staff',('Cliente ficticio',)),'Cliente ficticio')
     sent=[];allowed=[Recipient('test-client','alanmoreno@amconsultora.ar',r.client,True,True)]
     r.tracking_mail=MailPolicy(lambda c,cl:allowed,lambda m,k:sent.append((m,k)) or k,

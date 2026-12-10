@@ -26,6 +26,7 @@ class MailPolicy:
     internal_allowlist: frozenset
     enabled: bool = False
     loopback_trial: bool = False
+    ready: object = None  # trusted host check, revalidated before claim
     # External delivery is deliberately unsupported in this release.
 
 
@@ -70,22 +71,7 @@ def client_destination(params, client):
     return card
 
 
-def configure_tracking_mail(repo, active_users):
-    """Optional host setup. Off by default; only the approved internal mailbox.
-
-    Explicit recipient mapping is necessary: usernames are not email addresses,
-    and fiscal contact fields are NOT an editorial permission source.
-    """
-    import os
-    if os.environ.get('AMHUB_TRACKING_MAIL_MODE') != 'internal-test':
-        return
-    import json
-    mapping = json.loads(os.environ.get('AMHUB_TRACKING_MAIL_RECIPIENTS', '{}'))
-    allowed = frozenset({'alanmoreno@amconsultora.ar'})
-    def resolve(conn, client):
-        from am_hub_review_contact import resolve_contact
-        return resolve_contact(repo, conn, active_users, mapping)
-    def send(payload, key):
-        from am_hub_zoho_review_transport import send_zoho
-        return send_zoho(payload, key, os.environ)
-    repo.tracking_mail = MailPolicy(resolve, send, os.environ['AMHUB_TRACKING_PORTAL_URL'], allowed, True)
+def configure_tracking_mail(repo, active_users, config_provider=None):
+    """Fail closed; host injects its secure configuration provider, never UI input."""
+    from am_hub_review_mail_config import configure
+    return configure(repo, active_users, config_provider)

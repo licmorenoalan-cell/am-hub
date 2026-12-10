@@ -1,3 +1,5 @@
+# HISTÓRICO: integración vigente en REVIEW_MAIL_PRODUCTION_READINESS.md; las variables de entorno de este archivo ya no activan el canal.
+
 # Resumen manual de revisión — contrato vigente
 
 Reemplaza los documentos históricos de avisos automáticos. Rama codex/tracking-share-mail, integrada con main a983121 (fix Reportes), sin push ni despliegue de este cambio.

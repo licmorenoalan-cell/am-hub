@@ -5676,10 +5676,11 @@ def render_review_contact_settings(cliente):
     from am_hub_review_contact import render_contact
     # Host-maintained binding, never populated from the editable email field.
     try:
-        bindings = json.loads(os.environ.get("AMHUB_TRACKING_MAIL_RECIPIENTS", "{}"))
+        bindings = dict(st.secrets.get("review_mail", {}).get("recipients", {}))
         if not isinstance(bindings, dict):
             bindings = {}
-    except (ValueError, TypeError):
+    except Exception:
+        # Missing/malformed optional secrets must not break ficha/onboarding.
         bindings = {}
     render_contact(st, repo, load_users, bindings)
 
@@ -11102,7 +11103,7 @@ def editorial_repo(cliente, *, client_view=False):
         repo.tracking_people = people
         from am_hub_tracking_mail import configure_tracking_mail
         try:
-            configure_tracking_mail(repo, load_users)
+            configure_tracking_mail(repo, load_users, lambda: st.secrets.get("review_mail", {}))
             def review_actor_check():
                 current = load_users().get(username)
                 return bool(current and current.get("role") == role and role != "cliente"

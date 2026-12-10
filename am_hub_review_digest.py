@@ -20,7 +20,9 @@ def authorize(repo):
         raise PermissionError('No se pudo verificar tu permiso vigente para este cliente.')
     policy = getattr(repo, 'tracking_mail', None)
     if not isinstance(policy, MailPolicy) or not policy.enabled:
-        raise PermissionError('El canal de prueba no está habilitado.')
+        raise PermissionError(getattr(repo, 'review_mail_status', 'Envíos a clientes apagados. Canal interno no habilitado.'))
+    if callable(policy.ready) and not policy.ready():
+        raise PermissionError('Canal interno incompleto o revocado. No se inició el envío.')
     return policy
 
 
@@ -127,6 +129,7 @@ def render_digest(st,repo,scope):
     # Identity/client scoped state; previews remain server-owned, not widget payloads.
     key='digest_'+scope+'_'+repo.client+'_'+repo.access.name
     with st.expander('Enviar resumen de revisión'):
+        st.caption(getattr(repo, 'review_mail_status', 'Envíos a clientes apagados. Sólo prueba interna.'))
         try:
             rows=choices(repo)
             selected=[]
