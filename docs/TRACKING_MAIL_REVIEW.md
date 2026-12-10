@@ -15,9 +15,7 @@ El correo proyecta sólo título, descripción de content_request compartida si 
 ## Configuración y alcance
 Desactivado por defecto. La factoría sólo acepta AMHUB_TRACKING_MAIL_MODE=internal-test y permite únicamente contabilidad@amconsultora.ar. La vinculación username → correo debe ser explícita, además de que la cuenta cliente esté activa y pertenezca al cliente exacto. No se infieren direcciones desde nombres o contactos fiscales.
 
-No se encontró transporte de envío general ya configurado en el código vigente: los módulos de avisos fiscales/Zoho preparan borradores. Se preparó adaptador SMTP_SSL estándar sin credenciales predeterminadas. Configuración futura: AMHUB_TRACKING_MAIL_RECIPIENTS (JSON), AMHUB_TRACKING_PORTAL_URL (HTTPS), AMHUB_TRACKING_MAIL_FROM, AMHUB_TRACKING_SMTP_HOST/PORT/USER/PASSWORD, en entorno seguro del host. No se configuró ninguno. No reutilizar credenciales de Naomi/Resend.
-
-Para activar primero el ensayo interno instalado faltan transporte funcional y mapping explícito de cuenta ficticia, URL del entorno y publicación aprobada. La habilitación a clientes no está implementada en la factoría; requiere otra revisión y autorización, no sólo cambiar una variable. No backfill de tarjetas anteriores, incluso si más tarde se configura transporte.
+No se encontró transporte institucional de envío confirmado en el código vigente. La configuración actual está documentada en REVIEW_CONTACT_ZOHO.md y tracking-mail.env.example: exclusivamente ZeptoMail transaccional, remitente avisos@amconsultora.ar, desactivado. Zoho Mail común y su API/SMTP NO están habilitados. No usar credenciales de buzón ni de Naomi/Resend. Alta transaccional, dominio, costos/condiciones y credencial exclusiva siguen pendientes de autorización; no se configuraron.
 
 ## Evidencia
 - pytest tests -ra: 404 aprobadas, 1 omitida (tests/test_fiscal.py:287: constancia local del piloto ausente). Python 3.9.6; CI usa 3.11, no ejecutado aquí. Advertencia existente urllib3/LibreSSL.
