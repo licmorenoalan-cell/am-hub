@@ -50,6 +50,11 @@ def message(public, recipient, url):
               ('Acción esperada', public.get('request_text', ''))]
     body = ''.join('<p><strong>'+escape(k)+'</strong><br>'+escape(v).replace('\n','<br>')+'</p>'
                    for k,v in fields if v)
+    links=public.get('links', [])
+    if links:
+        body += '<p><strong>Enlaces compartidos</strong></p><ul>'+''.join(
+            '<li><a href="'+escape(link['url'],quote=True)+'">'+escape(link['label'])+'</a>'+
+            (' (vista de lectura)' if link['view_only'] else '')+'</li>' for link in links)+'</ul>'
     return dict(to=recipient, subject='AM Hub: actualización para revisar',
                 html=body+'<p><a href="'+escape(url, quote=True)+'">Ver y responder en AM Hub</a></p>')
 

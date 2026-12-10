@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from am_hub_editorial import DOCS, Conflict, now
 from am_hub_tracking_mail import MailPolicy, recipients, message
+from am_hub_review_links import shared_links
 
 SENDER = 'AM Hub | AM Consultora <avisos@amconsultora.ar>'
 SUBJECT = 'AM Hub: resumen de revisión'
@@ -53,6 +54,7 @@ def build(repo, conn, selection):
             raise Conflict('Cambió una tarjeta o ya no está en revisión. Prepará otra vista previa.')
         public={k:str(shared.get(k) or '') for k in ('title','step','request_text')}
         public['description']=str((shared.get('content_request') or {}).get('detail') or '')
+        public['links']=shared_links(doc)
         url=policy.base_url.rstrip('/')+'/?'+urlencode(dict(tracking_client=repo.client,tracking_card=ident))
         parts.append(message(public,address,url)['html'])
         cards.append(dict(id=ident,revision=revision,title=public['title'],shared_version=shared_version(doc)))
