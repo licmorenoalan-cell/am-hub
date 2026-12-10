@@ -149,8 +149,9 @@ def resource_label(label):
     return label
 
 
-def share_tracking(repo, ident, expected, reopen=False, *, confirm_resources=False):
+def share_tracking(repo, ident, expected, reopen=False, *, confirm_resources=False, notify=False):
     repo._staff()
+    event = None
     with repo.engine.begin() as conn:
         rev, doc = repo._read(conn, "tracking", ident)
         if not doc or rev != expected:
@@ -163,12 +164,25 @@ def share_tracking(repo, ident, expected, reopen=False, *, confirm_resources=Fal
             raise ValueError("Compartí los cambios de la tarjeta antes de volver a pedir el insumo.")
         if not reopen and resources and not confirm_resources:
             raise ValueError("Confirmá cuáles archivos y enlaces verá el cliente.")
+        changed = draft != old or resources != doc.get("shared_resources", [])
+        # A save timestamp alone is not a corrected client-visible version.
+        notice_changed = ({k: v for k, v in draft.items() if k != "updated"}
+                          != {k: v for k, v in old.items() if k != "updated"}
+                          or resources != doc.get("shared_resources", []))
+        if not reopen and not changed:
+            return
         if draft["request_text"] and (reopen or old.get("request_text") != draft["request_text"]):
             doc["shared_request"] = doc.get("shared_request", 0) + 1
         doc["shared"] = dict(draft)
         if resources or "shared_resources" in doc:
             doc["shared_resources"] = resources
         repo._save(conn, "tracking", ident, rev, doc)
+        if notify and not reopen and notice_changed and draft["state"] == "En revisión":
+            from am_hub_tracking_mail import enqueue
+            event = enqueue(repo, conn, ident, rev + 1, doc)
+    if event:
+        from am_hub_tracking_mail import dispatch
+        dispatch(repo, event)
 
 
 def tracking_resource_asset(repo, ident, resource):

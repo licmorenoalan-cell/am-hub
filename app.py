@@ -11072,6 +11072,12 @@ def editorial_repo(cliente, *, client_view=False):
             return tracking_people(cliente, load_users(),
                                    assignments.to_dict("records") if assignments is not None else ())
         repo.tracking_people = people
+        from am_hub_tracking_mail import configure_tracking_mail
+        try:
+            configure_tracking_mail(repo, load_users)
+        except Exception:
+            # Invalid mail configuration never prevents using/sharing the workspace.
+            pass
     return repo
 
 
@@ -19630,6 +19636,15 @@ def main():
         login()
         return
 
+    # Deep link is a navigation hint after login, never a grant or bearer token.
+    if st.session_state.get("role") == "cliente":
+        from am_hub_tracking_mail import client_destination
+        destination = client_destination(st.query_params, st.session_state.get("cliente", ""))
+        link_key = (st.session_state.get("username"), st.session_state.get("cliente"), destination)
+        if destination and st.session_state.get("tracking_mail_link") != link_key:
+            st.session_state["menu_cliente_destino"] = "Seguimiento"
+            st.session_state["client_tracking_destination"] = (st.session_state.get("cliente"), destination)
+            st.session_state["tracking_mail_link"] = link_key
     menu = sidebar()
     st.session_state["sidebar_page_changed"] = menu != st.session_state.get("sidebar_previous_page")
     st.session_state["sidebar_previous_page"] = menu
