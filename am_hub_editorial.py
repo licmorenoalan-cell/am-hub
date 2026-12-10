@@ -511,7 +511,9 @@ def contract_progress(pieces, start, end, settings):
 
 
 def report_snapshot(period, pieces, settings, legacy, campaigns, milestones, recordings, previous, shoots=()):
+    from am_hub_report_history import historical_summary
     start, end = month_bounds(period)
+    legacy = list(legacy)
     def in_month(value):
         return bool(re.match(rf"^{period}(?:$|[-T ])", str(value)))
     def unique(rows):
@@ -547,6 +549,8 @@ def report_snapshot(period, pieces, settings, legacy, campaigns, milestones, rec
             shoot_rows.append(dict(label=s["title"], planned=planned, real=real, state=state,
                                    shared=bool(s.get("shared_current"))))
     return dict(
+        historical_calendar=historical_summary(legacy, pieces, period),
+        historical_calendar_shared=historical_summary(legacy, pieces, period, client=True),
         calendar=quota_rows(month_pieces, start, end, settings),
         contract=contract_progress(month_pieces, start, end, settings),
         pieces=[dict(title=p["title"], channel=p["channel"], format=p["format"], version=p["number"],
@@ -572,5 +576,6 @@ def report_snapshot(period, pieces, settings, legacy, campaigns, milestones, rec
 def client_report(report):
     """A shared report can include aggregate plans, not titles of private pieces."""
     auto = report["auto"]
-    return dict(report, auto=dict(auto, legacy=[], pieces=[p for p in auto["pieces"] if p.get("shared")],
+    return dict(report, auto=dict(auto, legacy=[],
+                                  historical_calendar=auto.get("historical_calendar_shared", {}), pieces=[p for p in auto["pieces"] if p.get("shared")],
                                   shoots=[s for s in auto.get("shoots", []) if s.get("shared")]))

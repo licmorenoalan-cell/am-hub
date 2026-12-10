@@ -1382,7 +1382,8 @@ def shoot_editor(repo, scope, materials, ident=None, rev=0, shoot=None, day=None
 
 def report_sections(data):
     auto = data["auto"]
-    groups = []
+    from am_hub_report_history import history_lines
+    groups = [("Calendario anterior · evidencia histórica", history_lines(auto))]
     seen = set()
     def collect(group, label, parts):
         key = (group, " ".join(label.split()).casefold(), tuple(part for part in parts if part))
@@ -1414,6 +1415,9 @@ def report_sections(data):
 def report_notes(data):
     auto = data["auto"]
     notes = []
+    undated = auto.get("historical_calendar", {}).get("undated", 0)
+    if undated:
+        notes.append(f"{undated} registro(s) del calendario anterior sin fecha válida no se atribuyeron a este mes.")
     if auto.get("undated_campaigns"):
         notes.append(f'{auto["undated_campaigns"]} campaña(s) sin mes verificable no se computaron.')
     if any("varios informes anteriores" in note for note in auto.get("missing", [])):
@@ -1480,7 +1484,7 @@ def render_pdf(client, period, data, samples=(), *, client_view=False):
             "Previstas y pendientes se cuentan por fecha de agenda; publicadas, por fecha real registrada.",
             styles["NoteAM"])])
     else:
-        story.append(Paragraph("No hay piezas computadas para el período.", styles["TextAM"]))
+        story.append(Paragraph("No hay piezas del calendario editorial nuevo computadas para el período. El calendario anterior se informa por separado.", styles["TextAM"]))
     if samples:
         story.append(Paragraph("Muestras del mes", styles["SectionAM"]))
         for row in samples:
@@ -1525,7 +1529,7 @@ def show_report(repo, period, data, key):
         st.dataframe([dict(zip(REPORT_COLUMNS, row)) for row in rows], hide_index=True, use_container_width=True)
         st.caption("Previstas y pendientes: fecha de agenda. Publicadas: fecha real registrada.")
     else:
-        st.caption("No hay piezas computadas para el período.")
+        st.caption("No hay piezas del calendario editorial nuevo computadas para el período. El calendario anterior se informa por separado.")
     samples = load_samples(repo, period, data)
     if samples:
         st.markdown("**Muestras del mes**")
