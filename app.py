@@ -11101,6 +11101,15 @@ def editorial_repo(cliente, *, client_view=False):
             return tracking_people(cliente, load_users(),
                                    assignments.to_dict("records") if assignments is not None else ())
         repo.tracking_people = people
+        def tracking_actor_check():
+            current = load_users().get(username)
+            return bool(current and role == "cliente" and current.get("role") == "cliente"
+                        and current.get("cliente") == cliente
+                        and st.session_state.get("username") == username
+                        and st.session_state.get("role") == role
+                        and st.session_state.get("cliente") == cliente
+                        and editorial_para_cliente(cliente))
+        repo.tracking_actor_check = tracking_actor_check
         from am_hub_tracking_mail import configure_tracking_mail
         try:
             configure_tracking_mail(repo, load_users, lambda: st.secrets.get("review_mail", {}))

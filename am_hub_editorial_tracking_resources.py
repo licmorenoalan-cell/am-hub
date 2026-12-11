@@ -6,7 +6,7 @@ from sqlalchemy import insert, select
 
 from am_hub_editorial import ASSETS, Conflict, _scope, now, valid_url
 
-STATES = ("Pendiente", "En curso", "En revisión", "Finalizada", "Pausada")
+STATES = ("Pendiente", "En curso", "En revisión", "Cambios solicitados", "Autorizado", "Finalizada", "Pausada")
 MAX_INSUMO = 12 * 1024 * 1024
 MAX_RESOURCES = 10
 ATTACHMENTS = {
@@ -58,9 +58,15 @@ def list_tracking(repo):
         request = doc.get("shared_request", 0)
         same_request = snapshot["request_text"] == (doc.get("shared") or {}).get("request_text")
         row = dict(snapshot, id=ident, revision=rev, answers=answers, request=request,
+                   review_history=doc.get("review_history", []), draft_state=doc.get("draft", {}).get("state") if staff else None,
                    received=same_request and any(a["request"] == request for a in answers),
                    shared_current=doc.get("shared") == doc.get("draft")
                    and doc.get("shared_resources", []) == tracking_publication(doc))
+        decision = doc.get("review_decision")
+        if staff and decision and doc.get("shared") and (
+                doc["draft"] == dict(doc["shared"], state=decision["previous_state"])
+                and tracking_publication(doc) == doc.get("shared_resources", [])):
+            row["state"] = doc["shared"]["state"]
         resources = doc.get("draft_resources" if staff else "shared_resources")
         if resources:
             row["resources"] = resources
@@ -88,6 +94,8 @@ def save_tracking(repo, title, state, progress, next_step, responsible, due, req
     title, next_step, request = (s.strip() for s in (title, next_step, request))
     if not title or len(title) > 160 or len(next_step) > 500 or len(request) > 1000:
         raise ValueError("Revisá título, próximo paso e insumo solicitado.")
+    if state == "Autorizado":
+        raise ValueError("La autorización corresponde al cliente sobre la versión compartida.")
     if state not in STATES:
         raise ValueError("Revisá el estado del seguimiento.")
     if responsible and responsible not in available_people(repo):
@@ -168,6 +176,8 @@ def share_tracking(repo, ident, expected, reopen=False, *, confirm_resources=Fal
             return
         if draft["request_text"] and (reopen or old.get("request_text") != draft["request_text"]):
             doc["shared_request"] = doc.get("shared_request", 0) + 1
+        doc["review_version"] = rev + 1
+        doc.pop("review_decision", None)
         doc["shared"] = dict(draft)
         if resources or "shared_resources" in doc:
             doc["shared_resources"] = resources
