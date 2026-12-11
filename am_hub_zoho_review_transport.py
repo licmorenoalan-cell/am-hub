@@ -27,7 +27,7 @@ def send_zoho(payload, key, config, *, post=None, smtp_factory=None):
     msg['From'] = formataddr(('AM Hub | AM Consultora', sender))
     msg['To'], msg['Subject'] = payload['to'], payload['subject']
     msg['Message-ID'] = '<'+key+'@am-hub.internal>'
-    msg.set_content('Hay una actualización compartida en AM Hub. Abrí la versión HTML para acceder.')
+    msg.set_content(payload.get('text') or 'Hay una actualización compartida en AM Hub. Abrí la versión HTML para acceder.')
     msg.add_alternative(payload['html'], subtype='html')
     with (smtp_factory or smtplib.SMTP_SSL)(host, 465, context=ssl.create_default_context(), timeout=20) as smtp:
         smtp.login(user, password)

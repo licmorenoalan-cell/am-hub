@@ -43,20 +43,34 @@ def recipients(policy, conn, client):
     return result
 
 
+def brief_description(value, limit=280):
+    """Plain shared text only; whitespace-normalized and visibly truncated."""
+    value = ' '.join(str(value or '').split())
+    if len(value) <= limit:
+        return value
+    prefix = value[:limit - 1]
+    if ' ' in prefix:
+        prefix = prefix.rsplit(' ', 1)[0]
+    return prefix.rstrip() + '…'
+
+
 def message(public, recipient, url):
-    # Only a projection of the client-shared snapshot, never resources/internal notes.
-    fields = [('Título', public['title']), ('Descripción compartida', public.get('description', '')),
-              ('Estado', 'En revisión'), ('Actualización visible', public.get('step', '')),
-              ('Acción esperada', public.get('request_text', ''))]
-    body = ''.join('<p><strong>'+escape(k)+'</strong><br>'+escape(v).replace('\n','<br>')+'</p>'
-                   for k,v in fields if v)
-    links=public.get('links', [])
+    # Caller supplies only the approved projection of the client-shared snapshot.
+    title = str(public['title'])
+    description = brief_description(public.get('description', ''))
+    body = '<section><h2>' + escape(title) + '</h2>'
+    plain = [title]
+    if description:
+        body += '<p>' + escape(description) + '</p>'
+        plain.append(description)
+    links = public.get('links', [])
     if links:
-        body += '<p><strong>Enlaces compartidos</strong></p><ul>'+''.join(
-            '<li><a href="'+escape(link['url'],quote=True)+'">'+escape(link['label'])+'</a>'+
-            (' (vista de lectura)' if link['view_only'] else '')+'</li>' for link in links)+'</ul>'
+        body += '<ul>' + ''.join(
+            '<li><a href="' + escape(link['url'], quote=True) + '">' +
+            escape(link['label']) + '</a></li>' for link in links) + '</ul>'
+        plain.extend(link['label'] + ': ' + link['url'] for link in links)
     return dict(to=recipient, subject='AM Hub: actualización para revisar',
-                html=body+'<p><a href="'+escape(url, quote=True)+'">Ver y responder en AM Hub</a></p>')
+                html=body + '</section>', text='\n'.join(plain))
 
 
 def enqueue(*args, **kwargs):

@@ -68,7 +68,11 @@ tracking_view(st.session_state.repo,'configured',None,False)
         assert not app.exception and len(calls)==1
         app.run();assert not app.exception and len(calls)==1
         assert calls[0]['To']=='alanmoreno@amconsultora.ar'
-        assert calls[0].get_body(preferencelist=('html',)).get_content().count('Ver y responder en AM Hub')==2
+        assert calls[0].get_body(preferencelist=('html',)).get_content().count('Ver y responder en AM Hub')==1
+
+        plain=calls[0].get_body(preferencelist=('plain',)).get_content()
+        assert 'Tarjeta ficticia 1' in plain and 'Tarjeta ficticia 2' in plain
+        assert 'En revisión' not in plain and 'Actualización de prueba' not in plain
 
 
 def test_production_release_gate_does_not_read_secrets(setup):

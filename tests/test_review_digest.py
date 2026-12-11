@@ -25,7 +25,7 @@ def setup(tmp_path):
 
 def test_exact_two_card_mail_single_confirmation(setup):
     r,s,a,ids=setup;t,p=prepare(r,ids)
-    assert not s and p['html'].count('Ver y responder en AM Hub')==2
+    assert not s and p['html'].count('Ver y responder en AM Hub')==1
     assert confirm(r,t)=='sent' and confirm(r,t)=='sent' and len(s)==1
     other,_=prepare(r,ids)
     with pytest.raises(Conflict):confirm(r,other)
