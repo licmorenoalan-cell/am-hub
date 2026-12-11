@@ -37,6 +37,10 @@ def authorize(repo):
     return policy
 
 
+def fingerprint(payload):
+    return sha256(json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
+
+
 def shared_version(doc):
     return sha256(json.dumps([doc["shared"], doc.get("shared_resources", [])], sort_keys=True).encode()).hexdigest()
 
@@ -102,7 +106,7 @@ def prepare(repo,selection):
     return ident, payload
 
 
-def confirm(repo,ident):
+def confirm(repo,ident, *, expected_fingerprint=None):
     policy=authorize(repo)
     with repo.engine.begin() as conn:
         # Locks coordinate with ordinary task updates on PostgreSQL; CAS protects digest claim.
@@ -111,6 +115,9 @@ def confirm(repo,ident):
         if not doc or doc['actor']!=repo.access.name:
             raise PermissionError('Confirmación ajena o inexistente.')
         payload=doc['payload']
+        if expected_fingerprint is not None:
+            if not isinstance(expected_fingerprint, str) or expected_fingerprint != fingerprint(payload):
+                raise Conflict('La confirmación no corresponde al contenido exacto.')
         current=recipients(policy,conn,repo.client)
         if current.get(payload['to'])!=payload['recipient_subject']:
             raise PermissionError('El destinatario perdió acceso o cambió.')
@@ -128,7 +135,7 @@ def confirm(repo,ident):
             if prior:
                 raise Conflict('Esta versión ya fue notificada o tiene entrega pendiente/incierta.')
             repo._save(conn,'digest_mark',key,0,dict(status='sending',digest=ident))
-        doc['status']='sending';repo._save(conn,'review_digest',ident,rev,doc)
+        doc['status']='sending';doc['confirmed_at']=now().isoformat();repo._save(conn,'review_digest',ident,rev,doc)
     try:
         receipt=policy.sender(payload,ident)
         status='sent' if receipt else 'uncertain'
@@ -136,7 +143,7 @@ def confirm(repo,ident):
         status='uncertain'
     with repo.engine.begin() as conn:
         rev,doc=repo._read(conn,'review_digest',ident)
-        doc['status']=status;repo._save(conn,'review_digest',ident,rev,doc)
+        doc['status']=status;doc['completed_at']=now().isoformat();repo._save(conn,'review_digest',ident,rev,doc)
         for card in payload['cards']:
             key=marker(card['id'],card['shared_version'],payload['to']);mr,mark=repo._read(conn,'digest_mark',key)
             mark['status']=status;repo._save(conn,'digest_mark',key,mr,mark)
