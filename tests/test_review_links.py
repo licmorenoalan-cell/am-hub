@@ -33,8 +33,8 @@ def test_content_dedup_stale_and_tenants(setup):
     r,s,a,ids=setup;ids[0]=add_shared(r,ids[0][0],[res(VIEW)])
     token,p=prepare(r,ids)
     assert VIEW.replace('&','&amp;') in p['html'] and 'PRIVATE' not in p['html']
-    assert 'Diseño &lt;ficticio&gt;' in p['html'] and p['html'].count('Enlaces compartidos')==1
-    assert p['html'].count('Ver y responder en AM Hub')==2
+    assert 'Diseño &lt;ficticio&gt;' in p['html'] and p['html'].count('<ul>')==1
+    assert p['html'].count('Ver y responder en AM Hub')==1
     other=Editorial(r.engine,Access('other','staff',('Other',)),'Other')
     other.tracking_mail=r.tracking_mail;other.review_actor_check=lambda:True
     with pytest.raises(PermissionError):prepare(other,ids)
@@ -61,7 +61,7 @@ tracking_view(st.session_state.repo,'links',None,False)
     next(b for b in app.button if b.label=='Preparar vista previa').click().run()
     assert not app.exception and not s
     html='\n'.join(x.value for x in app.markdown)
-    assert VIEW in html and 'Enlaces compartidos' in html
+    assert VIEW in html and '<ul>' in html
     assert next(b for b in app.button if b.label=='Enviar resumen de revisión').disabled
 
 
@@ -76,7 +76,7 @@ def test_draft_link_waits_for_explicit_share(setup):
     save_tracking(r,'Tarjeta ficticia 1','En revisión',None,'Paso','',None,'Revisar',ident,rev,
                   resource_edits={rid:('Diseño',True,VIEW)})
     old,p=prepare(r,[(ident,rev+1)])
-    assert 'Enlaces compartidos' not in p['html']
+    assert '<ul>' not in p['html']
     share_tracking(r,ident,rev+1,confirm_resources=True)
     with pytest.raises(Conflict):confirm(r,old)
     client=Editorial(r.engine,Access('client','cliente',(r.client,)),r.client)

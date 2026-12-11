@@ -3,6 +3,7 @@ import json
 from datetime import timedelta, datetime
 from hashlib import sha256
 from uuid import uuid4
+from html import escape
 from urllib.parse import urlsplit, urlencode
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -46,19 +47,23 @@ def build(repo, conn, selection):
         raise ValueError('Falta URL autenticada HTTPS del portal.')
     if not selection or len(selection) > 50 or len({i for i,v in selection}) != len(selection):
         raise ValueError('Seleccioná entre 1 y 50 tarjetas distintas.')
-    parts=[];cards=[]
+    parts=[];texts=[];cards=[]
     for ident, expected in selection:
         revision, doc = repo._read(conn,'tracking',ident)
         shared=(doc or {}).get('shared')
         if revision != expected or not shared or shared.get('state') != 'En revisión' or doc['draft'].get('state') != 'En revisión':
             raise Conflict('Cambió una tarjeta o ya no está en revisión. Prepará otra vista previa.')
-        public={k:str(shared.get(k) or '') for k in ('title','step','request_text')}
+        public={'title':str(shared.get('title') or '')}
         public['description']=str((shared.get('content_request') or {}).get('detail') or '')
         public['links']=shared_links(doc)
         url=policy.base_url.rstrip('/')+'/?'+urlencode(dict(tracking_client=repo.client,tracking_card=ident))
-        parts.append(message(public,address,url)['html'])
+        rendered=message(public,address,url)
+        parts.append(rendered['html']);texts.append(rendered['text'])
         cards.append(dict(id=ident,revision=revision,title=public['title'],shared_version=shared_version(doc)))
-    return dict(to=address,recipient_subject=subject,sender=SENDER,subject=SUBJECT,html=''.join(parts),cards=cards)
+    portal=policy.base_url.rstrip('/')+'/?'+urlencode(dict(tracking_client=repo.client))
+    html='<p>Hola,</p>'+''.join(parts)+'<p><a href="'+escape(portal,quote=True)+'">Ver y responder en AM Hub</a></p>'
+    plain='Hola,\n\n'+'\n\n'.join(texts)+'\n\nVer y responder en AM Hub: '+portal
+    return dict(to=address,recipient_subject=subject,sender=SENDER,subject=SUBJECT,html=html,text=plain,cards=cards)
 
 
 def choices(repo):
