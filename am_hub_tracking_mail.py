@@ -94,7 +94,12 @@ def client_destination(params, client):
     return card
 
 
-def configure_tracking_mail(repo, active_users, config_provider=None):
+def configure_tracking_mail(repo, active_users, config_provider=None, *,
+                            allow_internal_pilot=False, pilot_binding_provider=None,
+                            pilot_transport=None):
     """Fail closed; host injects its secure configuration provider, never UI input."""
+    if allow_internal_pilot is True:
+        from am_hub_review_pilot import configure_pilot
+        return configure_pilot(repo, pilot_binding_provider, pilot_transport, enabled=True)
     from am_hub_review_mail_config import configure
     return configure(repo, active_users, config_provider)
