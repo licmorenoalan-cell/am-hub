@@ -24,11 +24,17 @@ def greeting(contact_name, client_name):
 
 
 
-def authorize(repo):
+def authorize_read(repo):
     repo._staff()
     check = getattr(repo, 'review_actor_check', None)
     if not callable(check) or not check():
         raise PermissionError('No se pudo verificar tu permiso vigente para este cliente.')
+    if not repo.access.name or repo.client not in repo.access.clients:
+        raise PermissionError('Cuenta fuera de alcance.')
+
+
+def authorize(repo):
+    authorize_read(repo)
     policy = getattr(repo, 'tracking_mail', None)
     if not isinstance(policy, MailPolicy) or not policy.enabled:
         raise PermissionError(getattr(repo, 'review_mail_status', 'Envíos a clientes apagados. Canal interno no habilitado.'))
@@ -58,6 +64,15 @@ def build(repo, conn, selection):
         raise ValueError('Falta URL autenticada HTTPS del portal.')
     if not selection or len(selection) > 50 or len({i for i,v in selection}) != len(selection):
         raise ValueError('Seleccioná entre 1 y 50 tarjetas distintas.')
+    result = render_selection(repo, conn, selection, policy.base_url, hello)
+    return dict(result, to=address, recipient_subject=subject)
+
+
+def render_selection(repo, conn, selection, base_url, hello):
+    # Shared projection and renderer for read-only and send previews alike.
+    authorize_read(repo)
+    if not selection or len(selection) > 50 or len({i for i,v in selection}) != len(selection):
+        raise ValueError('Seleccioná entre 1 y 50 tarjetas distintas.')
     parts=[];texts=[];cards=[]
     for ident, expected in selection:
         revision, doc = repo._read(conn,'tracking',ident)
@@ -67,14 +82,57 @@ def build(repo, conn, selection):
         public={'title':str(shared.get('title') or '')}
         public['description']=str((shared.get('content_request') or {}).get('detail') or '')
         public['links']=shared_links(doc)
-        url=policy.base_url.rstrip('/')+'/?'+urlencode(dict(tracking_client=repo.client,tracking_card=ident))
-        rendered=message(public,address,url)
+        url=base_url.rstrip('/')+'/?'+urlencode(dict(tracking_client=repo.client,tracking_card=ident))
+        rendered=message(public,'',url)
         parts.append(rendered['html']);texts.append(rendered['text'])
         cards.append(dict(id=ident,revision=revision,title=public['title'],shared_version=shared_version(doc)))
-    portal=policy.base_url.rstrip('/')+'/?'+urlencode(dict(tracking_client=repo.client))
+    portal=base_url.rstrip('/')+'/?'+urlencode(dict(tracking_client=repo.client))
     html='<p>'+escape(hello)+'</p><p>'+INTRO+'</p>'+''.join(parts)+'<p><a href="'+escape(portal,quote=True)+'">Ver y responder en AM Hub</a></p>'
     plain=hello+'\n\n'+INTRO+'\n\n'+'\n\n'.join(texts)+'\n\nVer y responder en AM Hub: '+portal
-    return dict(to=address,recipient_subject=subject,sender=SENDER,subject=SUBJECT,html=html,text=plain,cards=cards)
+    return dict(sender=SENDER,subject=SUBJECT,html=html,text=plain,cards=cards)
+
+
+
+def readonly_choices(repo):
+    authorize_read(repo)
+    result = [(ident, rev, doc['shared']['title'])
+              for ident, rev, doc in repo._list('tracking')
+              if (doc.get('shared') or {}).get('state') == 'En revisión'
+              and (doc.get('draft') or {}).get('state') == 'En revisión']
+    authorize_read(repo)
+    return result
+
+
+def readonly_preview(repo, selection):
+    # No recipients, credentials, mutations, reservation or delivery capability.
+    authorize_read(repo)
+    with repo.engine.connect() as conn:
+        result = render_selection(repo, conn, selection,
+                                  'https://amconsultora.streamlit.app',
+                                  greeting('', repo.client))
+    authorize_read(repo)
+    return result
+
+
+def render_readonly_preview(st, repo, scope):
+    # Never cache rendered content or a preview token across reruns/identities.
+    with st.expander('Vista previa del resumen (solo lectura)'):
+        st.caption('No guarda registros ni envía correos. Saludo por cliente; destinatario sin resolver.')
+        try:
+            rows = readonly_choices(repo)
+            key = 'digest_readonly_' + scope + '_' + repo.client + '_' + repo.access.name
+            selected = [(i,v) for i,v,title in rows if st.checkbox(
+                title, value=False, key=key+i+str(v))]
+            if not rows:
+                st.info('No hay tarjetas compartidas y actuales en revisión.')
+            if st.button('Ver vista previa sin envío', key=key+'view', disabled=not selected):
+                p = readonly_preview(repo, selected)
+                st.markdown(p['html'], unsafe_allow_html=True)
+                st.text(p['text'])
+        except (ValueError, PermissionError, Conflict) as exc:
+            st.warning(str(exc))
+        except SQLAlchemyError:
+            st.warning('No se pudo leer la vista previa. No se guardó ni envió nada.')
 
 
 def choices(repo):
@@ -144,6 +202,11 @@ def confirm(repo,ident):
 
 
 def render_digest(st,repo,scope):
+    policy = getattr(repo, "tracking_mail", None)
+    if not isinstance(policy, MailPolicy) or not policy.enabled:
+        st.caption(getattr(repo, "review_mail_status", "Envíos apagados."))
+        render_readonly_preview(st, repo, scope)
+        return
     # Identity/client scoped state; previews remain server-owned, not widget payloads.
     key='digest_'+scope+'_'+repo.client+'_'+repo.access.name
     with st.expander('Enviar resumen de revisión'):
