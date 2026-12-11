@@ -26,7 +26,7 @@ tracking_view(st.session_state.repo,'compact',None,False)
     next(cb for cb in app.checkbox if cb.label=='Tarjeta ficticia 1').check()
     next(b for b in app.button if b.label=='Preparar vista previa').click().run()
     assert not app.exception and not s
-    html=next(m.value for m in app.markdown if m.value.startswith('<p>Hola,</p>'))
+    html=next(m.value for m in app.markdown if m.value.startswith('<p>Hola Cliente ficticio,</p>'))
     assert '<h2>Tarjeta ficticia 1</h2>' in html
     assert ('<p>Descripción visible.</p>' in html)==bool(description)
     assert ('<ul>' in html)==bool(links)

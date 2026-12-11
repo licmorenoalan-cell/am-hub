@@ -8,11 +8,20 @@ from urllib.parse import urlsplit, urlencode
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from am_hub_editorial import DOCS, Conflict, now
-from am_hub_tracking_mail import MailPolicy, recipients, message
+from am_hub_tracking_mail import MailPolicy, recipients, recipient_details, message
 from am_hub_review_links import shared_links
 
 SENDER = 'AM Hub | AM Consultora <avisos@amconsultora.ar>'
 SUBJECT = 'AM Hub: resumen de revisión'
+INTRO = 'Te compartimos las principales actualizaciones de las tareas en curso:'
+
+def greeting(contact_name, client_name):
+    # Never derive a person's name from an email or username.
+    def clean(value):
+        return ' '.join(value.split()) if isinstance(value, str) else ''
+    name = clean(contact_name) or clean(client_name)
+    return 'Hola ' + name + ',' if name else 'Hola,'
+
 
 
 def authorize(repo):
@@ -38,10 +47,12 @@ def marker(ident, revision, address):
 
 def build(repo, conn, selection):
     policy = authorize(repo)
-    allowed = recipients(policy, conn, repo.client)
+    allowed = recipient_details(policy, conn, repo.client)
     if len(allowed) != 1 or next(iter(allowed)) != 'alanmoreno@amconsultora.ar':
         raise PermissionError('Falta destinatario de ficha con cuenta activa vinculada.')
-    address, subject = next(iter(allowed.items()))
+    address, recipient = next(iter(allowed.items()))
+    subject = recipient.subject
+    hello = greeting(recipient.name, repo.client)
     parsed = urlsplit(policy.base_url)
     if parsed.scheme != 'https' or not parsed.netloc or parsed.username or parsed.query or parsed.fragment:
         raise ValueError('Falta URL autenticada HTTPS del portal.')
@@ -61,8 +72,8 @@ def build(repo, conn, selection):
         parts.append(rendered['html']);texts.append(rendered['text'])
         cards.append(dict(id=ident,revision=revision,title=public['title'],shared_version=shared_version(doc)))
     portal=policy.base_url.rstrip('/')+'/?'+urlencode(dict(tracking_client=repo.client))
-    html='<p>Hola,</p>'+''.join(parts)+'<p><a href="'+escape(portal,quote=True)+'">Ver y responder en AM Hub</a></p>'
-    plain='Hola,\n\n'+'\n\n'.join(texts)+'\n\nVer y responder en AM Hub: '+portal
+    html='<p>'+escape(hello)+'</p><p>'+INTRO+'</p>'+''.join(parts)+'<p><a href="'+escape(portal,quote=True)+'">Ver y responder en AM Hub</a></p>'
+    plain=hello+'\n\n'+INTRO+'\n\n'+'\n\n'.join(texts)+'\n\nVer y responder en AM Hub: '+portal
     return dict(to=address,recipient_subject=subject,sender=SENDER,subject=SUBJECT,html=html,text=plain,cards=cards)
 
 

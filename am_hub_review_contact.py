@@ -43,11 +43,12 @@ def resolve_contact(repo, conn, users, verified_addresses):
     if not doc or not doc.get('email'):
         return []
     subject = doc.get('subject', '')
-    if subject not in candidates(repo, users):
+    active = candidates(repo, users)
+    if subject not in active:
         return []
     if verified_addresses.get(subject) != doc['email']:
         return []
-    return [Recipient(subject, doc['email'], repo.client, True, True)]
+    return [Recipient(subject, doc['email'], repo.client, True, True, active[subject].get('name', ''))]
 
 
 def render_contact(st, repo, users, verified_addresses):
