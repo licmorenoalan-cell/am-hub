@@ -1031,7 +1031,7 @@ def tracking_view(repo, scope, window, weekly):
     if not rows:
         st.caption("Todavía no hay seguimientos.")
         return
-    mode = st.segmented_control("Mostrar seguimientos", ("Todas", "Abiertas", "Esperan insumo"),
+    mode = st.segmented_control("Mostrar seguimientos", ("Todas", "Abiertas", "Esperan insumo", "En revisión", "Cambios solicitados", "Autorizado"),
                                 default="Todas", key="track_filter_"+scope,
                                 label_visibility="collapsed") or "Todas"
     filtered = (tracking_filter(rows, mode, *window) if window else
@@ -1147,6 +1147,8 @@ def tracking_card(repo, scope, row, staff, people):
                         respond_tracking(repo, item, row["revision"], note=note, url=url, media=media)
                         st.session_state["track_saved_"+scope] = item
                     attempt(submit)
+        from am_hub_tracking_feedback import render_feedback
+        render_feedback(st, repo, row, scope)
         if row["answers"]:
             st.caption("Historial de insumos recibidos")
             for answer in reversed(row["answers"]):
@@ -1184,7 +1186,10 @@ def tracking_editor(repo, scope, row=None, people=None):
         current = data.get("responsible", "")
         responsible = st.selectbox("Responsable", opts, index=opts.index(current) if current in opts else 0,
                                    format_func=person_label)
-        state = pick("Estado del seguimiento", TRACK_STATES, "state")
+        state_options = tuple(s for s in TRACK_STATES if s != "Autorizado")
+        edit_state = data.get("draft_state") or data.get("state", "Pendiente")
+        state = st.selectbox("Estado del seguimiento", state_options,
+                             index=state_options.index(edit_state) if edit_state in state_options else 0)
         due = st.date_input("Vencimiento", value=date.fromisoformat(data["due"]) if data.get("due") else None)
         step = st.text_area("Próximo paso", value=data.get("step", ""), max_chars=500)
         with st.expander("Avance e insumos", expanded=bool(data.get("request_text"))):
