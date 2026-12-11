@@ -16,6 +16,7 @@ class Recipient:
     client: str
     active: bool
     authorized: bool
+    name: str = ""  # supplied only by the verified host recipient resolver
 
 
 @dataclass(frozen=True)
@@ -30,7 +31,7 @@ class MailPolicy:
     # External delivery is deliberately unsupported in this release.
 
 
-def recipients(policy, conn, client):
+def recipient_details(policy, conn, client):
     result = {}
     for r in policy.recipients(conn, client):
         if not isinstance(r, Recipient) or not r.active or not r.authorized or r.client != client:
@@ -39,9 +40,12 @@ def recipients(policy, conn, client):
         if (not r.subject or not re.fullmatch(r'[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+', address)
                 or address not in policy.internal_allowlist):
             continue
-        result.setdefault(address, r.subject)
+        result.setdefault(address, r)
     return result
 
+
+def recipients(policy, conn, client):
+    return {address: r.subject for address, r in recipient_details(policy, conn, client).items()}
 
 def brief_description(value, limit=280):
     """Plain shared text only; whitespace-normalized and visibly truncated."""
