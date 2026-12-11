@@ -43,6 +43,8 @@ def legacy_calendar_rows(records, pieces, *, staff):
 
 
 def tracking_matches(row, mode):
+    if mode in ("En revisión", "Cambios solicitados", "Autorizado"):
+        return row["state"] == mode
     if mode == "Abiertas":
         return row["state"] != "Finalizada"
     if mode == "Esperan insumo":
