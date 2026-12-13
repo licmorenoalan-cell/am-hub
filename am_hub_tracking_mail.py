@@ -40,6 +40,8 @@ def recipient_details(policy, conn, client):
         if (not r.subject or not re.fullmatch(r'[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+', address)
                 or address not in policy.internal_allowlist):
             continue
+        if address in result and result[address] != r:
+            raise PermissionError('Destinatario ambiguo; verificá la ficha.')
         result.setdefault(address, r)
     return result
 
