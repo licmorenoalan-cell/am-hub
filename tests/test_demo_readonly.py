@@ -8,7 +8,7 @@ from unittest.mock import patch
 from pypdf import PdfReader
 from streamlit.testing.v1 import AppTest
 
-from am_hub_demo_readonly import PERIOD, SESSION, SCHOOLS, active, invite_label, proof, report_bytes, report_data
+from am_hub_education_preview import PERIOD, SESSION, SCHOOLS, active, invite_label, proof, report_bytes, report_data
 
 ACCESS = "sample-key-only-for-test"
 
@@ -61,8 +61,7 @@ class DemoReadonlyTests(unittest.TestCase):
         self.assertNotIn("Cómo elegir jardín", " ".join(m.value for m in t.markdown))
         t.radio(key="_demo_section").set_value("Seguimiento").run()
         self.assertFalse(t.exception)
-        next(b for b in t.button if b.label == "Ver detalle").click().run()
-        self.assertFalse(t.exception)
+        self.assertTrue(any(x.label == "Ver detalle" for x in t.expander))
         self.assertTrue(any("lenguaje" in m.value for m in t.markdown))
         self.assertFalse(any(b.label in {"Autorizar", "Pedir cambios", "Pedir contenido", "Compartir actualización", "Editar"} for b in t.button))
         self.assertFalse(t.get("file_uploader"))
