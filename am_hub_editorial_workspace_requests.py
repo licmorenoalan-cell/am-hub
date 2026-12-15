@@ -1056,14 +1056,13 @@ def tracking_view(repo, scope, window, weekly):
             tracking_card(repo, scope, row, staff, people)
 
 
-def tracking_card(repo, scope, row, staff, people, *, readonly=False):
-    staff = staff and not readonly
+def tracking_card(repo, scope, row, staff, people):
     item = row["id"]
     key = f"track_{scope}_{item}_{row['revision']}"
     editing_key = "track_edit_"+scope
     details_key = "track_detail_"+scope
     editing = staff and st.session_state.get(editing_key) == item
-    answering = not readonly and not staff and row["owner"] == "Cliente" and row["request_text"] and not row["received"]
+    answering = not staff and row["owner"] == "Cliente" and row["request_text"] and not row["received"]
     with st.container(border=True):
         date_label, bg, fg = tracking_date(row, now().date())
         name, group = people.get(row.get("responsible"), ("Sin asignar", ""))
@@ -1101,8 +1100,6 @@ def tracking_card(repo, scope, row, staff, people, *, readonly=False):
             safe_line(row["step"])
         if row["request_text"]:
             safe_line("Insumo solicitado: " + row["request_text"])
-        if readonly:
-            return
         resources = row.get("resources", [])
         if resources:
             st.markdown("**Archivos y enlaces**")

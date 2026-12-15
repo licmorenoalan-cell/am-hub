@@ -11,7 +11,7 @@ from datetime import date, datetime, timezone
 
 import streamlit as st
 
-from am_hub_editorial_workspace_requests import card_meta, render_pdf, tracking_card
+from am_hub_editorial_workspace_requests import card_meta, render_pdf, tracking_date
 
 SCHOOLS = ("Colegio Demo Norte", "Colegio Demo Sur")
 PERIOD = "2027-03"
@@ -171,22 +171,22 @@ def tracking(school):
     st.caption("Mismas tarjetas del espacio editorial de AM Hub, sin acciones de edición ni aprobación.")
     states = ("Todas", "En curso", "En revisión", "Autorizado", "Pendiente")
     status = st.radio("Estado", states, horizontal=True, key="_demo_state")
-    scope = "_demo_readonly"
-    selection = st.session_state.get("track_detail_" + scope)
-    if selection:
-        st.button("Volver al seguimiento", key="_demo_track_back", on_click=st.session_state.pop,
-                  args=("track_detail_" + scope, None))
     visible = [(n, row) for n, row in enumerate(TRACKS)
                if (school == "Toda la red" or SCHOOLS[row[0]] == school)
                and (status == "Todas" or row[3] == status)]
     if not visible:
         st.info("No hay tarjetas de ejemplo para estos filtros.")
     for n, (i, day, title, state, progress, step) in visible:
-        ident = f"sample-{n}"
-        row = dict(id=ident, revision=1, owner="Equipo AM", request_text="", received=False,
-                   responsible="demo-team", state=state, title=title, due=f"2027-03-{day:02d}", progress=progress,
-                   updated="2027-03-01T12:00:00", step=step, resources=(), answers=())
-        tracking_card(None, scope, row, False, {"demo-team": ("Equipo de proyecto", "AM Consultora")}, readonly=True)
+        with st.container(border=True):
+            st.markdown('<span class="am-ed-chip" style="background:#e6effa;color:#22476b">'
+                        'AM Consultora · Equipo de proyecto</span>', unsafe_allow_html=True)
+            card_meta("Seguimiento", state, title=title)
+            label, bg, fg = tracking_date({"due": f"2027-03-{day:02d}", "state": state}, date.today())
+            st.markdown(f'<span class="am-ed-chip" style="background:{bg};color:{fg}">{label}</span>',
+                        unsafe_allow_html=True)
+            st.caption(f"{SCHOOLS[i]} · Avance informado por AM: {progress} %")
+            with st.expander("Ver detalle"):
+                st.write(step)
 
 
 def intelligence(school):

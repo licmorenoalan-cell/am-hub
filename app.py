@@ -19668,7 +19668,7 @@ def render_impuestos_cliente(cliente):
 
 def main():
     if st.query_params.get("demo") == "read-only":
-        from am_hub_demo_readonly import render
+        from am_hub_education_preview import render
         render()
         return
     ensure_data_dir()
