@@ -32,11 +32,16 @@ def settings(service, users):
 def analysis_pdf(repo):
     _, row = analysis(repo)  # Current authorization, not caller-provided data.
     if not row: raise ValueError('No hay análisis compartido.')
+    values = [row['title'], f"{row['metric']}: {row['value']}", 'Fuente: '+row['source'],
+              row['recommendation'], 'Carga y análisis manual · '+row['at']]
+    return document_pdf(values)
+
+
+def document_pdf(values):
+    """Shared PDF renderer; callers must obtain values through authorized repositories."""
     from reportlab.lib.styles import getSampleStyleSheet
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
     out = io.BytesIO()
-    values = [row['title'], f"{row['metric']}: {row['value']}", 'Fuente: '+row['source'],
-              row['recommendation'], 'Carga y análisis manual · '+row['at']]
     story = []
     for value in values: story += [Paragraph(escape(str(value)), getSampleStyleSheet()['Normal']), Spacer(1, 10)]
     SimpleDocTemplate(out).build(story)
@@ -78,8 +83,17 @@ def _render(service):
     repo = service.repository(site)
     repo.display_client = service.client + " · " + site
     st.caption('Datos de '+service.client+' · '+site+'. IA y conectores externos sin configurar. No se realizan envíos automáticos.')
-    section = st.radio('Módulo BI + IA', ('Calendario', 'Seguimiento', 'Pedidos', 'Reportes / PDF', 'BI / Análisis', 'Fuentes y recomendaciones'), key=key+'_section', horizontal=True)
-    if section in ('Calendario', 'Seguimiento', 'Reportes / PDF'):
+    section = st.radio('Módulo BI + IA', ('Calendario', 'Seguimiento', 'Pedidos', 'Reportes / PDF', 'BI / Análisis', 'Fuentes y recomendaciones') + (('Radar de entorno',) if actor['role'] in ADMINS else ()), key=key+'_section', horizontal=True)
+    if section == 'Radar de entorno':
+        from am_hub_bi_radar_ui import render_radar
+        from am_hub_bi_radar_provider import configured_provider
+        provider = None
+        try:
+            provider = configured_provider(st.secrets.get('bi_radar', {}))
+        except Exception:
+            pass  # Missing/invalid secure configuration is closed, never printed.
+        render_radar(service, site, provider, provider is not None)
+    elif section in ('Calendario', 'Seguimiento', 'Reportes / PDF'):
         calendar_view(repo, client_section={'Reportes / PDF':'Reportes'}.get(section, section),
                       reports=section == 'Reportes / PDF',
                       legacy=None, materials=lambda: [],
