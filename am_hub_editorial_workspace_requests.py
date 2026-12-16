@@ -265,7 +265,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
     if client_section == "Estrategia":
         # Landing link always opens the current month's complete published strategy.
         month, selected = today.replace(day=1), None
-    if not review_only and panel is None and staff:
+    if not review_only and panel is None and staff and not client_section:
         section_key = "editorial_section_" + scope
         nav_key = "workspace_" + scope
         default = "Inicio" if marketing else "Calendario"
@@ -1561,7 +1561,7 @@ def show_report(repo, period, data, key):
     if not st.session_state.get("prepare_" + key):
         open_panel("prepare_" + key, "Preparar PDF")
     if st.session_state.get("prepare_" + key):
-        pdf = render_pdf(repo.client, period, data, load_samples(repo, period, data, thumbnails=True),
+        pdf = render_pdf(getattr(repo, "display_client", repo.client), period, data, load_samples(repo, period, data, thumbnails=True),
                          client_view=client_view)
         # The only recipient is the currently authorized session; don't register a public media URL.
         encoded = base64.b64encode(pdf).decode("ascii")
@@ -1574,7 +1574,7 @@ def report_view(repo, sources=None, default_month=None, embedded=False, *, histo
     staff = repo.access.role == "staff"
     st.title("Informes mensuales")
     if not embedded:
-        st.caption(repo.client)
+        st.caption(getattr(repo, "display_client", repo.client))
     reports = {p: (rev, r) for p, rev, r in repo.reports()}
     # Editorial snapshots are a separate workflow; historical uploads remain untouched.
     if staff and history_key:
