@@ -3167,6 +3167,48 @@ def valor_si(valor):
     return str(valor).strip().lower() in ["sí", "si", "true", "1", "activo", "x"]
 
 
+def bi_service(cliente):
+    from am_hub_bi import BI
+    if not usar_postgres():
+        raise PermissionError("BI requiere la conexión persistente configurada del servidor.")
+    def identity():
+        if not (st.session_state.get("logged_in") or st.session_state.get("auth")):
+            return None
+        username = st.session_state.get("username", "")
+        from sqlalchemy import text
+        with get_postgres_engine().connect() as conn:
+            rows = conn.execute(text("SELECT username, role, cliente, activo FROM usuarios WHERE username = :username"), {"username": username}).mappings().all()
+        current = dict(rows[0]) if len(rows) == 1 and valor_si(rows[0]["activo"]) else None
+        if not current or current.get("role") != st.session_state.get("role"):
+            return None
+        if current.get("role") == "cliente" and current.get("cliente") != st.session_state.get("cliente"):
+            return None
+        return dict(username=username, role=current["role"], cliente=current.get("cliente", ""))
+    return BI(get_postgres_engine(), identity, cliente)
+
+
+def render_bi_portal():
+    from sqlalchemy.exc import SQLAlchemyError
+    from am_hub_bi_ui import render
+    role = st.session_state.get("role")
+    try:
+        if role == "cliente":
+            cliente = st.session_state.get("cliente", "")
+        elif role in ("admin", "admin_general"):
+            cliente = st.selectbox("Cliente BI + IA", clientes_visibles_para_usuario(), index=None, placeholder="Seleccioná un cliente", key="bi_client")
+            if not cliente:
+                st.info("Elegí un cliente para abrir su servicio BI + IA.")
+                return
+        else:
+            st.warning("Servicio reservado a administración y usuarios cliente habilitados.")
+            return
+        render(bi_service(cliente))
+    except (PermissionError, ValueError) as exc:
+        st.warning(str(exc))
+    except SQLAlchemyError:
+        st.warning("BI no está disponible: verificá el esquema editorial y la conexión del servidor.")
+
+
 def servicios_activos_cliente(cliente_nombre):
     clientes_df = read_csv(
         CLIENTES_PATH,
@@ -3219,6 +3261,13 @@ def menu_cliente_por_servicios(cliente_nombre):
             opciones[opciones.index("Calendario")+1:opciones.index("Calendario")+1] = ["Estrategia", "Seguimiento"]
         if tiene_pauta_cliente(cliente_nombre):
             opciones.insert(opciones.index("Reportes"), "Campañas")
+
+    from sqlalchemy.exc import SQLAlchemyError
+    try:
+        if bi_service(cliente_nombre).sites():
+            opciones += ["Business Intelligence + IA"]
+    except (PermissionError, ValueError, SQLAlchemyError):
+        pass
 
     if servicios["consultoria"]:
         opciones += [
@@ -3666,7 +3715,7 @@ def sidebar():
         opciones_admin = [
             "Dashboard AM", "Clientes",
             "Ficha cliente", "Plan de trabajo", "Cash Flow", "Cuenta corriente",
-            "Liquidaciones", "Contabilidad", "Marketing digital", "Materiales", "Campañas",
+            "Liquidaciones", "Contabilidad", "Marketing digital", "Business Intelligence + IA", "Materiales", "Campañas",
             "Tareas", "Vista cliente", "Administración",
         ]
         destino_admin = st.session_state.pop("menu_admin_destino", None)
@@ -5517,6 +5566,17 @@ def render_gestion_clientes():
     ]:
         if col not in clientes_df.columns:
             clientes_df[col] = ""
+
+    from sqlalchemy.exc import SQLAlchemyError
+    from am_hub_bi_ui import settings as bi_settings
+    with st.expander("Servicio Business Intelligence + IA"):
+        bi_client = st.selectbox("Cliente del servicio", sorted(clientes_df["cliente"].dropna().unique()), key="bi_assignment_client")
+        try:
+            bi_settings(bi_service(bi_client), load_users())
+        except (PermissionError, ValueError) as exc:
+            st.warning(str(exc))
+        except SQLAlchemyError:
+            st.warning("La asignación BI requiere el esquema editorial disponible; no se guardó ningún cambio.")
 
     st.markdown("### Resumen")
 
@@ -19719,6 +19779,10 @@ def main():
 
     role = st.session_state.get("role")
     cliente_user = st.session_state.get("cliente")
+
+    if menu == "Business Intelligence + IA":
+        render_bi_portal()
+        return
 
     if role == "cliente":
         cliente = cliente_user
