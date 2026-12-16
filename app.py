@@ -1,3 +1,11 @@
+# Route the simulator before any production module, bootstrap or account loading.
+import streamlit as _demo_st
+if _demo_st.query_params.get("demo") == "interactive" or _demo_st.session_state.get("_am_demo_mode"):
+    _demo_st.set_page_config(page_title="AM Hub | Demo interactiva", layout="wide")
+    from am_hub_demo_interactive import render as _render_demo
+    _render_demo()
+    _demo_st.stop()
+
 from am_hub_core import AREAS_PLAN, normalizar_area_plan, opciones_area_plan
 from pathlib import Path
 import os
