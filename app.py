@@ -6665,6 +6665,7 @@ def render_inicio_cliente_ejecutivo(cliente, *, preview=False, show_balance=True
     if not servicios.get("digital"):
         header("Inicio", f"Portal cliente | {html.escape(str(cliente))}")
     pieces, requests, materials = [], [], []
+    repo = None
     shared_service, strategy = None, {}
     checked = True
     month = editorial_now().strftime("%Y-%m")
@@ -6694,37 +6695,12 @@ def render_inicio_cliente_ejecutivo(cliente, *, preview=False, show_balance=True
         data = read_csv_cliente(CLIENTES_PATH, ["cliente", "rubro"], cliente)
         activity = str(data.iloc[0]["rubro"]).strip() if not data.empty and pd.notna(data.iloc[0]["rubro"]) else ""
         st.markdown(service_summary_html(activity, shared_service, checked), unsafe_allow_html=True)
-        st.subheader("Qué necesita tu atención")
-        with st.container(border=True):
-            count = len(approvals) + len(deliveries) + len(work)
-            if not checked:
-                st.caption("No pudimos comprobar todos los pendientes editoriales en este momento.")
-            elif count:
-                st.write(f"{count} por revisar · {len(active)} seguimientos compartidos activos")
-            else:
-                st.write("Por ahora no hay aprobaciones ni pedidos de insumos pendientes.")
-                st.caption(f"{len(active)} seguimientos compartidos activos")
-            if approvals:
-                st.write(f"{len(approvals)} pieza(s) para aprobar")
-                if st.button("Revisar aprobaciones", key="inicio_aprobaciones", disabled=preview):
-                    st.session_state["menu_cliente_destino"] = "Aprobaciones"
-                    st.rerun()
-            if work:
-                st.write(f"{len(work)} pedido(s) de material")
-                if st.button("Ver pedidos de material", key="inicio_materiales", disabled=preview):
-                    st.session_state["menu_cliente_destino"] = "Materiales"
-                    st.rerun()
-            for request in deliveries[:3]:
-                st.write(request["title"])
-                if st.button("Ver solicitud de insumo", key="inicio_insumo_"+request["id"], disabled=preview):
-                    st.session_state["menu_cliente_destino"] = "Seguimiento"
-                    st.session_state["client_tracking_destination"] = (cliente, request["id"])
-                    st.rerun()
-            if len(deliveries) > 3:
-                st.caption(f"Hay {len(deliveries)} solicitudes en Seguimiento.")
-            if active and st.button("Ver seguimientos", key="inicio_seguimientos", disabled=preview):
-                st.session_state["menu_cliente_destino"] = "Seguimiento"
-                st.rerun()
+        from am_hub_weekly_requests import review_cards
+        from am_hub_client_home_ui import attention_panel, weekly_requests
+        attention_panel(st, cliente, approvals, review_cards(requests), deliveries, work,
+                        checked=checked, preview=preview)
+        if repo:
+            weekly_requests(st, repo, preview=preview)
         if shared_service:
             extras = (("description", "Alcance"), ("included", "Incluye"),
                       ("excluded", "No incluye"), ("notes", "Observaciones"))
