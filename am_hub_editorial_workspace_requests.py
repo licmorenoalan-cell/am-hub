@@ -20,6 +20,7 @@ from am_hub_editorial import (
     CHANNELS, FORMATS, MAX_MEDIA, META, STATES, SHOOT_MODES, SHOOT_STATES, TZ, Access, Editorial, contract_progress,
     lead_days, month_bounds, now, planned_piece, quota_rows, report_snapshot, valid_url, week_start,
 )
+from am_hub_editorial_weekly import NETWORKS, DAYS, approved_link, batch_input, day_groups, enabled as weekly_enabled
 from am_hub_editorial_tracking_resources import (
     STATES as TRACK_STATES, MAX_INSUMO, available_people, list_tracking, save_tracking,
     share_tracking, respond_tracking, tracking_asset, tracking_groups, tracking_resource_asset,
@@ -110,9 +111,10 @@ def attempt(callback, *, rerun=True):
 def preview(repo, p, key):
     ratio = "9 / 16" if p["format"] in ("Reel", "Story") else "4 / 5" if p["channel"] == "Instagram" else "16 / 9"
     asset_key = key + "_preview"
-    if p.get("asset") and not st.session_state.get(asset_key):
+    show_inline = weekly_enabled(repo.client) and repo.access.role == "cliente"
+    if p.get("asset") and not show_inline and not st.session_state.get(asset_key):
         open_panel(asset_key, "Ver imagen o video")
-    load = p.get("asset") and st.session_state.get(asset_key)
+    load = p.get("asset") and (show_inline or st.session_state.get(asset_key))
     if load:
         asset = repo.asset(p["id"], p["number"])
         if asset:
@@ -244,6 +246,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
     scope = f"{repo.client}_{staff}_{review_only}" + ("_marketing" if marketing else "")
     state = st.session_state
     panel_key = "editorial_panel_" + scope
+    pilot = weekly_enabled(repo.client)
     if client_section and not staff:
         if client_section != "Calendario":
             state[panel_key] = None
@@ -321,8 +324,9 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                 month_widget = "editorial_month_pick_" + scope
                 state.setdefault(month_widget, month.isoformat())
                 def change_month():
-                    state[month_key] = date.fromisoformat(state.get(month_widget) or month.isoformat())
-                    state[week_key] = None
+                    chosen_month = date.fromisoformat(state.get(month_widget) or month.isoformat())
+                    state[month_key] = chosen_month
+                    state[week_key] = next(iter(dict(weeks_in_month(chosen_month)))) if pilot and not staff else None
                     state.pop("agenda_page_" + scope, None)
                 month = date.fromisoformat(st.selectbox("Mes", [m.isoformat() for m in available],
                     key=month_widget, format_func=lambda value: month_label(date.fromisoformat(value)),
@@ -332,6 +336,13 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
             windows = dict(weeks_in_month(month))
             if week_key not in state:
                 selected = next((first for first, last in windows.items() if first <= today <= last), None)
+                if pilot and not staff and section == "Calendario":
+                    upcoming = next((as_day(p["scheduled"]) for p in pieces_for()
+                                     if as_day(p["scheduled"]) >= today), None)
+                    if upcoming:
+                        selected = next((first for first, last in windows.items() if first <= upcoming <= last), selected)
+                    elif windows:
+                        selected = selected or next(iter(windows))
                 state[week_key] = selected
             else:
                 selected = state[week_key]
@@ -348,6 +359,9 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                     if value == "all":
                         return "Todo el mes"
                     first = date.fromisoformat(value)
+                    if pilot and not staff:
+                        monday = week_start(first)
+                        return f"{monday:%d/%m} al {monday + timedelta(days=6):%d/%m}"
                     return f"{first:%d/%m} al {windows[first]:%d/%m}"
                 picked = st.selectbox("Semana", ["all", *(first.isoformat() for first in windows)],
                                       key=widget, on_change=change_week, format_func=week_label)
@@ -360,6 +374,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
     lo = selected or start
     hi = dict(weeks_in_month(month)).get(selected, end)
     selected_week = week_start(selected) if selected else None
+    if pilot and not staff and not review_only and section == "Calendario" and selected_week:
+        lo, hi = selected_week, selected_week + timedelta(days=6)
     mode = "Todas" if review_only else "Semana" if selected else "Mes"
     if section == "Reportes":
         history_key = "editorial_report_history_" + scope
@@ -388,10 +404,12 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
         return None
     visits = [] if review_only else visits if visits is not None else repo.shoots()
     if panel:
-        back_panel(panel_key, "Cancelar" if panel in ("new_piece", "new_shoot") else "Volver a la agenda")
+        back_panel(panel_key, "Cancelar" if panel in ("new_piece", "new_shoot", "batch_piece") else "Volver a la agenda")
         if panel == "new_piece":
             st.markdown("## Nueva pieza")
             piece_editor(repo, day=min(max(today, lo), hi), plans=plans, done=lambda: state.pop(panel_key, None))
+        elif panel == "batch_piece" and staff and pilot:
+            batch_editor(repo, scope, lambda: state.pop(panel_key, None))
         elif panel == "new_shoot":
             st.markdown("## Nueva jornada")
             shoot_editor(repo, scope, get_materials(), day=min(max(today, lo), hi), done=lambda: state.pop(panel_key, None))
@@ -417,6 +435,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
     with st.container(key="editorial_filters"):
         if staff and not review_only:
             open_panel(panel_key, "Nueva pieza", "new_piece", type="primary")
+            if pilot:
+                open_panel(panel_key, "Cargar varias piezas", "batch_piece")
         with st.popover("Filtros" if not any(selection.values()) else "Filtros · activos"):
             calendar_filters(scope, selection, staff)
     display = [p for p in pieces if (mode == "Todas" or lo.isoformat() <= p["scheduled"][:10] <= hi.isoformat())
@@ -424,8 +444,15 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                and (not selection["format"] or p["format"] in selection["format"])
                and (not selection["state"] or p["state"] in selection["state"])
                and (not review_only or p["review_open"])]
-    render_agenda(repo, scope, get_materials, display, visits, mode, lo, hi, staff, review_only, plans,
-                  panel_key=panel_key, history=history, selection=selection)
+    if pilot and not staff and mode == "Semana" and not review_only:
+        weekly_summary(display, lo, hi, panel_key)
+        if visits or history:
+            with st.expander("Jornadas e historial"):
+                render_agenda(repo, scope, get_materials, (), visits, mode, lo, hi, staff, review_only, plans,
+                              panel_key=panel_key, history=history, selection=selection)
+    else:
+            render_agenda(repo, scope, get_materials, display, visits, mode, lo, hi, staff, review_only, plans,
+                      panel_key=panel_key, history=history, selection=selection)
     undated = [r for r in history if not as_day(r["fecha"])]
     if undated:
         with st.expander(f"Historial sin fecha válida · {len(undated)}"):
@@ -433,6 +460,95 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                 legacy_card(row)
     calendar_actions(repo, scope, display, staff, review_only, panel_key)
     return pieces
+
+
+def batch_editor(repo, scope, done):
+    st.markdown("## Cargar varias piezas")
+    st.caption("Pegá una fila por pieza. Quedan como borradores; después elegís cuáles compartir para revisión.")
+    st.code("Fecha | Red | Formato | Título | Enlace | Hora | Copy | Archivo", language=None)
+    st.caption("También sirve copiar columnas desde una planilla. Fecha DD/MM/AAAA o AAAA-MM-DD."
+               " Solo los primeros cuatro datos son obligatorios. Sin hora se asigna 10:00 ART provisoria; revisala antes de enviar.")
+    generation_key = "editorial_batch_generation_" + scope
+    generation = st.session_state.get(generation_key, 0)
+    name = f"editorial_batch_{scope}_{generation}"
+    raw = st.text_area("Piezas", key=name, max_chars=60000, height=200)
+    uploads = st.file_uploader("Piezas privadas (opcional)", type=["jpg", "jpeg", "png", "mp4"],
+                               accept_multiple_files=True, key=name + "_files",
+                               help="El nombre debe coincidir con la última columna. Hasta 25 MB por archivo y por lote.")
+    uploaded = {f.name: f for f in uploads}
+    preview_key = name + "_preview"
+    upload_key = tuple((f.file_id, f.name, f.size) for f in uploads)
+    if st.button("Validar y previsualizar", key=name + "_validate"):
+        def validate():
+            rows = batch_input(raw)
+            if len(uploads) != len(uploaded) or set(uploaded) != {r["file"] for r in rows if r["file"]}:
+                raise ValueError("Los nombres adjuntos deben coincidir con los indicados; no adjuntes archivos duplicados.")
+            if sum(f.size for f in uploads) > MAX_MEDIA:
+                raise ValueError("El lote supera 25 MB. Dividilo en dos.")
+            st.session_state[preview_key] = (raw, upload_key, rows)
+        attempt(validate, rerun=False)
+    prev = st.session_state.get(preview_key)
+    if prev and prev[:2] == (raw, upload_key):
+        rows = prev[2]
+        st.dataframe([{"Fecha y hora": r["scheduled"][:16].replace("T", " "), "Red": r["channel"],
+                       "Formato": "Historia" if r["format"] == "Story" else r["format"], "Título": r["title"],
+                       "Enlace": "Sí" if r["url"] else "No", "Archivo": r["file"]} for r in rows], hide_index=True)
+        label = "Crear 1 borrador" if len(rows) == 1 else f"Crear {len(rows)} borradores"
+        if st.button(label, key=name + "_save", type="primary"):
+            def commit():
+                repo.create_drafts(rows, {f.name: (f.name, f.type, f.getvalue()) for f in uploads})
+                st.session_state.pop(preview_key, None)
+                st.session_state[generation_key] = generation + 1
+                done()
+            attempt(commit)
+
+
+def weekly_summary(pieces, lo, hi, panel_key):
+    st.markdown(f"### Semana del {lo:%d/%m} al {hi:%d/%m}")
+    st.caption("Abrí una pieza en revisión para aprobarla o pedir cambios. El enlace directo se muestra al aprobar la versión vigente.")
+    days = day_groups(pieces, lo, hi)
+    if not days:
+        return
+    # Native controls for keyboard and screen reader use; days stack on narrow screens.
+    st.markdown("""<style>
+    .st-key-editorial_compact_week [data-testid="stHorizontalBlock"] {gap:.38rem;align-items:stretch}
+    .st-key-editorial_compact_week .am-ed-meta {flex-direction:column;align-items:flex-start;gap:.18rem;overflow-wrap:anywhere}
+    .st-key-editorial_compact_week .am-ed-chip {border-radius:.25rem;padding:.16rem .32rem}
+    .st-key-editorial_compact_week button {width:100%;padding:.12rem .25rem;min-height:2rem;line-height:1.15}
+    @media(max-width:850px) {
+      .st-key-editorial_compact_week [data-testid="stHorizontalBlock"] {flex-wrap:wrap!important}
+      .st-key-editorial_compact_week [data-testid="stColumn"] {min-width:46%!important}
+    }
+    @media(max-width:460px) {.st-key-editorial_compact_week [data-testid="stColumn"] {min-width:96%!important}}
+    </style>""", unsafe_allow_html=True)
+    with st.container(key="editorial_compact_week"):
+        for col, (day, day_pieces) in zip(st.columns(len(days)), days):
+            with col:
+                with st.container(border=True):
+                    st.markdown(f"**{DAYS[day.weekday()]} {day:%d/%m}**")
+                    if not day_pieces:
+                        st.caption("Sin piezas")
+                    for p in day_pieces:
+                        color, bg = NETWORKS.get(p["channel"], NETWORKS["Otro"])
+                        fmt = "Historia" if p["format"] == "Story" else p["format"]
+                        info = f'{p["channel"]} · {fmt}'
+                        state = "En revisión" if p["review_open"] else p["state"]
+                        try:
+                            url = valid_url(approved_link(p))
+                        except ValueError:
+                            url = ""
+                        link = (f' <a href="{html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">'
+                                'Ver pieza aprobada</a>' if url else "")
+                        st.markdown(
+                            f'<div class="am-ed-meta"><span class="am-ed-chip" style="background:{bg};color:{color}">'
+                            f'{html.escape(info)}</span><strong>{html.escape(p["title"])}</strong>'
+                            f'<span>{html.escape(p["scheduled"][11:16])} · {html.escape(state)}</span>{link}</div>',
+                            unsafe_allow_html=True,
+                        )
+                        label = "Revisar pieza" if p["review_open"] else "Ver pieza aprobada" if (
+                            p.get("asset") and p.get("approved") and p["state"] in ("Aprobado", "Programado", "Publicado")
+                            and not url) else "Ver detalle"
+                        open_panel(panel_key, label, ("piece", p["id"]), help=str(p["title"]))
 
 
 def calendar_filters(scope, selection, staff):

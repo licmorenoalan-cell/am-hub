@@ -1,0 +1,76 @@
+"""Local Streamlit app test for the actual client calendar entry point."""
+from streamlit.testing.v1 import AppTest
+
+APP = """
+import streamlit as st
+from sqlalchemy import create_engine
+from am_hub_editorial import Access, Editorial, META, planned_piece, now, week_start
+from am_hub_editorial_workspace_tracking import calendar_view
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from unittest.mock import patch
+FIXED = datetime(2026, 12, 20, 15, tzinfo=ZoneInfo("America/Argentina/Buenos_Aires"))
+
+@st.cache_resource
+def fixture():
+    engine = create_engine('sqlite://', connect_args={'check_same_thread':False},
+        poolclass=__import__('sqlalchemy').pool.StaticPool)
+    META.create_all(engine)
+    name = 'Cuenta Piloto QA'
+    staff = Editorial(engine, Access('Staff','staff',(name,)), name)
+    client = Editorial(engine, Access('Client','cliente',(name,)), name)
+    day = FIXED + timedelta(days=1)
+    for title, channel, fmt, link in [
+        ('Saludo semanal','Instagram','Story','https://canva.link/saludo'),
+        ('Post profesional','LinkedIn','Placa','https://canva.link/profesional'),
+    ]:
+        ident = staff.save_piece(planned_piece(title, day, channel, fmt, 'copy', link))
+        staff.transition([(ident,1)], 'Enviado')
+    return client
+
+def run_client():
+    with patch('am_hub_editorial_workspace_requests.now', lambda: FIXED):
+        calendar_view(fixture(), client_section='Calendario')
+run_client()
+"""
+
+def shown(app, label):
+    return [el for el in app.button if el.label == label]
+
+
+def test_client_week_calendar_reviews_and_direct_link(monkeypatch):
+    monkeypatch.setenv('AM_HUB_EDITORIAL_WEEKLY_CLIENTS', 'Cuenta Piloto QA')
+    app = AppTest.from_string(APP).run(timeout=15)
+    assert not app.exception
+    assert any("Semana del " in el.value for el in app.markdown)
+    assert any("Instagram · Historia" in el.value for el in app.markdown)
+    assert any("LinkedIn · Placa" in el.value for el in app.markdown)
+    assert not any("Ver pieza aprobada</a>" in el.value for el in app.markdown)
+    shown(app, "Revisar pieza")[0].click().run()
+    assert not app.exception
+    shown(app,"Aprobar versión")[0].click().run()
+    shown(app,"Volver a la agenda")[0].click().run()
+    assert not app.exception
+    assert any("Ver pieza aprobada</a>" in el.value for el in app.markdown)
+    shown(app,"Revisar pieza")[0].click().run()
+    app.text_area[0].set_value("Ajustar el texto")
+    shown(app,"Pedir cambios")[0].click().run()
+    shown(app,"Volver a la agenda")[0].click().run()
+    assert any("Cambios solicitados" in el.value for el in app.markdown)
+
+
+def test_staff_batch_pilot_can_preview_and_create_drafts():
+    app = AppTest.from_string(APP.replace("return client", "return staff").replace(
+        "\nrun_client()\n", """
+from am_hub_editorial_workspace_requests import batch_editor
+if not st.session_state.get('done'):
+    batch_editor(fixture(), 'sandbox', lambda: st.session_state.__setitem__('done', True))
+"""
+    )).run(timeout=15)
+    assert not app.exception
+    app.text_area[0].set_value("2026-12-23 | IG | Historia | Validación")
+    shown(app, "Validar y previsualizar")[0].click().run()
+    assert len(app.dataframe) == 1
+    shown(app, "Crear 1 borrador")[0].click().run()
+    assert not app.exception
+    assert not app.error and app.session_state["done"] is True

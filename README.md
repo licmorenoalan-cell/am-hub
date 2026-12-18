@@ -77,3 +77,15 @@ en la vista principal también permite organizar las columnas del tablero.
 Pocket permite verla, filtrarla y editarla. Se conservan los permisos de edición.
 La columna nullable `objetivos.area` se agrega de forma idempotente al iniciar
 el módulo en PostgreSQL; el modo CSV admite también archivos anteriores.
+
+### Piloto editorial: vista semanal y carga múltiple
+
+La vista semanal compacta del calendario del cliente y la carga múltiple interna están
+desactivadas por defecto. Para habilitarlas, configurar la variable
+`AM_HUB_EDITORIAL_WEEKLY_CLIENTS` con los nombres exactos de las cuentas del piloto;
+separar varias cuentas con `|`. No agregar nombres reales al repositorio. El setting
+no habilita el acceso a otras cuentas ni el módulo editorial si antes estaba desactivado.
+
+La carga múltiple guarda borradores privados, no envía ni publica. La revisión por
+pieza y las versiones mantienen los permisos existentes; el calendario muestra el
+enlace directo solo para la versión aprobada vigente.
