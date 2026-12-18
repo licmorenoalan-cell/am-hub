@@ -852,6 +852,9 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
                     attempt(lambda: decide("Cambios solicitados", note))
         preview(repo, p, key)
         if staff:
+            from am_hub_editorial_external_approval import form as external_approval_form
+            external_approval_form(repo, p, st, attempt)
+        if staff:
             reference = idea_reference(repo, p["id"])
             if reference:
                 with st.expander("Referencia interna de la propuesta"):
@@ -885,6 +888,10 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
         with st.expander("Historial y versiones"):
             for e in reversed(p["history"]):
                 safe_line(f'{e["at"][:16].replace("T", " ")} · v{e["version"]} · {e["action"]} · {e["actor"]}')
+                if e.get("external_approval"):
+                    external = e["external_approval"]
+                    safe_line(f'Visto bueno externo: {external["approved_on"]} · {external["source"]} · registrado por {external["recorded_by"]}')
+                    safe_line(external["reference"])
                 if e["note"]:
                     safe_line(e["note"])
             older = {v["number"]: v for v in p["versions"] if v["number"] != p["number"]}
