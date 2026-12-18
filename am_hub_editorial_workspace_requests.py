@@ -110,6 +110,18 @@ def attempt(callback, *, rerun=True):
             st.rerun()
 
 
+def piece_link(p):
+    if p.get("url"):
+        from urllib.parse import urlparse
+        host = (urlparse(p["url"]).hostname or "").lower()
+        canva = host in ("canva.com", "www.canva.com", "canva.link")
+        st.link_button("Abrir copia editable en Canva" if canva else "Abrir enlace compartido", p["url"])
+        if canva:
+            st.caption("Editá la copia compartida, no el original. Si el enlace no permite editar una copia, pedila al equipo.")
+        else:
+            st.caption("El enlace conserva sus permisos originales.")
+
+
 def preview(repo, p, key):
     ratio = "9 / 16" if p["format"] in ("Reel", "Story") else "4 / 5" if p["channel"] == "Instagram" else "16 / 9"
     asset_key = key + "_preview"
@@ -131,14 +143,6 @@ def preview(repo, p, key):
                 f'<div class="p" style="width:{236 if ratio == "9 / 16" else 325}px;aspect-ratio:{ratio}">{tag}</div>',
                 height=420 if ratio == "9 / 16" else 290,
             )
-    elif not p.get("asset"):
-        st.markdown(
-            f'<div style="aspect-ratio:{ratio};max-width:215px;display:grid;place-items:center;'
-            'background:#e8f0fa;color:#1f4e79;border-radius:12px;text-align:center;padding:12px">'
-            f'{html.escape(p["channel"])}<br>{html.escape(p["format"])}</div>', unsafe_allow_html=True)
-    if p.get("url"):
-        st.link_button("Abrir Canva / pieza externa", p["url"])
-        st.caption("El enlace puede pedir acceso. Si no abre, solicitá permisos o una copia privada en AM HUB.")
     if p["copy"]:
         st.markdown(
             '<div style="white-space:pre-wrap;overflow-wrap:anywhere">' + html.escape(p["copy"]) + "</div>",
@@ -233,27 +237,11 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=None, sourc
         client_board = (repo.access.role == "cliente" and (review_only or client_section == "Calendario")
                         and calendar_pilot(repo)[1])
         if client_board:
-            route = "Aprobaciones" if review_only else "Calendario"
-            route_key = f"editorial_board_route_{repo.client}"
-            view_key = f"editorial_board_view_{repo.client}"
-            if st.session_state.get(route_key) != route:
-                st.session_state[route_key] = route
-                st.session_state[view_key] = route
             st.caption("Marketing digital / Calendario de contenido")
-            st.markdown("## Aprobaciones" if st.session_state.get(view_key, route) == "Aprobaciones"
-                        else "## Calendario semanal")
-            effective = st.session_state.get(view_key, route)
-            with st.container(key="editorial_board_nav"):
-                for col, label in zip(st.columns(2), ("Calendario", "Aprobaciones")):
-                    with col:
-                        st.button(label, key=f"{view_key}_{label}",
-                                  type="primary" if effective == label else "secondary",
-                                  on_click=st.session_state.__setitem__, args=(view_key, label),
-                                  use_container_width=True)
-            review_only = effective == "Aprobaciones"
+            st.markdown("## Calendario semanal")
+            review_only = False
             client_section = "Calendario"
-            st.caption("Revisá las piezas pendientes: podés aprobarlas o pedir cambios." if review_only
-                       else "Vista del cliente · Solo piezas aprobadas.")
+            st.caption("Piezas compartidas · Abrí el detalle para autorizar o pedir cambios.")
         return _calendar_view(repo, review_only=review_only, legacy=legacy, materials=materials, sources=sources,
                               reports=reports, tracking_target=tracking_target, historical=historical,
                               client_section=client_section, marketing=marketing, activity=activity)
@@ -327,7 +315,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
         if pieces is None:
             pieces = repo.pieces()
             if client_board and not review_only:
-                pieces = [p for p in pieces if editorial_board_approved(p)]
+                pieces = [p for p in pieces if p["state"] != "Cancelado"]
         return pieces
 
     if marketing and section == "Inicio":
@@ -565,23 +553,16 @@ def board_piece_html(piece, *, review=False):
     palette = tuple(NETWORKS).index(network) if network in NETWORKS else tuple(NETWORKS).index("Otro")
     fmt = {"Story": "Historia", "Feed": "Post"}.get(piece["format"], piece["format"])
     info = f"{network} · {fmt}"
-    # The indicator is always readable as text and does not rely on color alone.
-    link = ""
-    if not review:
-        try:
-            url = valid_url(approved_link(piece))
-        except ValueError:
-            url = ""
-        if url:
-            link = (f'<a href="{html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer" '
-                    f'aria-label="{html.escape("Ver pieza aprobada: " + piece["title"], quote=True)}">'
-                    'Ver pieza aprobada</a>')
-    status = '<span class="am-board-review-status">En revisión</span>' if review else ""
+    status = client_piece_state(piece["state"])
     return (f'<div class="am-board-card am-board-network-{palette}">'
             f'<span class="am-board-chip">{html.escape(info)}</span>'
             f'<strong>{html.escape(piece["title"])}</strong>'
             f'<span class="am-board-time">{html.escape(piece["scheduled"][11:16])}</span>'
-            f'{status}{link}</div>'), bool(link)
+            f'<span class="am-board-review-status">{html.escape(status)}</span></div>'), False
+
+
+def client_piece_state(state):
+    return {"Enviado": "Listo para autorizar", "Aprobado": "Autorizado"}.get(state, state)
 
 
 def board_style():
@@ -638,7 +619,7 @@ def board_style():
 
 def weekly_summary(pieces, lo, hi, panel_key):
     board_style()
-    days = day_groups((p for p in pieces if editorial_board_approved(p)), lo, hi)
+    days = day_groups((p for p in pieces if p["state"] != "Cancelado"), lo, hi)
     if not days:
         return
     with st.container(key="editorial_compact_week"):
@@ -652,8 +633,7 @@ def weekly_summary(pieces, lo, hi, panel_key):
                 for p in day_pieces:
                     card, external = board_piece_html(p)
                     st.markdown(card, unsafe_allow_html=True)
-                    if not external:
-                        open_panel(panel_key, "Ver pieza aprobada", ("piece", p["id"]), help=p["title"])
+                    open_panel(panel_key, "Ver detalle", ("piece", p["id"]), help=p["title"])
 
 
 def approval_board(pieces, panel_key):
@@ -821,7 +801,7 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None):
     stamp = datetime.fromisoformat(p["scheduled"])
     state = p["state"]
     key = f'piece_{p["id"]}_{p["number"]}_{p["revision"]}_{staff}'
-    label = "Programado (interno)" if state == "Programado" else state
+    label = ("Programado (interno)" if state == "Programado" else state) if staff else client_piece_state(state)
     with st.container(border=True):
         card_meta("Pieza", label, f'{stamp:%H:%M} · {p["channel"]} · {p["format"]} · v{p["number"]}',
                   title=p["title"])
@@ -838,6 +818,15 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None):
             st.caption("Vinculada a estrategia " + p["strategy"])
         if p.get("published_at"):
             st.caption("Publicación real registrada: " + datetime.fromisoformat(p["published_at"]).strftime("%d/%m/%Y %H:%M"))
+        piece_link(p)
+        action = [(p["id"], p["revision"])]
+        if not staff and p["review_open"]:
+            with st.form(key+"_review"):
+                note = st.text_area("Comentario (obligatorio para pedir cambios)", max_chars=2000)
+                if st.form_submit_button("Autorizar", type="primary"):
+                    attempt(lambda: repo.transition(action, "Aprobado"))
+                if st.form_submit_button("Pedir cambios"):
+                    attempt(lambda: repo.transition(action, "Cambios solicitados", note))
         preview(repo, p, key)
         if staff:
             reference = idea_reference(repo, p["id"])
@@ -870,13 +859,6 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None):
                     back_panel(cancel_key, "Conservar pieza")
                 else:
                     open_panel(cancel_key, "Anular pieza")
-        elif p["review_open"]:
-            with st.form(key+"_review"):
-                note = st.text_area("Motivo del cambio", max_chars=2000)
-                if st.form_submit_button("Aprobar versión", type="primary"):
-                    attempt(lambda: repo.transition(action, "Aprobado"))
-                if st.form_submit_button("Pedir cambios"):
-                    attempt(lambda: repo.transition(action, "Cambios solicitados", note))
         with st.expander("Historial y versiones"):
             for e in reversed(p["history"]):
                 safe_line(f'{e["at"][:16].replace("T", " ")} · v{e["version"]} · {e["action"]} · {e["actor"]}')
@@ -888,6 +870,7 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None):
             if version:
                 v = older[version]
                 st.caption(f'{v["title"]} · {v["scheduled"][:16].replace("T", " ")} · {v["channel"]} · {v["format"]}')
+                piece_link(v)
                 preview(repo, dict(v, id=p["id"]), key + f"_old{version}")
 
 

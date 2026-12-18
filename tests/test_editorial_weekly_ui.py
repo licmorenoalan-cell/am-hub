@@ -40,7 +40,7 @@ def shown(app, label):
     return [el for el in app.button if el.label == label]
 
 
-def test_client_week_calendar_reviews_and_direct_link(monkeypatch):
+def test_client_week_calendar_reviews_and_detail(monkeypatch):
     monkeypatch.setenv('AM_HUB_EDITORIAL_WEEKLY_CLIENTS', 'Cuenta Piloto QA')
     app = AppTest.from_string(APP).run(timeout=15)
     assert not app.exception
@@ -49,32 +49,39 @@ def test_client_week_calendar_reviews_and_direct_link(monkeypatch):
     assert 'Calendario semanal' in markdown()
     assert all(f'am-board-day" role="heading" aria-level="3" aria-label="{day}' in markdown()
                for day in ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'])
-    assert 'Saludo semanal' not in markdown()
-    assert 'Post profesional' not in markdown()
+    assert 'Saludo semanal' in markdown() and 'Post profesional' in markdown()
+    assert 'Listo para autorizar' in markdown()
     assert 'Borrador privado' not in markdown()
-    assert not shown(app, "Revisar pieza")
-    shown(app, "Aprobaciones")[0].click().run()
-    assert "Instagram · Historia" in markdown()
-    assert "LinkedIn · Placa" in markdown()
-    assert "Borrador privado" not in markdown()
-    assert "Ver pieza aprobada</a>" not in markdown()
-    shown(app, "Revisar pieza")[0].click().run()
+    assert not shown(app, "Aprobaciones")
+    assert 'href=' not in markdown()
+    shown(app, "Ver detalle")[0].click().run()
     assert not app.exception
-    shown(app, "Aprobar versión")[0].click().run()
-    shown(app, "Volver a Aprobaciones")[0].click().run()
-    shown(app, "Revisar pieza")[0].click().run()
+    assert 'aspect-ratio:' not in markdown()  # No empty media placeholder.
+    assert app.get('link_button')[0].label == 'Abrir copia editable en Canva'
+    shown(app, "Autorizar")[0].click().run()
+    shown(app, "Volver a la agenda")[0].click().run()
+    assert 'Autorizado' in markdown()
+    shown(app, "Ver detalle")[1].click().run()
+    shown(app, "Pedir cambios")[0].click().run()
+    assert app.error  # Mandatory comment is enforced by the domain.
     app.text_area[0].set_value("Ajustar el texto")
     shown(app, "Pedir cambios")[0].click().run()
-    shown(app, "Volver a Aprobaciones")[0].click().run()
-    assert not shown(app, "Revisar pieza")
+    shown(app, "Volver a la agenda")[0].click().run()
+    assert 'Cambios solicitados' in markdown()
+    assert 'Autorizado' in markdown()
+    assert 'Borrador privado' not in markdown()
     assert not app.exception
-    shown(app, "Calendario")[0].click().run()
+
+
+def test_cancelled_and_foreign_pieces_absent_and_old_review_route_unified(monkeypatch):
+    monkeypatch.setenv('AM_HUB_EDITORIAL_WEEKLY_CLIENTS', 'Cuenta Piloto QA')
+    script = APP.replace('    return client', "    cancelled = staff.save_piece(planned_piece('Cancelada QA', day, 'Instagram', 'Feed', '', ''))\n    staff.transition([(cancelled,1)], 'Enviado')\n    staff.transition([(cancelled,2)], 'Cancelado')\n    other = Editorial(engine, Access('Other','staff',('Other',)), 'Other')\n    foreign = other.save_piece(planned_piece('Otra cuenta secreta', day, 'Instagram', 'Feed', '', ''))\n    other.transition([(foreign,1)], 'Enviado')\n    return client").replace("client_section='Calendario'", "review_only=True")
+    app = AppTest.from_string(script).run(timeout=15)
+    text = "\n".join(el.value for el in app.markdown)
     assert not app.exception
-    next(el for el in app.selectbox if el.label == "Semana").select("2026-12-21").run()
-    assert markdown().count("Ver pieza aprobada</a>") == 1
-    assert "En revisión" not in markdown()
-    assert "Cambios solicitados" not in markdown()
-    assert "Borrador privado" not in markdown()
+    assert 'Saludo semanal' in text
+    assert all(secret not in text for secret in ('Cancelada QA', 'Otra cuenta secreta', 'Borrador privado'))
+    assert len(shown(app, 'Ver detalle')) == 2
 
 
 def test_staff_batch_pilot_can_preview_and_create_drafts():
@@ -113,3 +120,25 @@ service_view(repo, 'test', repo.pieces, FIXED.date(), service_card(repo), expand
     app.checkbox[0].check()
     shown(app, "Desactivar vista semanal y carga múltiple")[0].click().run()
     assert shown(app, "Activar vista semanal y carga múltiple")
+
+
+def test_no_file_or_link_and_closed_review_cannot_act(monkeypatch):
+    monkeypatch.setenv('AM_HUB_EDITORIAL_WEEKLY_CLIENTS', 'Cuenta Piloto QA')
+    script = APP.replace("'https://canva.link/saludo'", "''").replace("'https://canva.link/profesional'", "''")
+    app = AppTest.from_string(script).run(timeout=15)
+    shown(app, 'Ver detalle')[0].click().run()
+    assert not app.exception and not app.get('link_button')
+    assert not any('aspect-ratio:' in m.value for m in app.markdown)
+    shown(app, 'Autorizar')[0].click().run()
+    assert not shown(app, 'Autorizar') and not shown(app, 'Pedir cambios')
+
+
+def test_board_chip_mapping_and_escaping():
+    from am_hub_editorial_workspace_requests import board_piece_html
+    for state, label in [('Enviado','Listo para autorizar'), ('Aprobado','Autorizado'),
+                         ('Cambios solicitados','Cambios solicitados'), ('Programado','Programado'),
+                         ('Publicado','Publicado'), ('Revisión cerrada','Revisión cerrada')]:
+        markup, external = board_piece_html(dict(title='<script>QA</script>', channel='Instagram',
+            format='Feed', scheduled='2026-12-21T10:00', state=state, url='https://canva.link/test', approved=True))
+        assert label in markup and '&lt;script&gt;' in markup
+        assert '<script>' not in markup and '<a ' not in markup and not external
