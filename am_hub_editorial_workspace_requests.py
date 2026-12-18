@@ -569,11 +569,12 @@ def board_piece_html(piece, *, review=False):
     fmt = {"Story": "Historia", "Feed": "Post"}.get(piece["format"], piece["format"])
     info = f"{network} · {fmt}"
     status = client_piece_state(piece["state"])
+    status_class = " am-board-authorized" if piece["state"] == "Aprobado" else ""
     return (f'<div class="am-board-card am-board-network-{palette}">'
             f'<span class="am-board-chip">{html.escape(info)}</span>'
             f'<strong>{html.escape(piece["title"])}</strong>'
             f'<span class="am-board-time">{html.escape(piece["scheduled"][11:16])}</span>'
-            f'<span class="am-board-review-status">{html.escape(status)}</span></div>'), False
+            f'<span class="am-board-review-status{status_class}">{html.escape(status)}</span></div>'), False
 
 
 def client_piece_state(state):
@@ -606,6 +607,9 @@ def board_style():
     .st-key-am_editorial_surface .am-board-time {font-size:.76rem;color:#445572}
     .st-key-am_editorial_surface .am-board-review-status {
       color:#69440c;background:#fef3c7;padding:.15rem .42rem;border-radius:.35rem;width:fit-content;font-size:.78rem
+    }
+    .st-key-am_editorial_surface .am-board-review-status.am-board-authorized {
+      color:#166534;background:#dcfce7;
     }
     .st-key-am_editorial_surface .am-board-card a {color:#112a4c;text-decoration:underline;font-size:.81rem}
     .st-key-am_editorial_surface .am-board-card a:focus-visible {outline:2px solid #183e7b;outline-offset:2px}
