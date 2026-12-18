@@ -6666,7 +6666,7 @@ def render_inicio_cliente_ejecutivo(cliente, *, preview=False, show_balance=True
         header("Inicio", f"Portal cliente | {html.escape(str(cliente))}")
     pieces, requests, materials = [], [], []
     repo = None
-    shared_service, strategy = None, {}
+    strategy = {}
     checked = True
     month = editorial_now().strftime("%Y-%m")
     def line(value):
@@ -6678,7 +6678,6 @@ def render_inicio_cliente_ejecutivo(cliente, *, preview=False, show_balance=True
                 repo = editorial_repo(cliente, client_view=True)
                 if repo:
                     pieces, requests = repo.pieces(), list_tracking(repo)
-                    shared_service = service_card(repo)[1]
                     strategy = repo.strategies().get(month, (None, {}))[1]
                 else:
                     checked = False
@@ -6691,31 +6690,12 @@ def render_inicio_cliente_ejecutivo(cliente, *, preview=False, show_balance=True
         materials = load_materiales(cliente).fillna("").to_dict("records")
     approvals, deliveries, work = attention(pieces, requests, materials)
     if servicios.get("digital"):
-        active = [row for row in requests if row.get("state") != "Finalizada"]
-        data = read_csv_cliente(CLIENTES_PATH, ["cliente", "rubro"], cliente)
-        activity = str(data.iloc[0]["rubro"]).strip() if not data.empty and pd.notna(data.iloc[0]["rubro"]) else ""
-        st.markdown(service_summary_html(activity, shared_service, checked), unsafe_allow_html=True)
         from am_hub_weekly_requests import review_cards
         from am_hub_client_home_ui import attention_panel, weekly_requests
         attention_panel(st, cliente, approvals, review_cards(requests), deliveries, work,
                         checked=checked, preview=preview)
         if repo:
             weekly_requests(st, repo, preview=preview)
-        if shared_service:
-            extras = (("description", "Alcance"), ("included", "Incluye"),
-                      ("excluded", "No incluye"), ("notes", "Observaciones"))
-            if any(shared_service.get(field) for field, _ in extras) or shared_service.get("resources"):
-                with st.expander("Detalle del servicio"):
-                    for field, label in extras:
-                        if shared_service.get(field):
-                            line(f"{label}: {shared_service[field]}")
-                    for resource in shared_service.get("resources", []):
-                        if not preview:
-                            st.markdown(f'<a href="{html.escape(resource["url"], quote=True)}" '
-                                        f'rel="noopener noreferrer" target="_blank">{html.escape(resource["label"])}</a>',
-                                        unsafe_allow_html=True)
-                        else:
-                            line(resource["label"])
         with st.container(border=True):
             st.markdown(f"**Estrategia del mes · {month[5:]}/{month[:4]}**")
             if strategy:
@@ -11205,7 +11185,7 @@ def render_editorial_module(cliente, mode="calendar", *, marketing=False):
             client_section = {"calendar": "Calendario", "strategy": "Estrategia", "tracking": "Seguimiento",
                               "reports": "Reportes"}.get(mode) if repo.access.role == "cliente" else None
             activity = ""
-            if marketing:
+            if marketing or client_section == "Estrategia":
                 data = read_csv_cliente(CLIENTES_PATH, ["cliente", "rubro"], cliente)
                 if not data.empty and pd.notna(data.iloc[0]["rubro"]):
                     activity = str(data.iloc[0]["rubro"]).strip()

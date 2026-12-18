@@ -426,6 +426,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
     pieces = pieces_for()
     plans = repo.strategies()
     if section == "Estrategia":
+        if not staff:
+            client_service_summary(repo, activity)
         strategy_view(repo, scope, pieces, selected_week, plans, month)
         return None
     visits = [] if review_only else visits if visits is not None else repo.shoots()
@@ -1491,6 +1493,29 @@ STRATEGY_LABELS = {
     "metrics": "Métricas a observar y fuente", "owners": "Responsables",
     "inputs": "Insumos y dependencias",
 }
+
+
+def client_service_summary(repo, activity=""):
+    """Only the existing authorized client snapshot, never the staff draft."""
+    if repo.access.role != "cliente":
+        return
+    shared_service = service_card(repo)[1]
+    st.markdown(service_summary_html(activity, shared_service), unsafe_allow_html=True)
+    def line(value):
+        st.markdown('<div style="overflow-wrap:anywhere;white-space:pre-wrap">' + html.escape(value)
+                    + '</div>', unsafe_allow_html=True)
+    if shared_service:
+        extras = (("description", "Alcance"), ("included", "Incluye"),
+                  ("excluded", "No incluye"), ("notes", "Observaciones"))
+        if any(shared_service.get(field) for field, _ in extras) or shared_service.get("resources"):
+            with st.expander("Detalle del servicio"):
+                for field, label in extras:
+                    if shared_service.get(field):
+                        line(f"{label}: {shared_service[field]}")
+                for resource in shared_service.get("resources", []):
+                    st.markdown(f'<a href="{html.escape(resource["url"], quote=True)}" '
+                                f'rel="noopener noreferrer" target="_blank">{html.escape(resource["label"])}</a>',
+                                unsafe_allow_html=True)
 
 
 def strategy_view(repo, scope, pieces, selected_week, plans, month):
