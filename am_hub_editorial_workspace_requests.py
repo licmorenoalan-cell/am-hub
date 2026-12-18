@@ -1310,7 +1310,13 @@ def tracking_card(repo, scope, row, staff, people):
         if row["due"] or not proposal:
             st.markdown(f'<span class="am-ed-chip" style="background:{bg};color:{fg}">{html.escape(date_label)}</span>',
                         unsafe_allow_html=True)
-        if proposal and proposal["ideal"]:
+        if proposal and proposal.get("week"):
+            from am_hub_weekly_requests import week_label
+            st.caption("Semana objetivo: " + week_label(proposal["week"]))
+            st.caption("Categoría: " + proposal["category"])
+            if staff:
+                st.caption("Solicitado por: " + proposal["author"])
+        elif proposal and proposal["ideal"]:
             st.caption(f'Fecha ideal: {date.fromisoformat(proposal["ideal"]):%d/%m/%Y}')
         if row["progress"] is not None:
             st.caption(f"Avance informado por AM: {row['progress']} %")
