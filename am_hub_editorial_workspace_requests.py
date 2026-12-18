@@ -240,6 +240,8 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=None, sourc
                 st.session_state[route_key] = route
                 st.session_state[view_key] = route
             st.caption("Marketing digital / Calendario de contenido")
+            st.markdown("## Aprobaciones" if st.session_state.get(view_key, route) == "Aprobaciones"
+                        else "## Calendario semanal")
             effective = st.session_state.get(view_key, route)
             with st.container(key="editorial_board_nav"):
                 for col, label in zip(st.columns(2), ("Calendario", "Aprobaciones")):
@@ -250,7 +252,6 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=None, sourc
                                   use_container_width=True)
             review_only = effective == "Aprobaciones"
             client_section = "Calendario"
-            st.markdown("## Aprobaciones" if review_only else "## Calendario semanal")
             st.caption("Revisá las piezas pendientes: podés aprobarlas o pedir cambios." if review_only
                        else "Vista del cliente · Solo piezas aprobadas.")
         return _calendar_view(repo, review_only=review_only, legacy=legacy, materials=materials, sources=sources,
@@ -349,7 +350,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
             dates.extend(as_day(p["scheduled"]) for p in pieces_for())
             dates.extend(as_day(s[k]) for _, _, s in visits for k in ("start", "end"))
             dates.extend(as_day(r["fecha"]) for r in history)
-        with st.container(key="editorial_toolbar"):
+        with st.container(key="editorial_board_toolbar" if client_board else "editorial_toolbar"):
             if section == "Calendario":
                 available = month_options(today, dates)
                 month_widget = "editorial_month_pick_" + scope
@@ -561,7 +562,7 @@ def editorial_board_approved(piece):
 
 def board_piece_html(piece, *, review=False):
     network = piece["channel"]
-    color, bg = NETWORKS.get(network, NETWORKS["Otro"])
+    palette = tuple(NETWORKS).index(network) if network in NETWORKS else tuple(NETWORKS).index("Otro")
     fmt = {"Story": "Historia", "Feed": "Post"}.get(piece["format"], piece["format"])
     info = f"{network} · {fmt}"
     # The indicator is always readable as text and does not rely on color alone.
@@ -576,7 +577,7 @@ def board_piece_html(piece, *, review=False):
                     f'aria-label="{html.escape("Ver pieza aprobada: " + piece["title"], quote=True)}">'
                     'Ver pieza aprobada</a>')
     status = '<span class="am-board-review-status">En revisión</span>' if review else ""
-    return (f'<div class="am-board-card" style="--board-ink:{color};--board-tint:{bg}">'
+    return (f'<div class="am-board-card am-board-network-{palette}">'
             f'<span class="am-board-chip">{html.escape(info)}</span>'
             f'<strong>{html.escape(piece["title"])}</strong>'
             f'<span class="am-board-time">{html.escape(piece["scheduled"][11:16])}</span>'
@@ -584,7 +585,20 @@ def board_piece_html(piece, *, review=False):
 
 
 def board_style():
-    st.markdown('''<style>
+    palettes = "\n".join(
+        f".am-board-network-{i}{{--board-ink:{ink};--board-tint:{tint};}}"
+        for i, (ink, tint) in enumerate(NETWORKS.values())
+    )
+    st.markdown("<style>" + palettes + '''
+    .st-key-editorial_board_toolbar[data-testid="stVerticalBlock"],
+    .st-key-editorial_board_toolbar > [data-testid="stVerticalBlock"] {
+      display:grid; grid-template-columns:minmax(9rem,12rem) minmax(15rem,23rem); gap:.75rem;
+    }
+    @media(max-width:650px) {
+      .st-key-editorial_board_toolbar[data-testid="stVerticalBlock"],
+    .st-key-editorial_board_toolbar > [data-testid="stVerticalBlock"] {grid-template-columns:minmax(0,1fr)}
+    }
+
     .st-key-am_editorial_surface .am-board-card {
       display:grid; gap:.34rem; margin:.22rem 0; padding:.6rem .5rem; border-radius:.6rem;
       background:var(--board-tint); color:#122038; overflow-wrap:anywhere; font-size:.9rem; line-height:1.38;
@@ -607,7 +621,7 @@ def board_style():
     .st-key-editorial_compact_week [data-testid="stColumn"]:last-child {border-right:1px solid #dce3ee}
     .st-key-editorial_compact_week .am-board-day {
       text-align:center; font-weight:700; font-size:.86rem; color:#13223d;
-      padding:.55rem .15rem; margin:0 -.32rem; background:#eaf0f7;
+      padding:.55rem .15rem; margin:0 -.32rem .3rem; background:#eaf0f7;
     }
     @media(max-width:950px) {
       .st-key-editorial_compact_week [data-testid="stHorizontalBlock"] {flex-wrap:wrap!important;gap:.4rem}
