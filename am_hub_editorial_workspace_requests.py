@@ -234,6 +234,7 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=None, sourc
           .st-key-am_editorial_surface [data-testid="stSegmentedControl"] button {padding-inline:.44rem!important}
           .st-key-am_editorial_surface [data-testid="stVerticalBlock"] {gap:.42rem}}
         </style>""", unsafe_allow_html=True)
+        return_after_review = not review_only and client_section == "Calendario"
         client_board = (repo.access.role == "cliente" and (review_only or client_section == "Calendario")
                         and calendar_pilot(repo)[1])
         if client_board:
@@ -244,7 +245,8 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=None, sourc
             st.caption("Piezas compartidas · Abrí el detalle para autorizar o pedir cambios.")
         return _calendar_view(repo, review_only=review_only, legacy=legacy, materials=materials, sources=sources,
                               reports=reports, tracking_target=tracking_target, historical=historical,
-                              client_section=client_section, marketing=marketing, activity=activity)
+                              client_section=client_section, marketing=marketing, activity=activity,
+                              return_after_review=return_after_review)
 
 
 def open_panel(key, label, value=True, token="", **options):
@@ -258,7 +260,7 @@ def back_panel(key, label="Volver"):
 
 def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sources=None,
                    reports=False, tracking_target=None, historical=None, client_section=None,
-                   marketing=False, activity=""):
+                   marketing=False, activity="", return_after_review=False):
     staff = repo.access.role == "staff"
     scope = f"{repo.client}_{staff}_{review_only}" + ("_marketing" if marketing else "")
     state = st.session_state
@@ -277,6 +279,16 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
         if state.get("workspace_" + scope) != destination:
             state["workspace_" + scope] = destination
     panel = state.get(panel_key)
+    calendar_return = not staff and return_after_review
+    notice_key = f"calendar_decision_{scope}_{repo.access.name}"
+    if calendar_return and not panel:
+        notice = state.pop(notice_key, None)
+        if notice:
+            st.success(notice)
+    def reviewed_from_calendar(target):
+        # Called only after the domain transaction returned successfully.
+        state.pop(panel_key, None)
+        state[notice_key] = "Pieza autorizada." if target == "Aprobado" else "Pedido de cambios guardado."
     today = now().date()
     month_key = "editorial_month_value_" + scope
     week_key = "editorial_week_value_" + scope
@@ -450,7 +462,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
             if kind == "piece":
                 piece = next((p for p in pieces if p["id"] == ident), None)
                 if piece:
-                    piece_card(repo, piece, staff, plans, opened=True, panel_key=panel_key)
+                    piece_card(repo, piece, staff, plans, opened=True, panel_key=panel_key,
+                               on_reviewed=reviewed_from_calendar if calendar_return else None)
             else:
                 match = next((item for item in visits if item[0] == ident), None)
                 if match:
@@ -799,7 +812,7 @@ def legacy_card(item):
                             'target="_blank">Ver diseño</a>', unsafe_allow_html=True)
 
 
-def piece_card(repo, p, staff, plans, opened=False, panel_key=None):
+def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=None):
     stamp = datetime.fromisoformat(p["scheduled"])
     state = p["state"]
     key = f'piece_{p["id"]}_{p["number"]}_{p["revision"]}_{staff}'
@@ -823,12 +836,16 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None):
         piece_link(p)
         action = [(p["id"], p["revision"])]
         if not staff and p["review_open"]:
+            def decide(target, note=""):
+                repo.transition(action, target, note)
+                if on_reviewed:
+                    on_reviewed(target)
             with st.form(key+"_review"):
                 note = st.text_area("Comentario (obligatorio para pedir cambios)", max_chars=2000)
                 if st.form_submit_button("Autorizar", type="primary"):
-                    attempt(lambda: repo.transition(action, "Aprobado"))
+                    attempt(lambda: decide("Aprobado"))
                 if st.form_submit_button("Pedir cambios"):
-                    attempt(lambda: repo.transition(action, "Cambios solicitados", note))
+                    attempt(lambda: decide("Cambios solicitados", note))
         preview(repo, p, key)
         if staff:
             reference = idea_reference(repo, p["id"])
