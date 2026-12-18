@@ -1,5 +1,13 @@
 """Local Streamlit app test for the actual client calendar entry point."""
 from streamlit.testing.v1 import AppTest
+import pytest
+import streamlit as st
+
+@pytest.fixture(autouse=True)
+def isolated_resource_cache():
+    st.cache_resource.clear()
+    yield
+    st.cache_resource.clear()
 
 APP = """
 import streamlit as st
@@ -40,7 +48,8 @@ def shown(app, label):
     return [el for el in app.button if el.label == label]
 
 
-def test_client_week_calendar_reviews_and_detail(monkeypatch):
+@pytest.mark.parametrize("decision", ["Autorizar", "Pedir cambios"])
+def test_client_week_calendar_reviews_and_detail(monkeypatch, decision):
     monkeypatch.setenv('AM_HUB_EDITORIAL_WEEKLY_CLIENTS', 'Cuenta Piloto QA')
     app = AppTest.from_string(APP).run(timeout=15)
     assert not app.exception
@@ -54,21 +63,24 @@ def test_client_week_calendar_reviews_and_detail(monkeypatch):
     assert 'Borrador privado' not in markdown()
     assert not shown(app, "Aprobaciones")
     assert 'href=' not in markdown()
+    app.session_state['editorial_filter_values_Cuenta Piloto QA_False_False'] = {'net':['Instagram'], 'format':[], 'state':[]}
+    app.run()
     shown(app, "Ver detalle")[0].click().run()
     assert not app.exception
     assert 'aspect-ratio:' not in markdown()  # No empty media placeholder.
     assert app.get('link_button')[0].label == 'Abrir copia editable en Canva'
-    shown(app, "Autorizar")[0].click().run()
-    shown(app, "Volver a la agenda")[0].click().run()
-    assert 'Autorizado' in markdown()
-    shown(app, "Ver detalle")[1].click().run()
-    shown(app, "Pedir cambios")[0].click().run()
-    assert app.error  # Mandatory comment is enforced by the domain.
-    app.text_area[0].set_value("Ajustar el texto")
-    shown(app, "Pedir cambios")[0].click().run()
-    shown(app, "Volver a la agenda")[0].click().run()
-    assert 'Cambios solicitados' in markdown()
-    assert 'Autorizado' in markdown()
+    week = app.session_state['editorial_week_value_Cuenta Piloto QA_False_False']
+    filters = dict(app.session_state['editorial_filter_values_Cuenta Piloto QA_False_False'])
+    if decision == 'Pedir cambios':
+        shown(app, decision)[0].click().run()
+        assert app.error and shown(app, 'Volver a la agenda')
+        assert not app.success
+        app.text_area[0].set_value('Ajustar el texto')
+    shown(app, decision)[0].click().run()
+    assert not shown(app, 'Volver a la agenda') and app.success
+    assert ('Autorizado' if decision == 'Autorizar' else 'Cambios solicitados') in markdown()
+    assert app.session_state['editorial_week_value_Cuenta Piloto QA_False_False'] == week
+    assert app.session_state['editorial_filter_values_Cuenta Piloto QA_False_False'] == filters
     assert 'Borrador privado' not in markdown()
     assert not app.exception
 
@@ -142,3 +154,25 @@ def test_board_chip_mapping_and_escaping():
             format='Feed', scheduled='2026-12-21T10:00', state=state, url='https://canva.link/test', approved=True))
         assert label in markup and '&lt;script&gt;' in markup
         assert '<script>' not in markup and '<a ' not in markup and not external
+
+
+def test_calendar_failure_keeps_detail_comment_and_week(monkeypatch):
+    monkeypatch.setenv('AM_HUB_EDITORIAL_WEEKLY_CLIENTS','Cuenta Piloto QA')
+    script=APP.replace('    return client', "    from sqlalchemy.exc import SQLAlchemyError\n    def fail(*args,**kwargs): raise SQLAlchemyError('synthetic failure')\n    client.transition=fail\n    return client")
+    app=AppTest.from_string(script).run(timeout=15)
+    before={k:app.session_state[k] for k in ('editorial_week_value_Cuenta Piloto QA_False_False',)}
+    shown(app,'Ver detalle')[0].click().run()
+    app.text_area[0].set_value('Comentario conservado')
+    for action in ('Pedir cambios','Autorizar'):
+        shown(app,action)[0].click().run()
+        assert app.error and not app.success and shown(app,'Volver a la agenda')
+        assert app.text_area[0].value=='Comentario conservado'
+        assert all(app.session_state[k]==v for k,v in before.items())
+
+
+def test_approval_origin_keeps_existing_detail(monkeypatch):
+    monkeypatch.setenv('AM_HUB_EDITORIAL_WEEKLY_CLIENTS','Cuenta Piloto QA')
+    app=AppTest.from_string(APP.replace("client_section='Calendario'",'review_only=True')).run(timeout=15)
+    shown(app,'Ver detalle')[0].click().run()
+    shown(app,'Autorizar')[0].click().run()
+    assert shown(app,'Volver a la agenda') and not app.success
