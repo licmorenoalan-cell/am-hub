@@ -178,7 +178,7 @@ class Editorial:
                     versions = versions[:-1] + [visible]
                 history = [e for e in doc["history"] if e["action"] in (
                     "Enviado", "Cambios solicitados", "Aprobado", "Programado", "Publicado", "Cancelado",
-                    "Aprobación invalidada por nueva versión")
+                    "Aprobación invalidada por nueva versión", "Aprobación externa registrada")
                            and e["version"] in {v["number"] for v in versions}]
             else:
                 visible, active, history = versions[-1], True, doc["history"]
