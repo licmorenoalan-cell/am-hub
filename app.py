@@ -11178,6 +11178,14 @@ def editorial_repo(cliente, *, client_view=False):
                         and st.session_state.get("cliente") == cliente
                         and editorial_para_cliente(cliente))
         repo.tracking_actor_check = tracking_actor_check
+
+        def calendar_admin_check():
+            current = load_users().get(username)
+            return bool(not client_view and role == "admin_general" and current and
+                        current.get("role") == "admin_general" and st.session_state.get("username") == username and
+                        st.session_state.get("role") == role and cliente in clientes_visibles_para_usuario() and
+                        editorial_para_cliente(cliente))
+        repo.calendar_admin_check = calendar_admin_check
         from am_hub_tracking_mail import configure_tracking_mail
         try:
             configure_tracking_mail(repo, load_users, lambda: st.secrets.get("review_mail", {}))

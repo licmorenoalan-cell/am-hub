@@ -228,6 +228,40 @@ class Editorial:
                                                   name=name, mime=mime, payload=payload))
         return ident
 
+    def create_drafts(self, rows, media=None):
+        """Create a validated batch atomically, without sharing or publishing."""
+        self._staff()
+        if not 1 <= len(rows) <= 30:
+            raise ValueError("Cargá entre 1 y 30 piezas por lote.")
+        media = media or {}
+        sources = [r.get("file", "") for r in rows]
+        if set(media) != set(filter(None, sources)):
+            raise ValueError("Los archivos adjuntos deben coincidir con los nombres indicados.")
+        media = {key: checked_media(*value) for key, value in media.items()}
+        rows = [planned_piece(r["title"], datetime.fromisoformat(r["scheduled"]), r["channel"],
+                              r["format"], r["copy"], r.get("url", "")) for r in rows]
+        def key(r):
+            return (r["scheduled"], r["channel"], r["format"], r["title"].casefold())
+        with self.engine.begin() as conn:
+            existing = set()
+            for raw in conn.execute(select(DOCS.c.body).where(_scope(DOCS, self.client, kind="piece"))).scalars():
+                v = json.loads(raw)["versions"][-1]
+                if v["state"] != "Cancelado":
+                    existing.add(key(v))
+            for r, source in zip(rows, sources):
+                if key(r) in existing:
+                    raise Conflict(f'Ya existe una pieza con la misma fecha, hora, título, red y formato: {r["title"]}.')
+                existing.add(key(r))
+                ident = uuid4().hex
+                v = dict(r, number=1, state="Borrador", asset=1 if source else None, shared=False, approved=False)
+                self._save(conn, "piece", ident, 0,
+                           dict(versions=[v], history=[self._event(1, "Nueva versión")]))
+                if source:
+                    name, mime, payload = media[source]
+                    conn.execute(insert(ASSETS).values(client=self.client, piece=ident, version=1,
+                                                      name=name, mime=mime, payload=payload))
+        return len(rows)
+
     def import_legacy(self, fields, legacy_id):
         ident = sha256(legacy_id.encode()).hexdigest()[:32]
         try:
