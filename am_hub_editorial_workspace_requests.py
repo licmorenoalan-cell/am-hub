@@ -207,6 +207,9 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=None, sourc
     with st.container(key="am_editorial_surface"):
         st.markdown("""<style>
         .st-key-am_editorial_surface [data-testid="stVerticalBlock"] {gap:.58rem}
+        .st-key-editorial_board_nav {max-width:22rem}
+        .st-key-editorial_board_nav [data-testid="stColumn"] {min-width:0!important}
+        .st-key-editorial_board_nav button[kind="primary"] {background:#173058;color:#fff;border-color:#173058}
         .st-key-am_editorial_surface h2 {font-size:1.7rem;padding:.12rem 0}
         .st-key-am_editorial_surface .am-ed-meta {display:flex;align-items:center;flex-wrap:wrap;gap:.32rem .52rem;
           color:#33465d;font-size:.83rem}
@@ -227,6 +230,30 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=None, sourc
           .st-key-am_editorial_surface [data-testid="stSegmentedControl"] button {padding-inline:.44rem!important}
           .st-key-am_editorial_surface [data-testid="stVerticalBlock"] {gap:.42rem}}
         </style>""", unsafe_allow_html=True)
+        client_board = (repo.access.role == "cliente" and (review_only or client_section == "Calendario")
+                        and calendar_pilot(repo)[1])
+        if client_board:
+            route = "Aprobaciones" if review_only else "Calendario"
+            route_key = f"editorial_board_route_{repo.client}"
+            view_key = f"editorial_board_view_{repo.client}"
+            if st.session_state.get(route_key) != route:
+                st.session_state[route_key] = route
+                st.session_state[view_key] = route
+            st.caption("Marketing digital / Calendario de contenido")
+            st.markdown("## Aprobaciones" if st.session_state.get(view_key, route) == "Aprobaciones"
+                        else "## Calendario semanal")
+            effective = st.session_state.get(view_key, route)
+            with st.container(key="editorial_board_nav"):
+                for col, label in zip(st.columns(2), ("Calendario", "Aprobaciones")):
+                    with col:
+                        st.button(label, key=f"{view_key}_{label}",
+                                  type="primary" if effective == label else "secondary",
+                                  on_click=st.session_state.__setitem__, args=(view_key, label),
+                                  use_container_width=True)
+            review_only = effective == "Aprobaciones"
+            client_section = "Calendario"
+            st.caption("Revisá las piezas pendientes: podés aprobarlas o pedir cambios." if review_only
+                       else "Vista del cliente · Solo piezas aprobadas.")
         return _calendar_view(repo, review_only=review_only, legacy=legacy, materials=materials, sources=sources,
                               reports=reports, tracking_target=tracking_target, historical=historical,
                               client_section=client_section, marketing=marketing, activity=activity)
@@ -249,6 +276,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
     state = st.session_state
     panel_key = "editorial_panel_" + scope
     pilot = calendar_pilot(repo)[1]
+    client_board = pilot and not staff and (review_only or client_section == "Calendario")
     if client_section and not staff:
         if client_section != "Calendario":
             state[panel_key] = None
@@ -298,6 +326,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
         nonlocal pieces
         if pieces is None:
             pieces = repo.pieces()
+            if client_board and not review_only:
+                pieces = [p for p in pieces if editorial_board_approved(p)]
         return pieces
 
     if marketing and section == "Inicio":
@@ -320,7 +350,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
             dates.extend(as_day(p["scheduled"]) for p in pieces_for())
             dates.extend(as_day(s[k]) for _, _, s in visits for k in ("start", "end"))
             dates.extend(as_day(r["fecha"]) for r in history)
-        with st.container(key="editorial_toolbar"):
+        with st.container(key="editorial_board_toolbar" if client_board else "editorial_toolbar"):
             if section == "Calendario":
                 available = month_options(today, dates)
                 month_widget = "editorial_month_pick_" + scope
@@ -363,9 +393,15 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                     first = date.fromisoformat(value)
                     if pilot and not staff:
                         monday = week_start(first)
-                        return f"{monday:%d/%m} al {monday + timedelta(days=6):%d/%m}"
+                        return "Semana del " + week_heading(monday, monday + timedelta(days=6))
                     return f"{first:%d/%m} al {windows[first]:%d/%m}"
-                picked = st.selectbox("Semana", ["all", *(first.isoformat() for first in windows)],
+                week_choices = [first.isoformat() for first in windows]
+                if client_board and not review_only and week_choices:
+                    if state.get(widget) not in week_choices:
+                        state[widget] = week_choices[0]
+                else:
+                    week_choices.insert(0, "all")
+                picked = st.selectbox("Semana", week_choices,
                                       key=widget, on_change=change_week, format_func=week_label)
                 selected = None if picked in (None, "all") else date.fromisoformat(picked)
                 if section == "Seguimiento":
@@ -406,7 +442,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
         return None
     visits = [] if review_only else visits if visits is not None else repo.shoots()
     if panel:
-        back_panel(panel_key, "Cancelar" if panel in ("new_piece", "new_shoot", "batch_piece") else "Volver a la agenda")
+        back_panel(panel_key, "Volver a Aprobaciones" if client_board and review_only else
+                   "Cancelar" if panel in ("new_piece", "new_shoot", "batch_piece") else "Volver a la agenda")
         if panel == "new_piece":
             st.markdown("## Nueva pieza")
             piece_editor(repo, day=min(max(today, lo), hi), plans=plans, done=lambda: state.pop(panel_key, None))
@@ -429,7 +466,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                 if match:
                     shoot_card(repo, scope, get_materials, *match, opened=True, panel_key=panel_key)
         return None
-    if review_only:
+    if review_only and not client_board:
         st.markdown("## Aprobaciones")
     elif staff:
         weekly_ideas(repo, scope, selected_week, lo, hi, month.strftime("%Y-%m"), attempt, safe_line)
@@ -448,19 +485,22 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                and (not review_only or p["review_open"])]
     if pilot and not staff and mode == "Semana" and not review_only:
         weekly_summary(display, lo, hi, panel_key)
-        if visits or history:
+        if not client_board and (visits or history):
             with st.expander("Jornadas e historial"):
                 render_agenda(repo, scope, get_materials, (), visits, mode, lo, hi, staff, review_only, plans,
                               panel_key=panel_key, history=history, selection=selection)
+    elif client_board and review_only:
+        approval_board(display, panel_key)
     else:
-            render_agenda(repo, scope, get_materials, display, visits, mode, lo, hi, staff, review_only, plans,
+        render_agenda(repo, scope, get_materials, display, visits, mode, lo, hi, staff, review_only, plans,
                       panel_key=panel_key, history=history, selection=selection)
-    undated = [r for r in history if not as_day(r["fecha"])]
+    undated = [r for r in history if not as_day(r["fecha"])] if not client_board else []
     if undated:
         with st.expander(f"Historial sin fecha válida · {len(undated)}"):
             for row in undated:
                 legacy_card(row)
-    calendar_actions(repo, scope, display, staff, review_only, panel_key)
+    if not client_board:
+        calendar_actions(repo, scope, display, staff, review_only, panel_key)
     return pieces
 
 
@@ -505,52 +545,128 @@ def batch_editor(repo, scope, done):
             attempt(commit)
 
 
+MONTHS_ES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+             "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+DAY_SHORT = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
+
+
+def week_heading(lo, hi):
+    end = f"{hi.day} de {MONTHS_ES[hi.month - 1]}"
+    start = str(lo.day) if lo.month == hi.month else f"{lo.day} de {MONTHS_ES[lo.month - 1]}"
+    return f"{start} al {end}"
+
+
+def editorial_board_approved(piece):
+    return bool(piece.get("approved") and piece.get("state") in ("Aprobado", "Programado", "Publicado"))
+
+
+def board_piece_html(piece, *, review=False):
+    network = piece["channel"]
+    palette = tuple(NETWORKS).index(network) if network in NETWORKS else tuple(NETWORKS).index("Otro")
+    fmt = {"Story": "Historia", "Feed": "Post"}.get(piece["format"], piece["format"])
+    info = f"{network} · {fmt}"
+    # The indicator is always readable as text and does not rely on color alone.
+    link = ""
+    if not review:
+        try:
+            url = valid_url(approved_link(piece))
+        except ValueError:
+            url = ""
+        if url:
+            link = (f'<a href="{html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer" '
+                    f'aria-label="{html.escape("Ver pieza aprobada: " + piece["title"], quote=True)}">'
+                    'Ver pieza aprobada</a>')
+    status = '<span class="am-board-review-status">En revisión</span>' if review else ""
+    return (f'<div class="am-board-card am-board-network-{palette}">'
+            f'<span class="am-board-chip">{html.escape(info)}</span>'
+            f'<strong>{html.escape(piece["title"])}</strong>'
+            f'<span class="am-board-time">{html.escape(piece["scheduled"][11:16])}</span>'
+            f'{status}{link}</div>'), bool(link)
+
+
+def board_style():
+    palettes = "\n".join(
+        f".am-board-network-{i}{{--board-ink:{ink};--board-tint:{tint};}}"
+        for i, (ink, tint) in enumerate(NETWORKS.values())
+    )
+    st.markdown("<style>" + palettes + '''
+    .st-key-editorial_board_toolbar[data-testid="stVerticalBlock"],
+    .st-key-editorial_board_toolbar > [data-testid="stVerticalBlock"] {
+      display:grid; grid-template-columns:minmax(9rem,12rem) minmax(15rem,23rem); gap:.75rem;
+    }
+    @media(max-width:650px) {
+      .st-key-editorial_board_toolbar[data-testid="stVerticalBlock"],
+    .st-key-editorial_board_toolbar > [data-testid="stVerticalBlock"] {grid-template-columns:minmax(0,1fr)}
+    }
+
+    .st-key-am_editorial_surface .am-board-card {
+      display:grid; gap:.34rem; margin:.22rem 0; padding:.6rem .5rem; border-radius:.6rem;
+      background:var(--board-tint); color:#122038; overflow-wrap:anywhere; font-size:.9rem; line-height:1.38;
+    }
+    .st-key-am_editorial_surface .am-board-chip {
+      width:fit-content; max-width:100%; font-size:.73rem; font-weight:660; padding:.16rem .38rem;
+      color:var(--board-ink); background:#ffffff9c; border-radius:.38rem;
+    }
+    .st-key-am_editorial_surface .am-board-time {font-size:.76rem;color:#445572}
+    .st-key-am_editorial_surface .am-board-review-status {
+      color:#69440c;background:#fef3c7;padding:.15rem .42rem;border-radius:.35rem;width:fit-content;font-size:.78rem
+    }
+    .st-key-am_editorial_surface .am-board-card a {color:#112a4c;text-decoration:underline;font-size:.81rem}
+    .st-key-am_editorial_surface .am-board-card a:focus-visible {outline:2px solid #183e7b;outline-offset:2px}
+    .st-key-editorial_compact_week [data-testid="stHorizontalBlock"] {gap:0;align-items:stretch}
+    .st-key-editorial_compact_week [data-testid="stColumn"] {
+      min-width:0; border:1px solid #dce3ee; border-right:0; min-height:13rem; background:#fafbfd;
+      border-radius:0; padding:0 .32rem .42rem;
+    }
+    .st-key-editorial_compact_week [data-testid="stColumn"]:last-child {border-right:1px solid #dce3ee}
+    .st-key-editorial_compact_week .am-board-day {
+      text-align:center; font-weight:700; font-size:.86rem; color:#13223d;
+      padding:.55rem .15rem; margin:0 -.32rem .3rem; background:#eaf0f7;
+    }
+    @media(max-width:950px) {
+      .st-key-editorial_compact_week [data-testid="stHorizontalBlock"] {flex-wrap:wrap!important;gap:.4rem}
+      .st-key-editorial_compact_week [data-testid="stColumn"] {
+        flex:1 1 30%!important;min-width:30%!important;min-height:8rem;border-right:1px solid #dce3ee;
+      }
+    }
+    @media(max-width:560px) {
+      .st-key-editorial_compact_week [data-testid="stColumn"] {flex-basis:100%!important;min-width:100%!important;min-height:0}
+      .st-key-editorial_compact_week .am-board-day {text-align:left;padding-inline:.55rem}
+    }
+    </style>''', unsafe_allow_html=True)
+
+
 def weekly_summary(pieces, lo, hi, panel_key):
-    st.markdown(f"### Semana del {lo:%d/%m} al {hi:%d/%m}")
-    st.caption("Abrí una pieza en revisión para aprobarla o pedir cambios. El enlace directo se muestra al aprobar la versión vigente.")
-    days = day_groups(pieces, lo, hi)
+    board_style()
+    days = day_groups((p for p in pieces if editorial_board_approved(p)), lo, hi)
     if not days:
         return
-    # Native controls for keyboard and screen reader use; days stack on narrow screens.
-    st.markdown("""<style>
-    .st-key-editorial_compact_week [data-testid="stHorizontalBlock"] {gap:.38rem;align-items:stretch}
-    .st-key-editorial_compact_week .am-ed-meta {flex-direction:column;align-items:flex-start;gap:.18rem;overflow-wrap:anywhere}
-    .st-key-editorial_compact_week .am-ed-chip {border-radius:.25rem;padding:.16rem .32rem}
-    .st-key-editorial_compact_week button {width:100%;padding:.12rem .25rem;min-height:2rem;line-height:1.15}
-    @media(max-width:850px) {
-      .st-key-editorial_compact_week [data-testid="stHorizontalBlock"] {flex-wrap:wrap!important}
-      .st-key-editorial_compact_week [data-testid="stColumn"] {min-width:46%!important}
-    }
-    @media(max-width:460px) {.st-key-editorial_compact_week [data-testid="stColumn"] {min-width:96%!important}}
-    </style>""", unsafe_allow_html=True)
     with st.container(key="editorial_compact_week"):
         for col, (day, day_pieces) in zip(st.columns(len(days)), days):
             with col:
-                with st.container(border=True):
-                    st.markdown(f"**{DAYS[day.weekday()]} {day:%d/%m}**")
-                    if not day_pieces:
-                        st.caption("Sin piezas")
-                    for p in day_pieces:
-                        color, bg = NETWORKS.get(p["channel"], NETWORKS["Otro"])
-                        fmt = "Historia" if p["format"] == "Story" else p["format"]
-                        info = f'{p["channel"]} · {fmt}'
-                        state = "En revisión" if p["review_open"] else p["state"]
-                        try:
-                            url = valid_url(approved_link(p))
-                        except ValueError:
-                            url = ""
-                        link = (f' <a href="{html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">'
-                                'Ver pieza aprobada</a>' if url else "")
-                        st.markdown(
-                            f'<div class="am-ed-meta"><span class="am-ed-chip" style="background:{bg};color:{color}">'
-                            f'{html.escape(info)}</span><strong>{html.escape(p["title"])}</strong>'
-                            f'<span>{html.escape(p["scheduled"][11:16])} · {html.escape(state)}</span>{link}</div>',
-                            unsafe_allow_html=True,
-                        )
-                        label = "Revisar pieza" if p["review_open"] else "Ver pieza aprobada" if (
-                            p.get("asset") and p.get("approved") and p["state"] in ("Aprobado", "Programado", "Publicado")
-                            and not url) else "Ver detalle"
-                        open_panel(panel_key, label, ("piece", p["id"]), help=str(p["title"]))
+                st.markdown(f'<div class="am-board-day" role="heading" aria-level="3" '
+                            f'aria-label="{DAYS[day.weekday()]} {day:%d/%m}">'
+                            f'{DAY_SHORT[day.weekday()]} {day.day}</div>', unsafe_allow_html=True)
+                if not day_pieces:
+                    st.caption("Sin piezas")
+                for p in day_pieces:
+                    card, external = board_piece_html(p)
+                    st.markdown(card, unsafe_allow_html=True)
+                    if not external:
+                        open_panel(panel_key, "Ver pieza aprobada", ("piece", p["id"]), help=p["title"])
+
+
+def approval_board(pieces, panel_key):
+    board_style()
+    if not pieces:
+        st.info("No hay piezas pendientes de aprobación.")
+    with st.container(key="editorial_pending_board"):
+        for p in pieces:
+            with st.container(border=True):
+                st.caption(f'Prevista para el {p["scheduled"][8:10]}/{p["scheduled"][5:7]}')
+                markup, _ = board_piece_html(p, review=True)
+                st.markdown(markup, unsafe_allow_html=True)
+                open_panel(panel_key, "Revisar pieza", ("piece", p["id"]), help=p["title"])
 
 
 def calendar_filters(scope, selection, staff):
