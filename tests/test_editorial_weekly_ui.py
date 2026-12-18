@@ -82,6 +82,7 @@ def test_client_week_calendar_reviews_and_detail(monkeypatch, decision):
     assert app.session_state['editorial_week_value_Cuenta Piloto QA_False_False'] == week
     assert app.session_state['editorial_filter_values_Cuenta Piloto QA_False_False'] == filters
     assert 'Borrador privado' not in markdown()
+    assert ('class="am-board-review-status am-board-authorized"' in markdown()) == (decision == 'Autorizar')
     assert not app.exception
 
 
