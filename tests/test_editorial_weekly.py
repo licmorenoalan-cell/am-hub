@@ -71,3 +71,34 @@ def test_batch_media_stays_private_until_shared():
     assert not client.asset(ident, 1)
     staff.transition([(ident, 1)], "Enviado")
     assert client.asset(ident, 1).payload == PNG
+
+
+def test_private_calendar_setting_is_tenant_specific_admin_only_and_audited(monkeypatch):
+    from am_hub_editorial_service_plan import service_card
+    from am_hub_editorial_weekly import calendar_pilot, configure_calendar
+    monkeypatch.delenv("AM_HUB_EDITORIAL_WEEKLY_CLIENTS", raising=False)
+    engine = create_engine("sqlite://")
+    META.create_all(engine)
+    name = "Cuenta Piloto QA"
+    admin = Editorial(engine, Access("Admin", "staff", (name,)), name)
+    staff = Editorial(engine, Access("Staff", "staff", (name,)), name)
+    client = Editorial(engine, Access("Cliente", "cliente", (name,)), name)
+    other = Editorial(engine, Access("Otra cuenta", "cliente", ("Otra",)), "Otra")
+    assert calendar_pilot(admin) == (0, False)
+    with pytest.raises(PermissionError):
+        configure_calendar(staff, 0, True)
+    admin.calendar_admin_check = lambda: True
+    configure_calendar(admin, 0, True)
+    assert calendar_pilot(client) == (1, True)
+    assert calendar_pilot(other) == (0, False)
+    assert service_card(client) == (None, None)
+    with pytest.raises(PermissionError):
+        configure_calendar(client, 1, False)
+    with pytest.raises(Conflict):
+        configure_calendar(admin, 0, False)
+    configure_calendar(admin, 1, False)
+    assert calendar_pilot(client) == (2, False)
+    with engine.connect() as conn:
+        _, doc = admin._read(conn, "service_card", "weekly_calendar")
+    assert [e["enabled"] for e in doc["history"]] == [True, False]
+    assert all(e["actor"] == "Admin" for e in doc["history"])

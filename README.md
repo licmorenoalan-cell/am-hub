@@ -82,9 +82,13 @@ el módulo en PostgreSQL; el modo CSV admite también archivos anteriores.
 
 La vista semanal compacta del calendario del cliente y la carga múltiple interna están
 desactivadas por defecto. Para habilitarlas, configurar la variable
-`AM_HUB_EDITORIAL_WEEKLY_CLIENTS` con los nombres exactos de las cuentas del piloto;
-separar varias cuentas con `|`. No agregar nombres reales al repositorio. El setting
-no habilita el acceso a otras cuentas ni el módulo editorial si antes estaba desactivado.
+`AM_HUB_EDITORIAL_WEEKLY_CLIENTS` con los nombres exactos de las cuentas del piloto
+(separar varias cuentas con `|`), o usar el ajuste privado de la ficha del servicio:
+Administración general → Marketing digital → seleccionar cuenta → Inicio → Servicio contratado.
+La preferencia guardada desde la ficha puede apagar o encender el piloto para esa sola
+cuenta, prevalece sobre el valor del entorno y registra quién y cuándo. El cliente
+no ve el ajuste ni su auditoría. No agregar nombres reales al repositorio.
+El ajuste no concede permisos ni activa un servicio deshabilitado.
 
 La carga múltiple guarda borradores privados, no envía ni publica. La revisión por
 pieza y las versiones mantienen los permisos existentes; el calendario muestra el

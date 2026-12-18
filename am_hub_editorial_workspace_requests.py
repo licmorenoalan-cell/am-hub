@@ -20,7 +20,9 @@ from am_hub_editorial import (
     CHANNELS, FORMATS, MAX_MEDIA, META, STATES, SHOOT_MODES, SHOOT_STATES, TZ, Access, Editorial, contract_progress,
     lead_days, month_bounds, now, planned_piece, quota_rows, report_snapshot, valid_url, week_start,
 )
-from am_hub_editorial_weekly import NETWORKS, DAYS, approved_link, batch_input, day_groups, enabled as weekly_enabled
+from am_hub_editorial_weekly import (
+    NETWORKS, DAYS, approved_link, batch_input, calendar_pilot, can_manage_calendar, configure_calendar, day_groups,
+)
 from am_hub_editorial_tracking_resources import (
     STATES as TRACK_STATES, MAX_INSUMO, available_people, list_tracking, save_tracking,
     share_tracking, respond_tracking, tracking_asset, tracking_groups, tracking_resource_asset,
@@ -111,7 +113,7 @@ def attempt(callback, *, rerun=True):
 def preview(repo, p, key):
     ratio = "9 / 16" if p["format"] in ("Reel", "Story") else "4 / 5" if p["channel"] == "Instagram" else "16 / 9"
     asset_key = key + "_preview"
-    show_inline = weekly_enabled(repo.client) and repo.access.role == "cliente"
+    show_inline = repo.access.role == "cliente" and calendar_pilot(repo)[1]
     if p.get("asset") and not show_inline and not st.session_state.get(asset_key):
         open_panel(asset_key, "Ver imagen o video")
     load = p.get("asset") and (show_inline or st.session_state.get(asset_key))
@@ -246,7 +248,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
     scope = f"{repo.client}_{staff}_{review_only}" + ("_marketing" if marketing else "")
     state = st.session_state
     panel_key = "editorial_panel_" + scope
-    pilot = weekly_enabled(repo.client)
+    pilot = calendar_pilot(repo)[1]
     if client_section and not staff:
         if client_section != "Calendario":
             state[panel_key] = None
@@ -301,7 +303,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
     if marketing and section == "Inicio":
         week = week_start(selected or (today if month == today.replace(day=1) else month))
         service_view(repo, scope, pieces_for, week, service_card(repo), expanded=True, month=month,
-                     summary_activity=activity)
+                     summary_activity=activity, allow_weekly_control=True)
         return None
 
     if not review_only and panel == "service":
@@ -778,7 +780,8 @@ def safe_line(line):
                 + html.escape(line) + "</div>", unsafe_allow_html=True)
 
 
-def service_view(repo, scope, get_pieces, week, service_record, expanded=False, *, month=None, summary_activity=None):
+def service_view(repo, scope, get_pieces, week, service_record, expanded=False, *, month=None, summary_activity=None,
+                 allow_weekly_control=False):
     staff = repo.access.role == "staff"
     rev, record = service_record
     if not staff and not record:
@@ -813,6 +816,21 @@ def service_view(repo, scope, get_pieces, week, service_record, expanded=False, 
             service_editor(repo, rev, draft or {}, editor_key)
             return
         open_panel(suffix + "_edit", "Editar ficha", type="primary")
+        if allow_weekly_control and can_manage_calendar(repo):
+            rev_calendar, active = calendar_pilot(repo)
+            with st.expander("Vista semanal y carga múltiple · ajuste privado"):
+                st.caption("Activo para esta cuenta." if active else "Desactivado para esta cuenta.")
+                st.caption("Solo afecta a Marketing digital de la cuenta seleccionada. No comparte piezas, "
+                           "no envía avisos y no cambia el contenido ni los permisos existentes.")
+                with st.form(suffix + "_pilot_" + str(rev_calendar)):
+                    acknowledge = st.checkbox("Confirmo el cambio para " + repo.client)
+                    label_calendar = "Desactivar vista semanal y carga múltiple" if active else "Activar vista semanal y carga múltiple"
+                    if st.form_submit_button(label_calendar):
+                        if acknowledge:
+                            attempt(lambda: configure_calendar(repo, rev_calendar, not active))
+                        else:
+                            st.error("Confirmá que esta es la cuenta correcta.")
+
         if pending:
             st.info("Tenés cambios sin guardar. Volvé a abrir el editor para retomarlos.")
         elif changed:

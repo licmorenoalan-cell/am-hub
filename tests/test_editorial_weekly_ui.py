@@ -74,3 +74,24 @@ if not st.session_state.get('done'):
     shown(app, "Crear 1 borrador")[0].click().run()
     assert not app.exception
     assert not app.error and app.session_state["done"] is True
+
+
+def test_admin_can_toggle_inside_private_service_card(monkeypatch):
+    monkeypatch.delenv('AM_HUB_EDITORIAL_WEEKLY_CLIENTS', raising=False)
+    script = APP.replace("return client", "return staff").replace("\nrun_client()\n", """
+from am_hub_editorial_workspace_requests import service_view
+from am_hub_editorial_service_plan import service_card
+repo = fixture()
+repo.calendar_admin_check = lambda: True
+service_view(repo, 'test', repo.pieces, FIXED.date(), service_card(repo), expanded=True,
+             summary_activity='', allow_weekly_control=True)
+""")
+    app = AppTest.from_string(script).run(timeout=15)
+    assert not app.exception
+    app.checkbox[0].check()
+    shown(app, "Activar vista semanal y carga múltiple")[0].click().run()
+    assert not app.exception and not app.error
+    assert shown(app, "Desactivar vista semanal y carga múltiple")
+    app.checkbox[0].check()
+    shown(app, "Desactivar vista semanal y carga múltiple")[0].click().run()
+    assert shown(app, "Activar vista semanal y carga múltiple")

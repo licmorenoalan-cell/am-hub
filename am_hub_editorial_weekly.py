@@ -3,7 +3,8 @@ import os
 import unicodedata
 from datetime import date, datetime, time, timedelta
 
-from am_hub_editorial import CHANNELS, FORMATS, planned_piece
+from am_hub_editorial import CHANNELS, FORMATS, Conflict, now, planned_piece
+from sqlalchemy.exc import IntegrityError
 
 NETWORKS = {
     "Instagram": ("#78265a", "#fce7f3"), "LinkedIn": ("#155e75", "#ecfeff"),
@@ -19,6 +20,35 @@ def enabled(client):
         return unicodedata.normalize("NFC", str(name).strip()).casefold()
     configured = os.environ.get("AM_HUB_EDITORIAL_WEEKLY_CLIENTS", "")
     return bool(client) and normalize(client) in {normalize(name) for name in configured.split("|") if name.strip()}
+
+
+def calendar_pilot(repo):
+    """Private service preference; the public service snapshot does not contain it."""
+    with repo.engine.connect() as conn:
+        rev, doc = repo._read(conn, "service_card", "weekly_calendar")
+    return rev, bool(doc.get("enabled")) if doc else enabled(repo.client)
+
+
+def can_manage_calendar(repo):
+    check = getattr(repo, "calendar_admin_check", None)
+    return bool(repo.access.role == "staff" and callable(check) and check())
+
+
+def configure_calendar(repo, expected, active):
+    if not can_manage_calendar(repo):
+        raise PermissionError("Solo administración general puede cambiar este ajuste de Marketing digital.")
+    if type(active) is not bool:
+        raise ValueError("Elegí activar o desactivar la vista.")
+    try:
+        with repo.engine.begin() as conn:
+            revision, doc = repo._read(conn, "service_card", "weekly_calendar")
+            if revision != expected:
+                raise Conflict("Otro administrador cambió el ajuste. Volvé a abrir la ficha.")
+            history = (doc or {}).get("history", [])[-49:]
+            history.append(dict(at=now().isoformat(timespec="minutes"), actor=repo.access.name, enabled=active))
+            repo._save(conn, "service_card", "weekly_calendar", revision, dict(enabled=active, history=history))
+    except IntegrityError as exc:
+        raise Conflict("Otro administrador cambió el ajuste. Volvé a abrir la ficha.") from exc
 
 
 def approved_link(piece):
