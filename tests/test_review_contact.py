@@ -85,8 +85,8 @@ load_users=lambda:st.session_state.users
 def cargar_perfil_fiscal(*a): st.stop()
 _original_radio=st.radio
 def trial_radio(*a,**k): st.stop()
-st.radio=trial_radio
-'''+source+'\n'+entrypoint+'()'
+from unittest.mock import patch
+'''+source+'\nwith patch.object(st, \"radio\", trial_radio):\n    '+entrypoint+'()'
     app=AppTest.from_string(script);app.session_state.r=r;app.session_state.users=u
     app.run();assert not app.exception
     field=next(t for t in app.text_input if t.label=='Correo para avisos de revisión')
