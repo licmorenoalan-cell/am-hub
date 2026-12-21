@@ -56,6 +56,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work-dir", required=True, type=Path, help="Directorio de trabajo nuevo para fixtures")
     parser.add_argument("--chrome", default="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    parser.add_argument("--load-layouts", action="store_true", help="Escribe ejemplos sintéticos XML y CSV offline")
     args = parser.parse_args()
     inbox = args.work_dir / "entrada-fixture"
     items = demo()
@@ -69,6 +70,34 @@ def main():
         grant = ReadGrant(Channel.PERMITTED_BROWSER, portal_candidate.key, browser.source, DAY)
         report = prepare_folder(inbox, [item for item, _ in items], args.work_dir / "fiscal-fixture-intake.sqlite3",
                                 clock=clock, browser=(browser, (grant,)))
+    if args.load_layouts:
+        from am_hub_fiscal_loadfiles import (
+            cm03, demo_artifacts, demo_retenciones, iva_exentas, iva_retenciones,
+            verify_cm03, verify_fixture_destination,
+        )
+        cm, iva = demo_artifacts()
+        xml, _ = cm03(*cm)
+        csv, iva_manifest = iva_exentas(*iva)
+        ret, ret_manifest = iva_retenciones(*demo_retenciones())
+        cm_manifest = verify_cm03(xml, *cm)
+        cm_manifest["preflight"] = verify_fixture_destination(
+            xml, cm_manifest, dict(cm_manifest["contexto"], modo="SOLO_FIXTURES",
+                                   pantalla="Actividades por Jurisdicción")
+        )
+        artifacts = [
+            ("SOLO-FIXTURE-CM03-901.xml", xml, cm_manifest),
+            ("SOLO-FIXTURE-IVA-APERTURA.csv", csv, iva_manifest),
+            ("SOLO-FIXTURE-IVA-RETENCIONES.csv", ret, ret_manifest),
+        ]
+        for name, payload, _ in artifacts:
+            path = args.work_dir / name
+            try:
+                with path.open("xb") as output:
+                    output.write(payload)
+            except FileExistsError:
+                if path.is_symlink() or path.read_bytes() != payload:
+                    raise ValueError("Archivo de prueba existente con contenido distinto; no se sobrescribió.")
+        report["layouts_fixture"] = [dict(meta, archivo=name) for name, _, meta in artifacts]
     print(json.dumps(report, ensure_ascii=False, default=str))
 
 
