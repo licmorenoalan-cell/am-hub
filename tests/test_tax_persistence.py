@@ -100,13 +100,20 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual([dict(r) for r in c.execute(text("SELECT * FROM tareas WHERE id='one' OR id LIKE 'history-%' ORDER BY id")).mappings()],untouched)
 
     def test_unknown_next_calendar_persists_and_cannot_be_finalized(self):
-        r=actualizar_estado_tarea_postgres(self.engine,'one','Finalizada','test')
-        r2=actualizar_estado_tarea_postgres(self.engine,r['generada']['id'],'Finalizada','test')
-        self.assertEqual(r2['generada']['fecha_limite'],'')
+        from am_hub_tax_calendar import metadata
+
+        current_id = 'one'
+        # Seed is November 2026. December 2026 and all twelve months of
+        # 2027 now have dates; January 2028 has no published CM03 row here.
+        for _ in range(14):
+            result = actualizar_estado_tarea_postgres(self.engine,current_id,'Finalizada','test')
+            current_id = result['generada']['id']
+        self.assertEqual(result['generada']['fecha_limite'],'')
+        self.assertEqual(metadata(result['generada'])['periodo'], '2028-01')
         with self.assertRaisesRegex(ValueError,'Vencimiento fiscal pendiente'):
-            actualizar_estado_tarea_postgres(self.engine,r2['generada']['id'],'Finalizada','test')
+            actualizar_estado_tarea_postgres(self.engine,current_id,'Finalizada','test')
         with self.db.connect() as c:
-            self.assertEqual(c.execute(text('SELECT estado FROM tareas WHERE id=:id'),{'id':r2['generada']['id']}).scalar(),'Pendiente')
+            self.assertEqual(c.execute(text('SELECT estado FROM tareas WHERE id=:id'),{'id':current_id}).scalar(),'Pendiente')
 
     def test_activation_preserves_history_and_enables_alan_exactly(self):
         self.assertIsNone(proposed({'id':ALAN,'estado':'Finalizada'},[]))
