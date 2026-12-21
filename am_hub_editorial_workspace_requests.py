@@ -824,6 +824,9 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
     with st.container(border=True):
         card_meta("Pieza", label, f'{stamp:%H:%M} · {p["channel"]} · {p["format"]} · v{p["number"]}',
                   title=p["title"])
+        if staff:
+            from am_hub_editorial_publication_source import render as publication_source
+            publication_source(repo, p, st, attempt, opened=opened)
         if not opened:
             open_panel(panel_key, "Ver detalle", ("piece", p["id"]))
             return
