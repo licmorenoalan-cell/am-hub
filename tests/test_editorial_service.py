@@ -71,7 +71,7 @@ def test_progress_counts_current_approval_and_real_publication_in_argentina(tmp_
     assert progress_labels(counts(approved + approved))[:2] == ("Aprobadas 1 de 4 (25%)", "Publicadas 0 de 4 (0%)")
     staff.transition([(ident, 3)], "Programado")
     assert progress_labels(counts(staff.pieces()))[1:] == ("Publicadas 0 de 4 (0%)", "Programadas 1")
-    staff.save_piece(fields, ident=ident, expected=4)
+    staff.save_piece(dict(fields, copy="Otra revisión"), ident=ident, expected=4)
     assert counts(staff.pieces() + approved)["approved"] == counts(client.pieces())["approved"] == 0
     staff.transition([(ident, 5)], "Enviado")
     client.transition([(ident, 6)], "Aprobado")

@@ -20,6 +20,7 @@ FORMATS = ("Feed", "Placa", "Carrusel", "Reel", "Story", "Video", "Circular", "N
 STATES = ("Borrador", "Enviado", "Cambios solicitados", "Aprobado", "Aprobada con cambios", "Programado", "Publicado", "Cancelado")
 SHOOT_STATES = ("Propuesta", "Confirmada", "Realizada", "Reprogramada")
 SHOOT_MODES = ("Presencial", "Remota", "Híbrida")
+PIECE_CONTENT_FIELDS = ("title", "channel", "format", "copy", "url", "adaptation", "strategy", "legacy_id")
 STRATEGY_FIELDS = ("objective", "audience", "pillars", "metrics", "owners", "inputs")
 MAX_MEDIA = 25 * 1024 * 1024
 MEDIA_TYPES = {"image/jpeg", "image/png", "video/mp4"}
@@ -178,7 +179,8 @@ class Editorial:
                     versions = versions[:-1] + [visible]
                 history = [e for e in doc["history"] if e["action"] in (
                     "Enviado", "Cambios solicitados", "Aprobado", "Aprobada con cambios", "Programado", "Publicado", "Cancelado",
-                    "Aprobación invalidada por nueva versión", "Aprobación externa registrada", "Cierre interno por cambios aplicados")
+                    "Aprobación invalidada por nueva versión", "Aprobación externa registrada", "Cierre interno por cambios aplicados",
+                    "Fecha de publicación actualizada")
                            and e["version"] in {v["number"] for v in versions}]
             else:
                 visible, active, history = versions[-1], True, doc["history"]
@@ -197,14 +199,11 @@ class Editorial:
                                fields.get("url", ""), fields.get("adaptation", False))
         if legacy_id:
             fields["legacy_id"] = legacy_id
+        if strategy:
+            fields["strategy"] = strategy
         if media:
             media = checked_media(*media)
         with self.engine.begin() as conn:
-            if strategy:
-                month_bounds(strategy)
-                if strategy != fields["scheduled"][:7] or not self._read(conn, "strategy", strategy)[1]:
-                    raise ValueError("Elegí una estrategia de esta cuenta y del mismo mes de la pieza.")
-                fields["strategy"] = strategy
             rev, doc = self._read(conn, "piece", ident)
             if rev != expected:
                 raise Conflict("La pieza cambió. Volvé a abrirla.")
@@ -214,6 +213,24 @@ class Editorial:
                 fields = dict(fields, legacy_id=old["legacy_id"])
             if old and old["state"] in ("Publicado", "Cancelado"):
                 raise ValueError("Una pieza publicada o cancelada no se reescribe. Creá otra pieza.")
+            # A calendar move never changes the creative or its existing review.
+            # Keep the original strategy link if only the schedule crosses a month.
+            if (old and not media and (keep_media or not old.get("asset"))
+                    and all(old.get(k, False if k == "adaptation" else "") ==
+                            fields.get(k, False if k == "adaptation" else "") for k in PIECE_CONTENT_FIELDS)):
+                previous = old["scheduled"]
+                if previous != fields["scheduled"]:
+                    new = fields["scheduled"]
+                    old["scheduled"] = new
+                    event = self._event(old["number"], "Fecha de publicación actualizada")
+                    event.update(scheduled_before=previous, scheduled_after=new)
+                    doc["history"].append(event)
+                    self._save(conn, "piece", ident, rev, doc)
+                return ident
+            if strategy:
+                month_bounds(strategy)
+                if strategy != fields["scheduled"][:7] or not self._read(conn, "strategy", strategy)[1]:
+                    raise ValueError("Elegí una estrategia de esta cuenta y del mismo mes de la pieza.")
             number = len(doc["versions"]) + 1
             asset = number if media else old.get("asset") if old and keep_media else None
             doc["versions"].append(dict(fields, number=number, state="Borrador", asset=asset, shared=False,
