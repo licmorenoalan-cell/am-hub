@@ -200,6 +200,28 @@ def main():
                     def week_for(page, day):
                         lo, hi = next((lo, hi) for lo, hi in weeks_in_month(day.replace(day=1)) if lo <= day <= hi)
                         week(page, f"{lo:%d/%m} al {hi:%d/%m}")
+                    if "--fiscal-pilot" in sys.argv:
+                        admin = sign_in("editorial-admin", 1440)
+                        goto(admin, "Liquidaciones")
+                        admin.get_by_text("Piloto fiscal · simulación", exact=True).click()
+                        expect(admin.get_by_text(re.compile("11 obligaciones únicas"))).to_be_visible()
+                        combo = admin.get_by_role("combobox", name=re.compile("Obligación para revisión interna"))
+                        combo.click()
+                        combo.fill("Titular-A")
+                        admin.get_by_role("option", name=re.compile("Titular-A")).click()
+                        admin.get_by_text("Simular revisión de esta obligación", exact=True).click()
+                        expect(admin.get_by_text("Borrador interno de prueba", exact=True)).to_be_visible()
+                        with admin.expect_download() as pending:
+                            action(admin, "Descargar resultados y auditoría de prueba")
+                        import json
+                        report = json.loads(Path(pending.value.path()).read_text())
+                        assert report["escrituras"] == 0
+                        assert sum(r["revision_simulada"] for r in report["auditoria"]) == 1
+                        client = sign_in("editorial-a", 390)
+                        expect(client.get_by_text("Piloto fiscal · simulación", exact=True)).to_have_count(0)
+                        browser.close()
+                        print("OK: Liquidaciones → Piloto fiscal, borrador y auditoría descargable; cliente sin piloto.")
+                        return
                     if "--idle-session" in sys.argv:
                         admin = sign_in("editorial-admin", 1440)
                         logout = admin.get_by_role("button", name="Cerrar sesión", exact=True)

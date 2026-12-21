@@ -1,0 +1,37 @@
+"""Administrator-only report using built-in synthetic cases."""
+import json
+
+from am_hub_fiscal_pilot import DEMO_DAY, demo_cases, dry_run
+
+LABEL = "Piloto fiscal · simulación"
+
+
+def render(st):
+    if st.session_state.get("role") != "admin_general":
+        st.error("Piloto reservado a administración general.")
+        return
+    st.subheader(LABEL)
+    st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
+    rows = dry_run(demo_cases(), DEMO_DAY)["obligaciones"]
+    cols = {
+        "holder": "Titular ficticio", "tax": "Impuesto", "jurisdiction": "Jurisdicción",
+        "period": "Período", "vencimiento_legal": "Vencimiento simulado",
+        "expiracion_volante": "Expiración simulada del VEP", "importe": "Saldo de prueba",
+        "estado": "Resultado", "causa": "Motivo",
+    }
+    st.caption(f"Corte fijo de prueba: {DEMO_DAY:%d/%m/%Y} · {len(rows)} obligaciones únicas")
+    st.dataframe([{label: str(r.get(k) if r.get(k) is not None else "—") for k, label in cols.items()}
+                  for r in rows], hide_index=True)
+    options = {r["id"]: f"{r['holder']} · {r['tax']} · {r['jurisdiction']} · {r['period']}"
+               for r in rows if r["estado"] in ("Revisión interna", "VEP oficial reutilizable")}
+    choice = st.selectbox("Obligación para revisión interna", options, index=None, format_func=options.get)
+    reviewed = bool(choice and st.checkbox("Simular revisión de esta obligación", key=f"fiscal_pilot_review_{choice}"))
+    report = dry_run(demo_cases(), DEMO_DAY, reviewed=(choice,) if reviewed else ())
+    if reviewed:
+        draft = next(r["borrador"] for r in report["obligaciones"] if r["id"] == choice)
+        st.markdown("**Borrador interno de prueba**")
+        st.text(draft["asunto"])
+        st.text(draft["texto"])
+    st.download_button("Descargar resultados y auditoría de prueba",
+                       json.dumps(report, ensure_ascii=False, default=str, indent=2),
+                       file_name="piloto-fiscal-dry-run.json", mime="application/json")

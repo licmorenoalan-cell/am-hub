@@ -18886,12 +18886,19 @@ def render_liquidaciones_fiscales(cliente_fijo="", modo="admin"):
         st.error("Acceso restringido al equipo de AM Consultora.")
         return
 
+    from am_hub_fiscal_pilot_ui import LABEL as pilot_label, render as render_pilot
+    flows = ["Aviso DDJJ / VEP", "Liquidación y papel de trabajo"]
+    if st.session_state.get("role") == "admin_general":
+        flows.append(pilot_label)
+    flujo = st.radio("Flujo de trabajo", flows, horizontal=True, key="fiscal_flujo")
+    if flujo == pilot_label:
+        render_pilot(st)
+        return
     clientes = [cliente_fijo] if cliente_fijo else clientes_visibles_para_usuario()
     if not clientes:
         st.info("No hay clientes disponibles.")
         return
     cliente = cliente_fijo or st.selectbox("Cliente", clientes, key="fiscal_cliente")
-    flujo = st.radio("Flujo de trabajo", ["Aviso DDJJ / VEP", "Liquidación y papel de trabajo"], horizontal=True, key="fiscal_flujo")
     if flujo == "Aviso DDJJ / VEP":
         # Streamlit may retain imported modules while app.py reruns after a deploy.
         # Reload only a stale module, not the user's session data or uploaded PDFs.
