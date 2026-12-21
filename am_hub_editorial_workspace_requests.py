@@ -175,9 +175,11 @@ def piece_editor(repo, p=None, day=None, plans=None, done=lambda: None):
             strategy = st.selectbox("Estrategia del mes (opcional)", ["", *plans],
                                     index=plans.index(previous)+1 if previous in plans else 0,
                                     format_func=lambda month: month or "Sin vincular",
-                                    help="Elegí el mismo mes que la fecha prevista. Si movés la pieza a otro mes, cambiá el vínculo.")
+                                    help="Si solo cambiás la fecha, se conserva el vínculo original aunque la pieza pase a otro mes.")
             keep = st.checkbox("Conservar archivo actual si no se reemplaza", value=True) if p and p.get("asset") else True
-        if st.form_submit_button("Guardar nueva versión" if p else "Crear borrador", type="primary"):
+        if p:
+            st.caption("Cambiar solo la fecha u hora conserva el estado y la versión. Los cambios de contenido crean un borrador nuevo.")
+        if st.form_submit_button("Guardar cambios" if p else "Crear borrador", type="primary"):
             def save():
                 fields = planned_piece(title, datetime.combine(date_value, hour, TZ), channel, fmt, copy, url, adaptation)
                 fields["strategy"] = strategy
@@ -207,7 +209,7 @@ def stats(repo, pieces, lo, hi, settings, month=False):
 
 def calendar_view(repo, *, review_only=False, legacy=None, materials=None, sources=None,
                   reports=False, tracking_target=None, historical=None, client_section=None,
-                  marketing=False, activity=""):
+                  marketing=False, activity="", staff_weekly=False):
     with st.container(key="am_editorial_surface"):
         st.markdown("""<style>
         .st-key-am_editorial_surface [data-testid="stVerticalBlock"] {gap:.58rem}
@@ -246,7 +248,7 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=None, sourc
         return _calendar_view(repo, review_only=review_only, legacy=legacy, materials=materials, sources=sources,
                               reports=reports, tracking_target=tracking_target, historical=historical,
                               client_section=client_section, marketing=marketing, activity=activity,
-                              return_after_review=return_after_review)
+                              return_after_review=return_after_review, staff_weekly=staff_weekly)
 
 
 def open_panel(key, label, value=True, token="", **options):
@@ -260,13 +262,14 @@ def back_panel(key, label="Volver"):
 
 def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sources=None,
                    reports=False, tracking_target=None, historical=None, client_section=None,
-                   marketing=False, activity="", return_after_review=False):
+                   marketing=False, activity="", return_after_review=False, staff_weekly=False):
     staff = repo.access.role == "staff"
     scope = f"{repo.client}_{staff}_{review_only}" + ("_marketing" if marketing else "")
     state = st.session_state
     panel_key = "editorial_panel_" + scope
     pilot = calendar_pilot(repo)[1]
     client_board = pilot and not staff and (review_only or client_section == "Calendario")
+    staff_board = staff and marketing and staff_weekly
     if client_section and not staff:
         if client_section != "Calendario":
             state[panel_key] = None
@@ -350,7 +353,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
             dates.extend(as_day(p["scheduled"]) for p in pieces_for())
             dates.extend(as_day(s[k]) for _, _, s in visits for k in ("start", "end"))
             dates.extend(as_day(r["fecha"]) for r in history)
-        with st.container(key="editorial_board_toolbar" if client_board else "editorial_toolbar"):
+        with st.container(key="editorial_board_toolbar" if (client_board or (staff_board and section == "Calendario")) else "editorial_toolbar"):
             if section == "Calendario":
                 available = month_options(today, dates)
                 month_widget = "editorial_month_pick_" + scope
@@ -358,7 +361,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                 def change_month():
                     chosen_month = date.fromisoformat(state.get(month_widget) or month.isoformat())
                     state[month_key] = chosen_month
-                    state[week_key] = next(iter(dict(weeks_in_month(chosen_month)))) if pilot and not staff else None
+                    state[week_key] = next(iter(dict(weeks_in_month(chosen_month)))) if (pilot and not staff) or staff_board else None
                     state.pop("agenda_page_" + scope, None)
                 month = date.fromisoformat(st.selectbox("Mes", [m.isoformat() for m in available],
                     key=month_widget, format_func=lambda value: month_label(date.fromisoformat(value)),
@@ -391,7 +394,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                     if value == "all":
                         return "Todo el mes"
                     first = date.fromisoformat(value)
-                    if pilot and not staff:
+                    if (pilot and not staff) or (staff_board and section == "Calendario"):
                         monday = week_start(first)
                         return "Semana del " + week_heading(monday, monday + timedelta(days=6))
                     return f"{first:%d/%m} al {windows[first]:%d/%m}"
@@ -412,7 +415,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
     lo = selected or start
     hi = dict(weeks_in_month(month)).get(selected, end)
     selected_week = week_start(selected) if selected else None
-    if pilot and not staff and not review_only and section == "Calendario" and selected_week:
+    if ((pilot and not staff) or staff_board) and not review_only and section == "Calendario" and selected_week:
         lo, hi = selected_week, selected_week + timedelta(days=6)
     mode = "Todas" if review_only else "Semana" if selected else "Mes"
     if section == "Reportes":
@@ -486,8 +489,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                and (not selection["format"] or p["format"] in selection["format"])
                and (not selection["state"] or p["state"] in selection["state"])
                and (not review_only or p["review_open"])]
-    if pilot and not staff and mode == "Semana" and not review_only:
-        weekly_summary(display, lo, hi, panel_key)
+    if ((pilot and not staff) or staff_board) and mode == "Semana" and not review_only:
+        weekly_summary(display, lo, hi, panel_key, staff=staff)
         if not client_board and (visits or history):
             with st.expander("Jornadas e historial"):
                 render_agenda(repo, scope, get_materials, (), visits, mode, lo, hi, staff, review_only, plans,
@@ -563,12 +566,13 @@ def editorial_board_approved(piece):
     return bool(piece.get("approved") and piece.get("state") in ("Aprobado", "Aprobada con cambios", "Programado", "Publicado"))
 
 
-def board_piece_html(piece, *, review=False):
+def board_piece_html(piece, *, review=False, staff=False):
     network = piece["channel"]
     palette = tuple(NETWORKS).index(network) if network in NETWORKS else tuple(NETWORKS).index("Otro")
     fmt = {"Story": "Historia", "Feed": "Post"}.get(piece["format"], piece["format"])
     info = f"{network} · {fmt}"
-    status = client_piece_state(piece["state"])
+    status = (("Programado (interno)" if piece["state"] == "Programado" else piece["state"])
+              if staff else client_piece_state(piece["state"]))
     status_class = " am-board-authorized" if piece["state"] in ("Aprobado", "Aprobada con cambios") else ""
     return (f'<div class="am-board-card am-board-network-{palette}">'
             f'<span class="am-board-chip">{html.escape(info)}</span>'
@@ -636,9 +640,9 @@ def board_style():
     </style>''', unsafe_allow_html=True)
 
 
-def weekly_summary(pieces, lo, hi, panel_key):
+def weekly_summary(pieces, lo, hi, panel_key, *, staff=False):
     board_style()
-    days = day_groups((p for p in pieces if p["state"] != "Cancelado"), lo, hi)
+    days = day_groups((p for p in pieces if staff or p["state"] != "Cancelado"), lo, hi)
     if not days:
         return
     with st.container(key="editorial_compact_week"):
@@ -650,7 +654,7 @@ def weekly_summary(pieces, lo, hi, panel_key):
                 if not day_pieces:
                     st.caption("Sin piezas")
                 for p in day_pieces:
-                    card, external = board_piece_html(p)
+                    card, _ = board_piece_html(p, staff=staff)
                     st.markdown(card, unsafe_allow_html=True)
                     open_panel(panel_key, "Ver detalle", ("piece", p["id"]), help=p["title"])
 
@@ -893,6 +897,10 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
         with st.expander("Historial y versiones"):
             for e in reversed(p["history"]):
                 safe_line(f'{e["at"][:16].replace("T", " ")} · v{e["version"]} · {e["action"]} · {e["actor"]}')
+                if e.get("scheduled_before") and e.get("scheduled_after"):
+                    before = datetime.fromisoformat(e["scheduled_before"])
+                    after = datetime.fromisoformat(e["scheduled_after"])
+                    safe_line(f'Fecha prevista: {before:%d/%m/%Y %H:%M} → {after:%d/%m/%Y %H:%M} (Argentina)')
                 if e.get("external_approval"):
                     external = e["external_approval"]
                     safe_line(f'Visto bueno externo: {external["approved_on"]} · {external["source"]} · registrado por {external["recorded_by"]}')
