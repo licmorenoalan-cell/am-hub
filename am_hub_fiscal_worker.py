@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS event (
 CREATE TABLE IF NOT EXISTS retry (
     obligation TEXT PRIMARY KEY, attempts INTEGER NOT NULL, next_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS suspension (
+    obligation TEXT PRIMARY KEY, reason TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS local_output (
     obligation TEXT PRIMARY KEY, revision TEXT NOT NULL, payload TEXT NOT NULL
 );
@@ -37,6 +40,10 @@ CREATE TABLE IF NOT EXISTS local_output (
 
 class RetryableInput(Exception):
     """A fixture source temporarily failed; not evidence of unpaid debt."""
+
+
+class SuspendedInput(Exception):
+    """Human review needed; must not be treated as missing evidence or retried here."""
 
 
 class EvidenceAdapter(Protocol):
@@ -120,13 +127,19 @@ def tick(path, adapter: EvidenceAdapter, *, clock, lead_days=3, max_attempts=3, 
                                borrador=None)
                 elif row["estado"] != "Bloqueado" and due is not None:
                     retry = db.execute("SELECT attempts,next_at FROM retry WHERE obligation=?", (ident,)).fetchone()
-                    if retry and (retry[0] >= max_attempts or now < datetime.fromisoformat(retry[1])):
+                    suspended = db.execute("SELECT reason FROM suspension WHERE obligation=?", (ident,)).fetchone()
+                    if suspended:
+                        row.update(estado="Suspendido", causa=suspended[0], borrador=None)
+                    elif retry and (retry[0] >= max_attempts or now < datetime.fromisoformat(retry[1])):
                         row.update(estado="Escalado" if retry[0] >= max_attempts else "Reintento pendiente",
                                    causa="Insumo temporalmente no disponible.", intentos=retry[0],
                                    proximo_reintento=None if retry[0] >= max_attempts else retry[1])
                     else:
                         try:
                             prepared = [adapter.prepare(c, day) for c in set(group)]
+                        except SuspendedInput as exc:
+                            db.execute("INSERT INTO suspension VALUES (?,?)", (ident, str(exc)))
+                            row.update(estado="Suspendido", causa=str(exc), borrador=None)
                         except RetryableInput:
                             attempts = (retry[0] if retry else 0) + 1
                             next_at = (now + timedelta(minutes=min(60, 5 * 2 ** min(4, attempts - 1)))).isoformat()
@@ -148,7 +161,7 @@ def tick(path, adapter: EvidenceAdapter, *, clock, lead_days=3, max_attempts=3, 
                                     )["obligaciones"][0]["borrador"]
                                     row["borrador"]["asunto"] = row["borrador"]["asunto"].replace(
                                         "[SIMULACIÓN INTERNA]", "[PREPARACIÓN AUTOMÁTICA FICTICIA]")
-                if row["estado"] in {"Bloqueado", "Evidencia incompleta", "Escalado", "VEP vencido"} or overdue:
+                if row["estado"] in {"Bloqueado", "Evidencia incompleta", "Escalado", "Suspendido", "VEP vencido"} or overdue:
                     row["requiere_revision"] = True
                 changes += _store(db, row, now)
                 results.append(row)
