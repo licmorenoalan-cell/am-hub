@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 CHANNELS = ("Instagram", "Facebook", "LinkedIn", "Web", "Mailing", "TikTok", "YouTube", "Otro")
 FORMATS = ("Feed", "Placa", "Carrusel", "Reel", "Story", "Video", "Circular", "Novedad", "Otro")
-STATES = ("Borrador", "Enviado", "Cambios solicitados", "Aprobado", "Programado", "Publicado", "Cancelado")
+STATES = ("Borrador", "Enviado", "Cambios solicitados", "Aprobado", "Aprobada con cambios", "Programado", "Publicado", "Cancelado")
 SHOOT_STATES = ("Propuesta", "Confirmada", "Realizada", "Reprogramada")
 SHOOT_MODES = ("Presencial", "Remota", "Híbrida")
 STRATEGY_FIELDS = ("objective", "audience", "pillars", "metrics", "owners", "inputs")
@@ -177,8 +177,8 @@ class Editorial:
                     visible = dict(visible, state="Revisión cerrada")
                     versions = versions[:-1] + [visible]
                 history = [e for e in doc["history"] if e["action"] in (
-                    "Enviado", "Cambios solicitados", "Aprobado", "Programado", "Publicado", "Cancelado",
-                    "Aprobación invalidada por nueva versión", "Aprobación externa registrada")
+                    "Enviado", "Cambios solicitados", "Aprobado", "Aprobada con cambios", "Programado", "Publicado", "Cancelado",
+                    "Aprobación invalidada por nueva versión", "Aprobación externa registrada", "Cierre interno por cambios aplicados")
                            and e["version"] in {v["number"] for v in versions}]
             else:
                 visible, active, history = versions[-1], True, doc["history"]
@@ -281,9 +281,9 @@ class Editorial:
         if len({i for i, _ in selected}) != len(selected):
             raise ValueError("Hay piezas duplicadas en la selección.")
         allowed = {"Enviado": ("Borrador",), "Aprobado": ("Enviado",),
-                   "Cambios solicitados": ("Enviado",), "Programado": ("Aprobado",),
-                   "Publicado": ("Aprobado", "Programado"),
-                   "Cancelado": ("Borrador", "Enviado", "Cambios solicitados", "Aprobado", "Programado")}
+                   "Cambios solicitados": ("Enviado",), "Programado": ("Aprobado", "Aprobada con cambios"),
+                   "Publicado": ("Aprobado", "Aprobada con cambios", "Programado"),
+                   "Cancelado": ("Borrador", "Enviado", "Cambios solicitados", "Aprobado", "Aprobada con cambios", "Programado")}
         with self.engine.begin() as conn:
             for ident, expected in sorted(selected):
                 rev, doc = self._read(conn, "piece", ident)

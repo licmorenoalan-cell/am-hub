@@ -560,7 +560,7 @@ def week_heading(lo, hi):
 
 
 def editorial_board_approved(piece):
-    return bool(piece.get("approved") and piece.get("state") in ("Aprobado", "Programado", "Publicado"))
+    return bool(piece.get("approved") and piece.get("state") in ("Aprobado", "Aprobada con cambios", "Programado", "Publicado"))
 
 
 def board_piece_html(piece, *, review=False):
@@ -569,7 +569,7 @@ def board_piece_html(piece, *, review=False):
     fmt = {"Story": "Historia", "Feed": "Post"}.get(piece["format"], piece["format"])
     info = f"{network} · {fmt}"
     status = client_piece_state(piece["state"])
-    status_class = " am-board-authorized" if piece["state"] == "Aprobado" else ""
+    status_class = " am-board-authorized" if piece["state"] in ("Aprobado", "Aprobada con cambios") else ""
     return (f'<div class="am-board-card am-board-network-{palette}">'
             f'<span class="am-board-chip">{html.escape(info)}</span>'
             f'<strong>{html.escape(piece["title"])}</strong>'
@@ -854,6 +854,8 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
         if staff:
             from am_hub_editorial_external_approval import form as external_approval_form
             external_approval_form(repo, p, st, attempt)
+            from am_hub_editorial_changes_closure import form as changes_closure_form
+            changes_closure_form(repo, p, st, attempt)
         if staff:
             reference = idea_reference(repo, p["id"])
             if reference:
@@ -867,9 +869,9 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
         if staff:
             if state == "Borrador" and st.button("Compartir para revisión", key=key+"_share"):
                 attempt(lambda: repo.transition(action, "Enviado"))
-            if state == "Aprobado" and st.button("Marcar programación interna", key=key+"_schedule"):
+            if state in ("Aprobado", "Aprobada con cambios") and st.button("Marcar programación interna", key=key+"_schedule"):
                 attempt(lambda: repo.transition(action, "Programado"))
-            if state in ("Aprobado", "Programado"):
+            if state in ("Aprobado", "Aprobada con cambios", "Programado"):
                 with st.expander("Registrar publicación ya realizada"):
                     with st.form(key+"_published"):
                         day = st.date_input("Fecha real", now().date())
@@ -1220,7 +1222,7 @@ def card_meta(kind, state, *details, title=None):
         "En revisión": ("#eee8fa", "#453462"), "Finalizada": ("#e1f2e9", "#17563e"),
         "Enviado": ("#fff0c9", "#624100"), "Cambios solicitados": ("#fce5e2", "#80271d"),
         "Cancelado": ("#fce5e2", "#80271d"),
-        "Aprobado": ("#e1f2e9", "#17563e"), "Publicado": ("#e1f2e9", "#17563e"),
+        "Aprobada con cambios": ("#e1f2e9", "#17563e"), "Aprobado": ("#e1f2e9", "#17563e"), "Publicado": ("#e1f2e9", "#17563e"),
         "Confirmada": ("#e1f2e9", "#17563e"), "Realizada": ("#e1f2e9", "#17563e"),
         "Reprogramada": ("#fff0c9", "#624100"), "Propuesta": ("#e6effa", "#22476b"),
         "Programado (interno)": ("#e6effa", "#22476b"),

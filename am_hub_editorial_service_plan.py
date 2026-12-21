@@ -134,7 +134,7 @@ def service_progress(pieces, goals, first, last, windows=PERIODS):
                     day = _local_day(value)
                     return day is not None and lo <= day <= hi
                 approved = [p for p in relevant if p.get("approved") and p["state"] in
-                            ("Aprobado", "Programado", "Publicado") and inside(p["scheduled"])]
+                            ("Aprobado", "Aprobada con cambios", "Programado", "Publicado") and inside(p["scheduled"])]
                 rows.append(dict(
                     label=goal["label"], channel=goal["channel"], window=window, mode=goal["mode"],
                     note=goal["note"], target=goal["target"], start=lo.isoformat(), end=hi.isoformat(),

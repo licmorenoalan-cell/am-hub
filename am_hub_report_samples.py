@@ -29,8 +29,8 @@ def calendar_samples(pieces, period):
         state = p["state"]
         if state == "Publicado" and _in_month(p.get("published_at"), period):
             priority, label = 0, "Publicada"
-        elif state in ("Aprobado", "Programado") and _in_month(p["scheduled"], period):
-            priority, label = 1, "Aprobada, sin publicar"
+        elif state in ("Aprobado", "Aprobada con cambios", "Programado") and _in_month(p["scheduled"], period):
+            priority, label = 1, ("Aprobada con cambios, sin publicar" if state == "Aprobada con cambios" else "Aprobada, sin publicar")
         else:
             continue
         samples.append((priority, p.get("published_at") or p["scheduled"], {
@@ -67,7 +67,7 @@ def load_samples(repo, period, data, thumbnails=False):
                 continue
             # Do not replace a closed snapshot with a later publication or link.
             # A programmed/approved snapshot remains explicitly as of its close.
-            if p["state"] not in ("Aprobado", "Programado", "Publicado"):
+            if p["state"] not in ("Aprobado", "Aprobada con cambios", "Programado", "Publicado"):
                 continue
             row = dict(ref)
             if thumbnails and ref.get("asset"):
