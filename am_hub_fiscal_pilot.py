@@ -31,6 +31,7 @@ class Proof:
     medium: str = ""  # QR / standard, separate from payment network
     verified: bool = True
     status: str = ""  # accredited, unpaid, or active as applicable
+    credit: Decimal = Decimal("0")
 
 
 @dataclass(frozen=True)
@@ -43,13 +44,14 @@ class Candidate:
     historical: bool = False
     network: str = ""
     medium: str = ""
+    credit: Decimal = Decimal("0")
 
 
 def decision(candidate, day):
     k = candidate.key
     result = dict(asdict(k), vencimiento_legal=candidate.due, expiracion_volante=None,
                   importe=candidate.balance, referencia_vep="", red=candidate.network,
-                  modalidad=candidate.medium, causa="", borrador=None)
+                  modalidad=candidate.medium, saldo_a_favor=candidate.credit, causa="", borrador=None)
     proof = set(candidate.evidence)
     result["evidencia"] = sorted({p.ref for p in proof if p.verified})
 
@@ -64,7 +66,7 @@ def decision(candidate, day):
     filings = {p for p in verified if p.kind == "filed"}
     if candidate.requires_filing and not filings:
         return outcome("Evidencia incompleta", "Falta acuse de presentación para esta obligación.")
-    if any(p.amount != candidate.balance for p in filings):
+    if any((p.amount, p.credit) != (candidate.balance, candidate.credit) for p in filings):
         return outcome("Bloqueado", "El importe del acuse difiere del cálculo; conciliar antes de continuar.")
     payments = {p for p in verified if p.kind == "payment" and p.status == "accredited"}
     if payments:
@@ -74,6 +76,8 @@ def decision(candidate, day):
     if any(p.kind == "payment" for p in proof):
         return outcome("Evidencia incompleta", "Hay un pago informado sin acreditación verificada.")
     if candidate.balance == 0:
+        if candidate.credit > 0:
+            return outcome("Saldo a favor", "No corresponde volante; se conserva el crédito informado.")
         return outcome("Sin saldo", "No corresponde volante; sin afirmar que se efectuó un pago.")
     if candidate.balance < 0:
         return outcome("Bloqueado", "Saldo inválido para un volante.")
@@ -84,6 +88,16 @@ def decision(candidate, day):
                      and p.checked == day and p.status == "unpaid"}
     if unavailable:
         return outcome("Evidencia incompleta", "Hay un posible VEP sin verificación suficiente.")
+    existing = {p for p in veps if p.status == "recorded"}
+    if existing:
+        if len(veps) != 1 or fresh_absence:
+            return outcome("Bloqueado", "El VEP documentado contradice otro insumo.")
+        item = next(iter(existing))
+        result.update(expiracion_volante=item.expires, referencia_vep=item.ref)
+        if (item.amount, item.network, item.medium) != (candidate.balance, candidate.network, candidate.medium):
+            return outcome("Bloqueado", "El VEP documentado no coincide con la obligación.")
+        return outcome("VEP existente · pago por verificar",
+                       "Se conserva el volante documentado. No confirma pago ni vigencia en la red.")
     in_transit = {p for p in veps if p.status.strip().casefold() in {"nuevo", "new"}}
     if in_transit:
         if len(in_transit) != 1 or len(veps) != 1 or fresh_absence:

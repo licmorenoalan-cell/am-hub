@@ -29,3 +29,23 @@ Ruta local: **Liquidaciones → Flujo de trabajo → Piloto fiscal · simulació
 5. No contar con una API de emisión para enero: el [catálogo oficial de ARCA](https://www.arca.gob.ar/ws/documentacion/catalogo.asp) marca WSCREATEVEP como deprecado. El [manual de SETIWS-PAGO-API, p. 4](https://www.arca.gob.ar/ws/SETIWS-PAGO-API/Manual_para_el_desarrollador_setiws-pago-api.pdf#page=4) exige convenio de intercambio para el organismo solicitante. No verificamos que AM Consultora esté habilitada. Antes de cualquier integración, verificar acceso por escrito y probar la conciliación tras cortes en un entorno autorizado. No reintentar a ciegas.
 
 Pruebas: `python -m pytest tests/test_fiscal_pilot.py tests/test_tax_calendar.py`; recorrido local con Chrome: `python scripts/editorial_local_smoke.py --fiscal-pilot`.
+
+## Worker programable de prueba
+
+Ejecutar desde el repo, en un directorio temporal privado:
+
+```sh
+run_dir=$(mktemp -d)
+python -m am_hub_fiscal_worker --db "$run_dir/fiscal-fixture-worker.sqlite3" --at 2026-12-21T09:00:00-03:00
+python -m am_hub_fiscal_worker --db "$run_dir/fiscal-fixture-worker.sqlite3" --at 2026-12-21T09:00:00-03:00
+```
+
+Cada invocación hace un tick completo y sale. Un scheduler futuro puede invocar el mismo comando con ruta absoluta y sin `--at` (zona Argentina); **no se instaló ni programó ninguno**. La ventana configurable `--lead-days` usa días calendario respecto a la fecha ya resuelta en el insumo, no calcula feriados ni mueve vencimientos por su cuenta. Las obligaciones vencidas se muestran y no conservan un borrador activo. La salida JSON puede ser leída por un supervisor; «Escalado» es un estado local, no un aviso enviado.
+
+La primera ruta automática prepara borradores sintéticos para Autónomos y Monotributo. `--contrast-iva-iibb` agrega el contraste de estados de IVA/IIBB, sin preparar salidas de esas rutas. La interfaz `EvidenceAdapter` explicita inventario y preparación; el único adaptador del ejecutable es `Fixtures`. No se admiten archivos de entrada, claves ni endpoints.
+
+SQLite local: `current_result` guarda la decisión vigente, `event` la traza de transiciones, `local_output` una salida interna por obligación; `retry` conserva intentos y próxima fecha, y `checkpoint` impide sobrescribir resultados con cortes anteriores. `BEGIN IMMEDIATE` serializa dos procesos contra el mismo archivo; repetir el mismo corte y evidencia agrega cero eventos. Los fallos temporales simulados se reintentan con espera creciente y se escalan al límite. Escalado no se rearma automáticamente. No reutilizar un mismo diario para inventarios de prueba distintos ni sobre almacenamiento de red.
+
+Contraste parcial local de noviembre: dos QR documentados para titulares distintos y con expiraciones distintas dieron «VEP existente · pago por verificar»; dos saldos a favor quedaron intactos, sin generar salida operativa. Se probaron los importes indicados solo de forma efímera; Git conserva únicamente valores ficticios alterados. Esto comprueba clasificación, no autenticidad de documentos, vigencia en red ni acreditación bancaria. El contraste no tomó fechas oficiales de esos expedientes.
+
+El componente real aún no puede correr de punta a punta sin intervención: falta un canal oficial y habilitado para obtener evidencia por contribuyente (calendario vigente, cuenta corriente, acuse y estado de VEP) y, si se autoriza emitir en el futuro, un canal permitido de emisión/consulta con conciliación por referencia. La publicación del manual de SETIWS-PAGO-API no concede acceso a AM; no se comprobó canal disponible para AM ni se propuso automatizar el portal. No integrar hasta resolver la lista anterior y obtener aprobación expresa.
