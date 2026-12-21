@@ -1,0 +1,76 @@
+"""Run the integrated synthetic file intake from an isolated folder."""
+from datetime import date, datetime
+from decimal import Decimal
+import json
+from pathlib import Path
+import argparse
+
+from am_hub_fiscal_intake import Expected, prepare_folder
+from am_hub_fiscal_pilot import Candidate, Obligation
+from am_hub_fiscal_source_contract import Channel, ReadGrant
+from scripts.fiscal_browser_fixture import FixtureBrowser, fixture_portal
+
+DAY = date(2026, 12, 21)
+
+
+def clock():
+    return datetime.fromisoformat("2026-12-21T09:00:00-03:00")
+
+
+def demo():
+    items = []
+    for index, (kind, tax, jurisdiction, regime, balance, credit, period) in enumerate((
+        ("F2051", "IVA", "NACIONAL", "IVA SIMPLE", 0, 630, "2026-11"),
+        ("CM03", "IIBB", "COMARB", "CONVENIO MULTILATERAL", 0, 270, "2026-11"),
+        ("CCMA-MONOTRIBUTO", "MONOTRIBUTO", "NACIONAL", "MONOTRIBUTO", 1500, 0, "2026-12"),
+        ("CCMA-AUTONOMOS", "AUTONOMOS", "NACIONAL", "AUTONOMOS", 1700, 0, "2026-11"),
+    ), 1):
+        cuit = f"00{index:09d}"
+        key = Obligation(f"DEMO-TITULAR-{index}", tax, jurisdiction, period)
+        item = Expected(Candidate(key, DAY, Decimal(balance), requires_filing=not kind.startswith("CCMA"),
+                                  medium="QR" if index == 3 else "", credit=Decimal(credit)),
+                        cuit, kind, portal_lookup=index == 3)
+        if kind == "F2051":
+            doc = f"IVA SIMPLE F.2051\nCUIT: {cuit}\nPeríodo: 202611\n" \
+                  "Saldo técnico a favor de ARCA $ 0,00\n" \
+                  "Saldo de libre disponibilidad a favor del contribuyente del período $ 630,00\n"
+        elif kind == "CM03":
+            doc = f"CONVENIO MULTILATERAL CM03\nCUIT: {cuit}\nAnticipo: 202611\n" \
+                  "Jurisdicciones incluidas Valores Restan Valores Suman Contribuyente A Favor Fisco A Pagar\n" \
+                  "TOTALES $ 0,00 $ 270,00 $ 0,00 $ 270,00 $ 0,00 $ 0,00\nTotal a pagar: $ 0,00\n"
+        else:
+            doc = "EXTRACTO NORMALIZADO FICTICIO CCMA"
+        record = dict(schema="AM-HUB-FISCAL-FIXTURE-1", formato=kind, cuit=cuit, periodo=period,
+                      regimen=regime, observado=DAY.isoformat(), texto=doc)
+        if index <= 2:
+            record.update(acuse=f"DEMO-ACUSE-{index}", estado_acuse="aceptado_fixture")
+        elif index == 3:
+            record.update(componentes=dict(impositivo="500", previsional="600", obra_social="400"), total="1500")
+        else:
+            record.update(componentes=dict(aporte="1700"), total="1700")
+        items.append((item, record))
+    return items
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work-dir", required=True, type=Path, help="Directorio de trabajo nuevo para fixtures")
+    parser.add_argument("--chrome", default="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    args = parser.parse_args()
+    inbox = args.work_dir / "entrada-fixture"
+    items = demo()
+    if not inbox.exists():
+        inbox.mkdir(mode=0o700)
+        for index, (_, doc) in enumerate(items):
+            (inbox / f"exportacion-demo-{index}.json").write_text(json.dumps(doc), encoding="utf-8")
+    portal_candidate = next(item.candidate for item, _ in items if item.portal_lookup)
+    with fixture_portal(portal_candidate) as (server, _):
+        browser = FixtureBrowser(server, args.chrome)
+        grant = ReadGrant(Channel.PERMITTED_BROWSER, portal_candidate.key, browser.source, DAY)
+        report = prepare_folder(inbox, [item for item, _ in items], args.work_dir / "fiscal-fixture-intake.sqlite3",
+                                clock=clock, browser=(browser, (grant,)))
+    print(json.dumps(report, ensure_ascii=False, default=str))
+
+
+if __name__ == "__main__":
+    main()

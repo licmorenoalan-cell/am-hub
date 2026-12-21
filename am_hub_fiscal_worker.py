@@ -154,6 +154,9 @@ def tick(path, adapter: EvidenceAdapter, *, clock, lead_days=3, max_attempts=3, 
                             else:
                                 resolved = dry_run(prepared, day)["obligaciones"][0]
                                 row.update(resolved)
+                                describe = getattr(adapter, "prepared_summary", None)
+                                if describe:
+                                    row["preparacion"] = describe(key)
                                 if (not overdue and key.tax in FIRST_ROUTE and
                                     row["estado"] in ("Revisión interna", "VEP oficial reutilizable")):
                                     row["borrador"] = dry_run(
