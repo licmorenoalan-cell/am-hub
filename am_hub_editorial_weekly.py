@@ -52,7 +52,7 @@ def configure_calendar(repo, expected, active):
 
 
 def approved_link(piece):
-    if not piece.get("approved") or piece["state"] not in ("Aprobado", "Programado", "Publicado"):
+    if not piece.get("approved") or piece["state"] not in ("Aprobado", "Aprobada con cambios", "Programado", "Publicado"):
         return ""
     return piece.get("url") or ""
 
