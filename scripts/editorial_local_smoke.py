@@ -228,6 +228,7 @@ def main():
                         expect(client.get_by_text("Piloto fiscal · simulación", exact=True)).to_have_count(0)
                         browser.close()
                         print("OK: Liquidaciones → Piloto fiscal, borrador y auditoría descargable; cliente sin piloto.")
+                        return
                     if "--reschedule" in sys.argv:
                         for width in (1440, 390):
                             admin = sign_in("alan", width)

@@ -21,11 +21,16 @@ from am_hub_fiscal_worker import SuspendedInput
 
 
 @contextmanager
-def fixture_portal(candidate, screen="ok"):
+def fixture_portal(candidate, screen="ok", *, provision="recorded"):
+    if provision not in {"recorded", "unpaid_without_vep"}:
+        raise ValueError("Resultado ficticio no admitido.")
     key = candidate.key
     record = dict(holder=key.holder, period=key.period, tax=key.tax, jurisdiction=key.jurisdiction,
                   amount=str(candidate.balance), expires="2026-12-27", ref="DEMO-RECIBO",
                   qr="FAKE-QR-NOT-PAYABLE", kind="vep", medium="QR")
+    if provision == "unpaid_without_vep":
+        record = {**{k: record[k] for k in ("holder", "period", "tax", "jurisdiction", "amount")},
+                  "kind": "no_active_vep", "status": "unpaid"}
     artifact = json.dumps(record, sort_keys=True).encode()
     requests = []
 
@@ -131,13 +136,20 @@ class FixtureBrowser:
                     raise SuspendedInput("Tamaño de evidencia inesperado.")
                 raw = path.read_bytes()
                 data = json.loads(raw)
-                if (not all(data.get(k) == v for k, v in fields.items()) or data.get("kind") != "vep"
-                        or data.get("medium") != "QR" or data.get("qr") != "FAKE-QR-NOT-PAYABLE"):
+                if not all(data.get(k) == v for k, v in fields.items()):
                     raise SuspendedInput("El archivo no corresponde al titular o período consultado.")
                 amount = Decimal(data["amount"])
                 if not amount.is_finite() or amount <= 0:
                     raise SuspendedInput("Importe fuera del contrato de prueba.")
-                return (Proof(key, "vep", "fixture:sha256:" + sha256(raw).hexdigest(),
+                ref = "fixture:sha256:" + sha256(raw).hexdigest()
+                if data.get("kind") == "no_active_vep" and data.get("status") == "unpaid":
+                    if set(data) != {*fields, "kind", "status", "amount"}:
+                        raise SuspendedInput("Constancia ficticia contradictoria sobre ausencia de VEP.")
+                    return (Proof(key, "no_active_vep", ref, amount, day, status="unpaid"),)
+                if (data.get("kind") != "vep" or data.get("medium") != "QR"
+                        or data.get("qr") != "FAKE-QR-NOT-PAYABLE"):
+                    raise SuspendedInput("Estado de VEP fuera del contrato ficticio.")
+                return (Proof(key, "vep", ref,
                               amount, day, date.fromisoformat(data["expires"]), medium="QR",
                               status="recorded"),)
             except (Error, ValueError, KeyError, TypeError, ArithmeticError, OSError):

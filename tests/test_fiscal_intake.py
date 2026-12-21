@@ -9,6 +9,7 @@ import pytest
 
 from am_hub_fiscal_intake import prepare_folder, seti_gate, SETI_REQUIREMENTS
 from scripts.fiscal_intake_smoke import clock, demo
+from scripts.fiscal_ccma_capture import capture
 
 
 def place(folder, contents, name="exportacion.json"):
@@ -80,6 +81,31 @@ def test_actual_folder_command_reconciles_chrome_and_restarts(tmp_path):
     assert (first["nuevos_eventos"], second["nuevos_eventos"]) == (4, 0)
     assert [r["estado"] for r in first["obligaciones"]].count("Saldo a favor") == 2
     assert any("pago por verificar" in r["estado"] for r in first["obligaciones"])
-    assert any(r["estado"] == "Evidencia incompleta" and r["tax"] == "AUTONOMOS" for r in first["obligaciones"])
-    assert not any(r["borrador"] for r in first["obligaciones"])
+    drafts = [r for r in first["obligaciones"] if r["borrador"]]
+    assert len(drafts) == 1 and drafts[0]["tax"] == "AUTONOMOS"
+    assert drafts[0]["estado"] == "Revisión interna" and not drafts[0]["referencia_vep"]
     assert all(e["pago"] == "No acreditado" for e in first["expedientes"])
+
+
+def test_capture_sanitizes_values_and_does_not_assert_vep_absence(tmp_path):
+    from dataclasses import replace
+    from decimal import Decimal
+
+    source = dict(regimen="MONOTRIBUTO", componentes={
+        "impositivo": "0.00", "previsional": "44082.12", "obra_social": "12343.10"}, total="56425.22")
+    record = capture(source, 3)
+    assert record["componentes"]["impositivo"] == "0"
+    serialized = json.dumps(record)
+    assert all(n not in serialized for n in ("44082.12", "12343.10", "56425.22"))
+    for invalid in (dict(source, titular="rechazar"), dict(source, total="56425.21")):
+        with pytest.raises(ValueError):
+            capture(invalid, 3)
+    item, _ = demo()[2]
+    item = replace(item, candidate=replace(item.candidate, balance=Decimal(record["total"])), portal_lookup=False)
+    inbox = tmp_path / "in"
+    inbox.mkdir()
+    place(inbox, record)
+    report = prepare_folder(inbox, (item,), tmp_path / "fiscal-fixture-capture.sqlite3", clock=clock)
+    row = report["obligaciones"][0]
+    assert row["preparacion"]["estado"] == "Preparado"
+    assert row["estado"] == "Evidencia incompleta" and not row["borrador"]

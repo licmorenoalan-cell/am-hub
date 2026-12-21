@@ -125,6 +125,8 @@ def decision(candidate, day):
         return outcome("VEP vencido", "No utilizar el volante expirado; revisar saldo actualizado.")
     if len(fresh_absence) != 1:
         return outcome("Evidencia incompleta", "Falta verificación al día de saldo impago y ausencia de VEP vigente.")
+    if any(p.amount is not None and p.amount != candidate.balance for p in fresh_absence):
+        return outcome("Bloqueado", "El saldo impago informado no coincide con el saldo de la obligación.")
     return outcome("Revisión interna", "Cuota impaga sin volante vigente según evidencia simulada.")
 
 

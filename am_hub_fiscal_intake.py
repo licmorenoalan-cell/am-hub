@@ -186,9 +186,10 @@ class FolderIntake:
                                   estado="Preparado", archivo_de_carga=None,
                                   acuse=next((p.ref for p in evidence if p.kind == "filed"), None))
         if expected.portal_lookup:
-            if self.browser is None:
+            portal = self.browser.get(key) if isinstance(self.browser, dict) else self.browser
+            if portal is None:
                 raise SuspendedInput("Falta navegador ficticio habilitado para consulta.")
-            browser, grants = self.browser
+            browser, grants = portal
             result = OfflineAcquisition((candidate,), browser, grants).prepare(candidate, day)
             evidence += tuple(result.evidence)
             self.manifest[key]["consulta_portal"] = "Evidencia ficticia conciliada"
