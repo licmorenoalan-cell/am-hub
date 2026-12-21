@@ -25,8 +25,10 @@ def render(st):
     options = {r["id"]: f"{r['holder']} · {r['tax']} · {r['jurisdiction']} · {r['period']}"
                for r in rows if r["estado"] in ("Revisión interna", "VEP oficial reutilizable")}
     choice = st.selectbox("Obligación para revisión interna", options, index=None, format_func=options.get)
-    reviewed = bool(choice and st.checkbox("Simular revisión de esta obligación", key=f"fiscal_pilot_review_{choice}"))
-    report = dry_run(demo_cases(), DEMO_DAY, reviewed=(choice,) if reviewed else ())
+    version = next((r["version"] for r in rows if r["id"] == choice), None)
+    reviewed = bool(choice and st.checkbox("Simular revisión de esta obligación",
+                                           key=f"fiscal_pilot_review_{choice}_{version}"))
+    report = dry_run(demo_cases(), DEMO_DAY, reviewed=((choice, version),) if reviewed else ())
     if reviewed:
         draft = next(r["borrador"] for r in report["obligaciones"] if r["id"] == choice)
         st.markdown("**Borrador interno de prueba**")

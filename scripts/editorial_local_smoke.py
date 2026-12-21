@@ -204,7 +204,7 @@ def main():
                         admin = sign_in("editorial-admin", 1440)
                         goto(admin, "Liquidaciones")
                         admin.get_by_text("Piloto fiscal · simulación", exact=True).click()
-                        expect(admin.get_by_text(re.compile("11 obligaciones únicas"))).to_be_visible()
+                        expect(admin.get_by_text(re.compile("12 obligaciones únicas"))).to_be_visible()
                         combo = admin.get_by_role("combobox", name=re.compile("Obligación para revisión interna"))
                         combo.click()
                         combo.fill("Titular-A")
@@ -217,6 +217,8 @@ def main():
                         report = json.loads(Path(pending.value.path()).read_text())
                         assert report["escrituras"] == 0
                         assert sum(r["revision_simulada"] for r in report["auditoria"]) == 1
+                        assert any(r["estado"] == "VEP en tránsito" for r in report["obligaciones"])
+                        assert all(r["version"] for r in report["auditoria"])
                         client = sign_in("editorial-a", 390)
                         expect(client.get_by_text("Piloto fiscal · simulación", exact=True)).to_have_count(0)
                         browser.close()

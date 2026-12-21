@@ -3,7 +3,12 @@ from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 
-from am_hub_fiscal_pilot import DEMO_DAY, demo_cases, dry_run
+import json
+
+import pytest
+
+from am_hub_fiscal_pilot import DEMO_DAY, Sirtac, demo_cases, dry_run, sirtac_total
+from am_hub_fiscal_pilot_reconcile import FakeNetwork, rehearse
 
 
 def find(report, holder, *, jurisdiction="NACIONAL", period=None):
@@ -19,7 +24,7 @@ def test_repeat_deduplicates_without_mutating_input():
     assert first == dry_run(reversed(data + data), DEMO_DAY)
     assert first["escrituras"] == 0
     assert data == original
-    assert len(first["obligaciones"]) == len({r["id"] for r in first["obligaciones"]}) == 11
+    assert len(first["obligaciones"]) == len({r["id"] for r in first["obligaciones"]}) == 12
     assert not any(r["borrador"] for r in first["obligaciones"])
 
 
@@ -35,7 +40,8 @@ def test_holder_qr_network_and_historical_debt_stay_separate():
     assert find(report, "Cuota-C", period="2026-10")["estado"] == "Deuda histórica"
     monthly = find(report, "Cuota-C", period="2026-12")
     assert monthly["importe"] == Decimal("12000")
-    review = dry_run(demo_cases(), DEMO_DAY, reviewed=(monthly["id"], expired["id"]))
+    review = dry_run(demo_cases(), DEMO_DAY, reviewed=tuple(
+        (r["id"], r["version"]) for r in (monthly, expired)))
     assert find(review, "Cuota-C", period="2026-12")["borrador"]["asunto"].startswith("[SIMULACIÓN INTERNA]")
     assert find(review, "Autónomos-E")["borrador"] is None
     assert sum(r["revision_simulada"] for r in review["auditoria"]) == 1
@@ -80,3 +86,66 @@ render(st)
         app.session_state["role"] = role
         app.run()
         assert app.error and not app.dataframe
+
+
+def test_review_is_bound_to_evidence_and_unchanged_resends_are_stable():
+    a = demo_cases()[0]
+    vep = a.evidence[0]
+    filed = replace(vep, kind="filed", ref="DEMO-ACUSE", status="")
+    original = replace(a, requires_filing=True, evidence=(vep, filed))
+    row = dry_run((original,), DEMO_DAY)["obligaciones"][0]
+    approval = ((row["id"], row["version"]),)
+    approved = dry_run((original,), DEMO_DAY, approval)
+    reordered = replace(original, evidence=(filed, vep, filed))
+    assert approved["obligaciones"][0]["borrador"]
+    assert dry_run((reordered, original), DEMO_DAY, approval) == approved
+    for changed in (
+        replace(original, balance=a.balance + 1),
+        replace(original, evidence=(replace(vep, ref="DEMO-OTRO-VEP"), filed)),
+        replace(original, evidence=(replace(vep, expires=vep.expires + timedelta(days=1)), filed)),
+        replace(original, evidence=(vep, replace(filed, ref="OTRO-ACUSE"))),
+        replace(original, evidence=(vep, filed, replace(filed, kind="payment", status="accredited"))),
+    ):
+        later = dry_run((changed,), DEMO_DAY, approval)["obligaciones"][0]
+        assert later["id"] == row["id"]
+        assert later["version"] != row["version"] and later["borrador"] is None
+
+
+def test_timeout_after_success_reconciles_on_fresh_instance_without_duplicate():
+    report = dry_run(demo_cases(), DEMO_DAY)
+    selected = find(report, "Cuota-C", period="2026-12")
+    rows = dry_run(demo_cases(), DEMO_DAY, ((selected["id"], selected["version"]),))
+    row = find(rows, "Cuota-C", period="2026-12")
+    fake = FakeNetwork(lose_reply=True)
+    journal, first = rehearse(row, fake, {})
+    assert first["estado"] == "Pendiente de conciliación" and fake.issue_calls == 1
+    remote, local = json.loads(json.dumps([fake.state, journal]))
+    for unknown, expected in ((False, "Reconciliado"), (True, "Pendiente de conciliación")):
+        second = FakeNetwork(remote, lookup_unknown=unknown)
+        after, result = rehearse(row, second, local)
+        assert after == local and second.issue_calls == 0
+        assert result["referencia"] == first["referencia"] and result["estado"] == expected
+    absent = FakeNetwork()
+    revised = dict(row, version="nueva-versión-revisada")
+    assert rehearse(revised, absent, local)[1]["estado"] == "Pendiente de conciliación"
+    assert absent.issue_calls == 0
+
+
+def test_nuevo_vep_is_in_transit_and_never_requests_another_issue():
+    a = demo_cases()[0]
+    new = replace(a, evidence=(replace(a.evidence[0], status="Nuevo", expires=None),))
+    row = dry_run((new,), DEMO_DAY)["obligaciones"][0]
+    fake = FakeNetwork()
+    assert row["estado"] == "VEP en tránsito" and row["referencia_vep"]
+    assert rehearse(row, fake, {})[1]["estado"] == "Sin acción simulada"
+    assert fake.issue_calls == 0
+
+
+def test_sirtac_two_sources_deduct_once_or_raise_exception():
+    key = next(c.key for c in demo_cases() if c.key.holder == "Local-I")
+    item = Sirtac(key, "DEMO-CERT", Decimal("500"), "Fuente A")
+    assert sirtac_total(key, [item, replace(item, source="Fuente B")]) == Decimal("500")
+    for bad in (replace(item, certificate=""), replace(item, amount=Decimal("501")),
+                replace(item, key=replace(key, period="2026-10"))):
+        with pytest.raises(ValueError, match="SIRTAC"):
+            sirtac_total(key, [item, bad])

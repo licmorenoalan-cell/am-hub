@@ -84,6 +84,13 @@ def decision(candidate, day):
                      and p.checked == day and p.status == "unpaid"}
     if unavailable:
         return outcome("Evidencia incompleta", "Hay un posible VEP sin verificación suficiente.")
+    in_transit = {p for p in veps if p.status.strip().casefold() in {"nuevo", "new"}}
+    if in_transit:
+        if len(in_transit) != 1 or len(veps) != 1 or fresh_absence:
+            return outcome("Bloqueado", "Evidencia contradictoria sobre el VEP en tránsito.")
+        vep = next(iter(in_transit))
+        result.update(expiracion_volante=vep.expires, referencia_vep=vep.ref)
+        return outcome("VEP en tránsito", "Emitido; falta recepción de la red. No generar otro.")
     active = {p for p in veps if p.status == "active" and p.checked == day and p.expires and p.expires > day}
     if any(p.expires is None or (p.expires >= day and p not in active) for p in veps):
         return outcome("Evidencia incompleta", "Falta estado actualizado o la hora exacta de expiración del VEP.")
@@ -119,8 +126,16 @@ def dry_run(candidates, day, reviewed=()):
                        borrador=None)
         identity = json.dumps(asdict(key), sort_keys=True)
         row["id"] = sha256(identity.encode()).hexdigest()[:20]
+        versions = []
+        for candidate in variants:
+            content = asdict(candidate)
+            content["evidence"] = sorted(
+                (_canonical(asdict(item)) for item in candidate.evidence)
+            )
+            versions.append(_canonical(content))
+        row["version"] = sha256(_canonical(["v1", day, sorted(versions)]).encode()).hexdigest()
         can_review = row["estado"] in ("Revisión interna", "VEP oficial reutilizable")
-        if can_review and row["id"] in reviewed:
+        if can_review and (row["id"], row["version"]) in reviewed:
             intent = ("Referencia existente: " + row["referencia_vep"] if row["referencia_vep"]
                       else "Verificar manualmente; no hay volante para adjuntar.")
             row["borrador"] = {
@@ -132,9 +147,41 @@ def dry_run(candidates, day, reviewed=()):
             }
         rows.append(row)
     return dict(modo="DRY_RUN_SINTÉTICO", fecha_corte=day, obligaciones=rows,
-                auditoria=[dict(id=r["id"], estado=r["estado"], causa=r["causa"],
+                auditoria=[dict(id=r["id"], version=r["version"], estado=r["estado"], causa=r["causa"],
                                 revision_simulada=r["borrador"] is not None) for r in rows],
                 escrituras=0)
+
+
+def _canonical(value):
+    def encode(item):
+        if isinstance(item, Decimal):
+            return format(item.normalize(), "f")
+        if isinstance(item, date):
+            return item.isoformat()
+        raise TypeError(type(item).__name__)
+
+    return json.dumps(value, sort_keys=True, default=encode, separators=(",", ":"))
+
+
+@dataclass(frozen=True)
+class Sirtac:
+    key: Obligation
+    certificate: str  # normalized authoritative identifier, not the import row ID
+    amount: Decimal
+    source: str
+
+
+def sirtac_total(key, entries):
+    """Return no usable deduction if ownership or identity cannot be reconciled."""
+    unique = {}
+    for row in entries:
+        ref = row.certificate.strip()
+        if row.key != key or not ref or not row.source or not row.amount.is_finite() or row.amount <= 0:
+            raise ValueError("SIRTAC sin identidad, importe válido o correspondencia con la obligación.")
+        if ref in unique and unique[ref] != row.amount:
+            raise ValueError("SIRTAC con importes contradictorios para el mismo certificado.")
+        unique[ref] = row.amount
+    return sum(unique.values(), Decimal("0"))
 
 
 DEMO_DAY = date(2026, 12, 21)
@@ -168,7 +215,12 @@ def demo_cases():
     q = Decimal("12000")
     pending = dict(kind="no_active_vep", status="unpaid")
     vat = calcular_iva(21000, 10000)["saldo_pagar"]
-    local = calcular_iibb(100000, 3, retenciones=500)["saldo_pagar"]
+    local_key = Obligation("Local-I", "IIBB", "CABA", "2026-11")
+    deductions = sirtac_total(local_key, (
+        Sirtac(local_key, "CERT-DEMO-1", Decimal("500"), "Padrón ficticio"),
+        Sirtac(local_key, "CERT-DEMO-1", Decimal("500"), "Resumen ficticio"),
+    ))
+    local = calcular_iibb(100000, 3, retenciones=deductions)["saldo_pagar"]
     cm = calcular_iibb_convenio(100000, [
         {"codigo":"901", "coeficiente":Decimal(".4"), "alicuota":3},
         {"codigo":"902", "coeficiente":Decimal(".6"), "alicuota":4, "retenciones":100},
@@ -185,6 +237,8 @@ def demo_cases():
                   evidence=(vep(q, "Banelco"),), deadline="2026-12-09"),
         candidate("Autónomos-E", "AUTONOMOS", "NACIONAL", q, network="Red Link", medium="standard",
                   evidence=(vep(q, "Red Link", expires=date(2026, 12, 19)),), deadline="2026-12-09"),
+        candidate("Autónomos-J", "AUTONOMOS", "NACIONAL", q, network="Red Link", medium="standard",
+                  evidence=(dict(vep(q, "Red Link"), status="Nuevo"),), deadline="2026-12-09"),
         candidate("IVA-F", "IVA", "NACIONAL", vat, filed=True,
                   evidence=(dict(kind="filed", amount=vat), dict(kind="payment", status="accredited", amount=vat))),
         candidate("Local-G", "IIBB", "CABA", local, filed=True),
