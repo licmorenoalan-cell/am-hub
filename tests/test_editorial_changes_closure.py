@@ -39,7 +39,7 @@ def test_audit_versions_counts_and_no_publication(setup):
     row=service_progress([after],[goal],day,day)[0]
     assert row['approved']==1 and row['published']==0 and row['scheduled']==0
     with pytest.raises(Conflict):call(admin,ident)
-    admin.save_piece(before,ident=ident,expected=3)
+    admin.save_piece(dict(before, copy="Otra revisión"),ident=ident,expected=3)
     current=admin.pieces()[0]
     assert current['state']=='Borrador' and not current['approved'] and 'internal_closure' not in current
     assert current['versions'][0]['internal_closure']==after['internal_closure']
@@ -82,7 +82,7 @@ def test_conflict_rollback_and_unselected(setup,monkeypatch):
 @pytest.mark.parametrize('state',['Borrador','Cancelado','Aprobado'])
 def test_excludes_invalid_states(setup,state):
     admin,client,ident=setup
-    if state=='Borrador':admin.save_piece(admin.pieces()[0],ident=ident,expected=2)
+    if state=='Borrador':admin.save_piece(dict(admin.pieces()[0], copy="Otra revisión"),ident=ident,expected=2)
     elif state=='Aprobado':client.transition([(ident,2)],state)
     else:admin.transition([(ident,2)],state)
     with pytest.raises(Conflict):call(admin,ident,expected=3,version=2 if state=='Borrador' else 1)

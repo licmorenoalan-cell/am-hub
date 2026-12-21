@@ -48,6 +48,8 @@ def main():
                   ("Cuenta Demo C", "Activo", "Si", "No", "No")])
         csv_file(folder, "usuarios", "username,password,role,name,cliente,activo,idioma", [
             ("editorial-admin", "SoloFixture123", "admin_general", "Alan Moreno", "", "Si", "es"),
+            *([("alan", "SoloFixture123", "admin_general", "Admin QA", "", "Si", "es")]
+              if "--reschedule" in sys.argv else []),
             ("editorial-a", "SoloFixture123", "cliente", "Auditor A", "Cuenta Demo A", "Si", "es"),
             ("editorial-b", "SoloFixture123", "cliente", "Auditor B", "Cuenta Demo B", "Si", "es"),
             ("editorial-c", "SoloFixture123", "cliente", "Auditor C", "Cuenta Demo C", "Si", "es"),
@@ -80,7 +82,7 @@ def main():
         env.update(AM_HUB_DATA_DIR=tmp, AM_HUB_EDITORIAL_LOCAL_DB=str(folder/"editorial.db"),
                    AM_HUB_EDITORIAL_V2="1",
                    STREAMLIT_BROWSER_GATHER_USAGE_STATS="false")
-        if "--role-views" in sys.argv or "--marketing" in sys.argv:
+        if any(flag in sys.argv for flag in ("--role-views", "--marketing", "--reschedule")):
             csv_file(folder, "campanias", "id,cliente,campania,estado",
                      [("1","Cuenta Demo C","Pauta de prueba","Entregada"),
                       ("2","Cuenta Demo A","Campaña interna","Borrador")])
@@ -95,6 +97,9 @@ def main():
             repo = Editorial(db, Access("Demo", "staff", ("Cuenta Demo A",)), "Cuenta Demo A")
             item = repo.save_piece(planned_piece("Pieza compartida de prueba", now(), "Instagram", "Feed", "Texto"))
             repo.transition([(item, 1)], "Enviado")
+            if "--reschedule" in sys.argv:
+                visitor = Editorial(db, Access("Cliente QA", "cliente", ("Cuenta Demo A",)), "Cuenta Demo A")
+                visitor.transition([(item, 2)], "Aprobado")
             repo.save_piece(planned_piece("Pieza secreta de prueba", now(), "Instagram", "Feed", "Texto"))
             tracking_id = save_tracking(repo, "Pedido de logo de prueba", "Pendiente", None, "", "", "", "Pasar logo.")
             share_tracking(repo, tracking_id, 1)
@@ -223,6 +228,33 @@ def main():
                         expect(client.get_by_text("Piloto fiscal · simulación", exact=True)).to_have_count(0)
                         browser.close()
                         print("OK: Liquidaciones → Piloto fiscal, borrador y auditoría descargable; cliente sin piloto.")
+                    if "--reschedule" in sys.argv:
+                        for width in (1440, 390):
+                            admin = sign_in("alan", width)
+                            goto(admin, "Marketing digital")
+                            tab(admin, "Calendario")
+                            board = admin.locator(".st-key-editorial_compact_week")
+                            expect(board.locator(".am-board-day")).to_have_count(7)
+                            item = board.get_by_text("Pieza compartida de prueba", exact=True)
+                            expect(item).to_be_visible()
+                            assert board.evaluate("el => el.scrollWidth <= el.clientWidth + 3")
+                            item.locator("xpath=ancestor::*[@data-testid='stMarkdown'][1]/parent::*/following-sibling::*[1]").get_by_role(
+                                "button", name="Ver detalle").click()
+                            expect(admin.get_by_role("heading", name="Pieza compartida de prueba")).to_be_visible()
+                            action(admin, "Editar")
+                            day_input = admin.get_by_test_id("stDateInput").filter(has_text="Fecha prevista").locator("input")
+                            previous = datetime.strptime(day_input.input_value(), "%Y/%m/%d").date()
+                            new = previous + timedelta(days=1 if width == 1440 else -1)
+                            day_input.fill(new.strftime("%Y/%m/%d"))
+                            day_input.press("Enter")
+                            if admin.get_by_role("button", name="Guardar cambios").is_visible():
+                                action(admin, "Guardar cambios")
+                            expect(admin.get_by_role("button", name="Marcar programación interna")).to_be_visible()
+                            admin.get_by_text("Historial y versiones", exact=True).click()
+                            expect(admin.get_by_text("Fecha de publicación actualizada", exact=False).first).to_be_visible()
+                            expect(admin.get_by_text(re.compile(f"→ {new:%d/%m/%Y}"))).to_be_visible()
+                        browser.close()
+                        print("OK: acceso admin, calendario semanal y reprogramación sin pérdida de aprobación (escritorio y móvil).")
                         return
                     if "--idle-session" in sys.argv:
                         admin = sign_in("editorial-admin", 1440)
@@ -852,7 +884,7 @@ def main():
                     revised = team.get_by_role("textbox", name="Título", exact=True)
                     revised.fill("Pieza sintética revisada")
                     revised.press("Tab")
-                    team.get_by_role("button", name="Guardar nueva versión").click()
+                    team.get_by_role("button", name="Guardar cambios").click()
                     expect(team.get_by_role("heading", name="Pieza sintética revisada", exact=True)).to_be_visible()
                     team.get_by_role("button", name="Compartir para revisión").click()
                     expect(team.get_by_role("button", name="Compartir para revisión")).to_have_count(0)

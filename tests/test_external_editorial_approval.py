@@ -33,7 +33,7 @@ def test_record_audit_retry_and_new_version(setup):
     assert result['approved_on']!=result['recorded_at'][:10]
     with pytest.raises(Conflict): call(admin,ident)
     assert len(client.pieces()[0]['history'])==len(after['history'])
-    admin.save_piece(before,ident=ident,expected=3)
+    admin.save_piece(dict(before, copy="Otra revisión"),ident=ident,expected=3)
     assert admin.pieces()[0]['state']=='Borrador' and not admin.pieces()[0]['approved']
     assert 'external_approval' not in admin.pieces()[0]
     assert admin.pieces()[0]['versions'][0]['external_approval']==result

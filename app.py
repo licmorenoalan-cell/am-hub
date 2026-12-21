@@ -11198,6 +11198,8 @@ def render_editorial_module(cliente, mode="calendar", *, marketing=False):
                           sources=lambda periodo: editoriales_fuentes(cliente, periodo),
                           reports=mode == "reports" and (marketing or st.session_state.get("sidebar_page_changed", True)),
                           marketing=marketing, activity=activity,
+                          staff_weekly=marketing and st.session_state.get("username") == "alan"
+                          and st.session_state.get("role") == "admin_general",
                           client_section=client_section,
                           tracking_target=target[1] if target and target[0] == cliente and repo.access.role == "cliente" else None,
                           historical=(lambda period=None: render_reportes_gestion_legacy(cliente, "equipo",

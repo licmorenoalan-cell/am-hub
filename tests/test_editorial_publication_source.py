@@ -21,7 +21,7 @@ def test_exact_asset_then_new_version_no_inheritance(setup):
     staff,admin,client=setup;payload=b'\x89PNG\r\n\x1a\nfixture'
     ident=create(staff,client,('qa.png','image/png',payload))
     for repo in (staff,admin):assert source(repo,ident,3,1)['payload']==payload
-    p=staff.pieces()[0];staff.save_piece(p,ident=ident,expected=3)
+    p=staff.pieces()[0];staff.save_piece(dict(p, copy="Otra revisión"),ident=ident,expected=3)
     with pytest.raises(Conflict):source(staff,ident,3,1)
     assert source(staff,ident,4,2)['kind']=='pending'
     staff.transition([(ident,4)],'Enviado');client.transition([(ident,5)],'Aprobado')
