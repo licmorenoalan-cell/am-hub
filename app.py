@@ -7,6 +7,7 @@ if _demo_st.query_params.get("demo") == "interactive" or _demo_st.session_state.
     _demo_st.stop()
 
 from am_hub_core import AREAS_PLAN, normalizar_area_plan, opciones_area_plan
+from am_hub_idle_session import EXPIRED as IDLE_EXPIRED, LAST as IDLE_LAST, render as enforce_idle_session
 from pathlib import Path
 import os
 import time
@@ -3094,6 +3095,8 @@ def login():
             if user and str(user.get("password", "")).strip() == password_clean:
                 _establecer_usuario_en_sesion(username_clean, user)
                 st.session_state["auth_persistent"] = bool(mantener_sesion)
+                st.session_state[IDLE_LAST] = time.monotonic()
+                st.session_state.pop(IDLE_EXPIRED, None)
                 if mantener_sesion:
                     _guardar_cookie_sesion(username_clean, user)
                 else:
@@ -3119,6 +3122,7 @@ def logout_button():
             "menu",
             "auth_cookie_exp",
             "auth_persistent",
+            IDLE_LAST,
             "login_username",
             "login_password",
             "login_remember_me",
@@ -19705,7 +19709,9 @@ def main():
         return
     ensure_data_dir()
     seed_data()
-    restaurar_sesion_persistente()
+    enforce_idle_session(st.session_state)
+    if not st.session_state.get(IDLE_EXPIRED):
+        restaurar_sesion_persistente()
 
     if "logged_in" not in st.session_state:
         st.session_state["logged_in"] = False
@@ -19714,6 +19720,9 @@ def main():
         st.session_state["auth"] = False
 
     if not st.session_state.get("logged_in", False) and not st.session_state.get("auth", False):
+        if st.session_state.get(IDLE_EXPIRED):
+            _borrar_cookies_sesion()
+            st.info("La sesión se cerró por inactividad. Volvé a ingresar.")
         login()
         return
 

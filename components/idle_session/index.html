@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><title>Inactividad de sesión</title>
+<script>
+(() => {
+  const send = (type, data) => parent.postMessage({isStreamlitMessage: true, type, ...data}, location.origin);
+  let deadline = 0, lastEvent = 0, timer, installed = false, lastSent = -Infinity;
+  const signal = (kind, age = 0) => send("streamlit:setComponentValue",
+    {value: {kind, age, nonce: Math.random()}, dataType: "json"});
+  const check = () => {
+    clearTimeout(timer);
+    const now = performance.now();
+    if (now >= deadline) {
+      lastEvent = 0;
+      signal("expired");
+    } else if (lastEvent && (now - lastSent >= 15000 || deadline - now <= 20000)) {
+      const age = (now - lastEvent) / 1000;
+      lastEvent = 0;
+      lastSent = now;
+      if (age <= 60) signal("activity", age);
+      timer = setTimeout(check, Math.max(1, deadline - now));
+    } else {
+      const next = lastEvent ? Math.min(lastSent + 15000, deadline - 20000) - now : deadline - now;
+      timer = setTimeout(check, Math.max(1, next));
+    }
+  };
+  const record = e => {
+    if (!e.isTrusted || performance.now() >= deadline) return;
+    lastEvent = performance.now();
+    check();
+  };
+  // Replay no data about which fields or keys were used. The iframe is
+  // same-origin with the Streamlit app, even inside the Cloud wrapper.
+  window.addEventListener("message", e => {
+    if (e.source !== parent || e.origin !== location.origin || e.data?.type !== "streamlit:render") return;
+    deadline = performance.now() + e.data.args.remaining * 1000;
+    if (!installed) {
+      for (const type of ["pointerdown", "keydown", "wheel", "input"]) {
+        parent.document.addEventListener(type, record, {capture: true, passive: true});
+      }
+      window.addEventListener("pagehide", () => {
+        clearTimeout(timer);
+        for (const type of ["pointerdown", "keydown", "wheel", "input"]) {
+          parent.document.removeEventListener(type, record, true);
+        }
+      }, {once: true});
+      installed = true;
+    }
+    check();
+  });
+  send("streamlit:componentReady", {apiVersion: 1});
+  send("streamlit:setFrameHeight", {height: 1});
+})();
+</script></html>

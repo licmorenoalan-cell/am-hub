@@ -115,7 +115,11 @@ def main():
             db.dispose()
         url = f"http://127.0.0.1:{port}"
         with (folder/"server.log").open("w+") as logs:
-            server = subprocess.Popen([sys.executable, "-m", "streamlit", "run", "app.py",
+            launcher = ["-m", "streamlit"]
+            if "--idle-session" in sys.argv:
+                launcher = ["-c", "from streamlit.web.cli import main; import am_hub_idle_session as idle; "
+                            "idle.IDLE_SECONDS=6; main()"]
+            server = subprocess.Popen([sys.executable, *launcher, "run", "app.py",
                                        "--server.address=127.0.0.1", "--server.port="+port,
                                        "--server.headless=true"], cwd=ROOT, env=env, stdout=logs, stderr=logs)
             try:
@@ -196,6 +200,22 @@ def main():
                     def week_for(page, day):
                         lo, hi = next((lo, hi) for lo, hi in weeks_in_month(day.replace(day=1)) if lo <= day <= hi)
                         week(page, f"{lo:%d/%m} al {hi:%d/%m}")
+                    if "--idle-session" in sys.argv:
+                        admin = sign_in("editorial-admin", 1440)
+                        logout = admin.get_by_role("button", name="Cerrar sesión", exact=True)
+                        expect(logout).to_be_visible()
+                        monitor = admin.frame_locator('iframe[title*="am_hub_idle_activity"]')
+                        expect(monitor.locator("title")).to_be_attached()
+                        time.sleep(3.4)
+                        admin.keyboard.press("ArrowLeft")  # trusted input, no widget submit
+                        time.sleep(3.4)
+                        expect(logout).to_be_visible(timeout=1000)
+                        expect(admin.get_by_text("La sesión se cerró por inactividad.", exact=False)).to_be_visible(
+                            timeout=12000)
+                        expect(admin.get_by_label("Usuario")).to_be_visible()
+                        browser.close()
+                        print("OK: app.py en Chrome: actividad real extiende; inactividad vuelve al ingreso.")
+                        return
                     if "--report-month" in sys.argv:
                         def select_report_month(page, value):
                             label = month_label(value)
