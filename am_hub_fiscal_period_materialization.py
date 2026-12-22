@@ -28,6 +28,34 @@ class VoucherCopy:
     kind: str
 
 
+@dataclass(frozen=True)
+class ExistingNotice:
+    key: Obligation
+    voucher_reference: str
+    pdf_sha256: str
+    folder: str
+
+
+def reconcile_notice_fixture(candidate, day, voucher_pdf, notices=()):
+    """Compare an existing draft/sent row to exact fixture bytes; never create."""
+    if not candidate.key.holder.startswith("DEMO-") or not voucher_pdf.startswith(b"%PDF-DEMO"):
+        raise ValueError("Solo se admite conciliación ficticia.")
+    result = decision(candidate, day)
+    ref = result["referencia_vep"]
+    targets = [n for n in notices if n.key == candidate.key and n.voucher_reference == ref and ref]
+    state = "Aviso no localizado"
+    if targets:
+        if len(targets) != 1 or targets[0].pdf_sha256 != sha256(voucher_pdf).hexdigest():
+            state = "Revisión humana: el aviso o el PDF no coinciden"
+        elif targets[0].folder in {"draft","sent"}:
+            state = "Borrador existente verificado en prueba" if targets[0].folder == "draft" else "Aviso enviado verificado en prueba"
+        else:
+            state = "Revisión humana: carpeta no verificada"
+    return dict(vep=result["estado"], aviso=state,
+                pago="Acreditado en prueba" if result["estado"] == "Pago acreditado" else "No verificado",
+                crear_borrador=False, emitir_vep=False, enviar=False)
+
+
 def voucher_preview(candidate, day, copies=()):
     """Read-only handoff. A missing QR is never evidence of an absent VEP."""
     if not candidate.key.holder.startswith("DEMO-"):

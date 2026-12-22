@@ -5,11 +5,13 @@ from datetime import date
 from decimal import Decimal
 from dataclasses import replace
 import json
+from hashlib import sha256
 import subprocess
 import sys
 
 from am_hub_fiscal_period_materialization import (reconcile_period, materialize_fixture, preview_monthly_fixtures,
-                                                  voucher_preview, VoucherCopy)
+                                                  voucher_preview, VoucherCopy, ExistingNotice,
+                                                  reconcile_notice_fixture)
 from am_hub_fiscal_pilot import Candidate, Obligation, Proof
 from am_hub_tax_calendar import encode_metadata, load_calendar, metadata
 
@@ -162,3 +164,21 @@ def test_two_periods_across_fresh_processes_recover_qr_without_reissue(tmp_path)
     assert b["seguimiento"]["estado_vep"] == a["seguimiento"]["estado_vep"]
     assert b["seguimiento"]["borrador"] == "Listo para revisión ficticia"
     assert not resumed["veps_emitidos"] and not resumed["borradores_zoho"] and not resumed["envios"]
+
+
+def test_pending_archived_document_and_matching_sent_notice_are_not_payment():
+    day, expiry = date(2026,12,23), date(2027,1,18)
+    key = Obligation("DEMO-ARCHIVO","MONOTRIBUTO","NACIONAL","2026-12")
+    recorded = Proof(key,"vep","DEMO-ARCHIVO-VEP",Decimal("57"),day,expiry,
+                     network="Banelco",status="recorded")
+    case = Candidate(key,date(2026,12,21),Decimal("57"),(recorded,),network="Banelco")
+    pdf = b"%PDF-DEMO aviso Banelco pendiente"
+    sent = ExistingNotice(key,recorded.ref,sha256(pdf).hexdigest(),"sent")
+    assert reconcile_notice_fixture(case,day,pdf,(sent,)) == {
+        "vep":"VEP existente · pago por verificar","aviso":"Aviso enviado verificado en prueba",
+        "pago":"No verificado","crear_borrador":False,"emitir_vep":False,"enviar":False}
+    draft = replace(sent,folder="draft")
+    assert reconcile_notice_fixture(case,day,pdf,(draft,))["aviso"] == "Borrador existente verificado en prueba"
+    assert reconcile_notice_fixture(case,day,pdf,(replace(sent,key=replace(key,period="2026-11")),))["aviso"] == "Aviso no localizado"
+    assert "no coinciden" in reconcile_notice_fixture(case,day,pdf+b" alterado",(sent,))["aviso"]
+    assert "no coinciden" in reconcile_notice_fixture(case,day,pdf,(draft,sent))["aviso"]
