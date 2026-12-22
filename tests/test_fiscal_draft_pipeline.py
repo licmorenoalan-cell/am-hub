@@ -12,6 +12,22 @@ from am_hub_fiscal_dispatch import ART, Queue
 from datetime import datetime, timedelta
 
 
+class Download:
+    status_code=200
+
+    def __init__(self, payload):
+        self.payload=payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self,*_):
+        pass
+
+    def iter_content(self,chunk_size):
+        yield self.payload
+
+
 def test_integrated_card_scheduler_and_no_restart_duplicate():
     from am_hub_fiscal_draft_pipeline import sandbox_preview
     result=sandbox_preview()
@@ -36,7 +52,9 @@ def setup(tmp_path):
         Response({"data":[dict(folderType="Drafts",folderId="33")]}),
         Response({"data":dict(folderId="33",messageId="456",subject=notice_subject(normalized),
                               toAddress=scope.email,fromAddress=config.from_address)}),
-        Response({"data":{"attachments":[dict(attachmentName=f"{k.upper()} IVA {scope.period}.pdf") for k in documents]}}),
+        Response({"data":{"attachments":[dict(attachmentName=f"{k.upper()} IVA {scope.period}.pdf",attachmentId=str(i))
+                                         for i,k in enumerate(documents,1)]}}),
+        *[Download(v) for v in documents.values()],
         Response({"data":{"content":body_html(normalized)}}),
     ]
     create=[Response({"access_token":"demo"}),Response({"data":[dict(name="Contable",content="Depto. Contable")]}),
@@ -51,6 +69,17 @@ def test_existing_is_read_only_and_never_recreated(setup):
     for i in range(2):
         assert run(*args,ZohoDraftClient(config,s),day,existing_id="456").startswith("Borrador verificado")
     assert all(method=="GET" or url.endswith("/oauth/v2/token") for (method,url),_ in s.calls)
+
+
+def test_corrupt_pdf_readback_blocks_and_retry_only_reads(setup):
+    args, config, day, create, read=setup
+    corrupted=read.copy()
+    corrupted[4]=Download(b"bad")
+    s=Session(create+corrupted[:5]+read)
+    box=ZohoDraftClient(config,s)
+    assert run(*args,box,day,allow_submit=True,absence_reviewed=True).startswith("Revisión humana")
+    assert run(*args,box,day,allow_submit=True,absence_reviewed=True).startswith("Borrador verificado")
+    assert sum(m=="POST" and u.endswith("/messages") for (m,u),_ in s.calls)==1
 
 
 def test_create_then_verify_and_retry_without_second_draft_post(setup):

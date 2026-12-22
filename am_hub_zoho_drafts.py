@@ -87,6 +87,13 @@ class ZohoDraftClient:
         if (not isinstance(values,list) or not all(isinstance(v,dict) for v in values)
                 or Counter(str(v.get('attachmentName')) for v in values)!=Counter(n for n,_ in expected)):
             raise ZohoDraftError('Los adjuntos del borrador no coinciden.')
+        expected_bytes=dict(expected)
+        for attachment in values:
+            ident=str(attachment.get('attachmentId'))
+            if not re.fullmatch(r'\d+',ident):
+                raise ZohoDraftError('Zoho no devolvió un identificador de adjunto verificable.')
+            self._verify_attachment(path+'/attachments/'+ident,headers,
+                                    expected_bytes[attachment['attachmentName']])
         body=self._request('GET',path+'/content',headers=headers).get('data')
         def visible(value):
             return ' '.join(unescape(re.sub(r'<[^>]*>', ' ', value)).split())
@@ -94,6 +101,26 @@ class ZohoDraftClient:
                 or visible(body_html(fields)) not in visible(body['content'])):
             raise ZohoDraftError('No se confirmó el contenido del borrador.')
         return {'message_id':str(message_id),'attachments':len(values)}
+
+    def _verify_attachment(self,url,headers,expected):
+        """Compare the raw stream within the approved byte budget; never save it."""
+        from hashlib import sha256
+        digest=sha256()
+        size=0
+        try:
+            with self.session.request('GET',url,timeout=(10,30),allow_redirects=False,
+                                      headers={**headers,'Accept':'application/octet-stream'},stream=True) as response:
+                if response.status_code!=200:
+                    raise ValueError
+                for chunk in response.iter_content(chunk_size=65536):
+                    size+=len(chunk)
+                    if size>len(expected):
+                        raise ValueError
+                    digest.update(chunk)
+            if size!=len(expected) or digest.digest()!=sha256(expected).digest():
+                raise ValueError
+        except Exception:
+            raise ZohoDraftError('No coincide el contenido descargado del adjunto; no recrear el borrador.') from None
 
     def create_draft(self,fields,attachments):
         from am_hub_payment_notice import notice_items,notice_subject,named_attachments,body_html,MAX_BYTES,calendar_attachments

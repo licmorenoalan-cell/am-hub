@@ -1,0 +1,10 @@
+[Unit]
+Description=Run AM Hub read-only fiscal preflight at 08:00 Argentina
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 America/Argentina/Buenos_Aires
+Persistent=false
+Unit=amhub-fiscal-preflight.service
+
+[Install]
+WantedBy=timers.target
