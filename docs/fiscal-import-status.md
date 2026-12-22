@@ -11,6 +11,16 @@ Se distinguen DDJJ/acuse, constancia de cuota o anticipo y pago imputado.
 El buzón ficticio y sus VEP simulados no prueban que el organismo emita un
 VEP para toda ruta, en particular ARBA o AGIP.
 
+La reconciliación local de períodos no espera a que alguien cierre el mes
+previo. Con alcance, serie y período explícitos y una única fecha oficial,
+propone una ocurrencia nueva por cuenta/régimen/jurisdicción/período. Una
+recategorización no cuenta como cuota mensual. Si el período ya existe,
+incluso como tarjeta cerrada o ad hoc, no lo recrea. El diario aislado
+deduplica las corridas y una diferencia de fecha o expediente exige
+revisión. La nueva tarjeta empieza sin acuse, VEP, QR, borrador, envío,
+pago ni checklist heredado. Enviar un QR del período anterior no prueba
+imputación ni modifica ese período. No está conectado a Tareas de producción.
+
 Para fechas nuevas, usar el período fiscal, régimen y terminación exactos:
 [Agenda ARCA](https://arca.gob.ar/vencimientos/),
 [SIFERE 2027, RG CA 14/2026](https://www.ca.gob.ar/resoluciones/resoluciones/gr/2026/2026-14.pdf#page=3),
