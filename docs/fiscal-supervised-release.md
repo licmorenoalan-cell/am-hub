@@ -103,6 +103,15 @@ a payment, writes AM Hub, or repeats a declaration.
   A partial imputation may coexist with outstanding debt. A zero balance,
   credit or VEP does not set payment. Do not call this an unattended check.
 
+- A provider receipt already downloaded locally can be reviewed separately
+  with `--external-receipt <image.png>` and a private
+  `recibo-externo.json` containing the expected existing-VEP amount
+  and the transcribed provider, period, VEP reference, amount, date and
+  file SHA-256. A matching Mercado Pago PNG means external evidence
+  matches the VEP; do not reissue or authorize another notice. Only
+  an independent scoped CCMA observation can support fiscal imputation.
+  This is not OCR, an authenticity guarantee or a payment-provider API.
+
 ### Review-only agenda for approved pending cards
 
 `python -m scripts.fiscal_supervised_agenda --projection /private/agenda.json --at 2026-12-22T18:00:00-03:00`
