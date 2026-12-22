@@ -6,3 +6,13 @@ CREATE TABLE draft_claim (
     message_id text,
     CHECK ((state = 'created') = (message_id IS NOT NULL))
 );
+
+CREATE TABLE fixture_order (
+    obligation text PRIMARY KEY,
+    revision text NOT NULL,
+    agenda int NOT NULL CHECK (agenda > 0),
+    scheduled_at timestamptz NOT NULL,
+    valid_until timestamptz NOT NULL CHECK (valid_until > scheduled_at),
+    revoked boolean NOT NULL DEFAULT false,
+    payload jsonb NOT NULL
+);

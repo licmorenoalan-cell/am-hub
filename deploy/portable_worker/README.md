@@ -21,6 +21,13 @@ one POST and one durable `uncertain` claim with no message ID. Only the
 runner's synthetic containers/network/database are cleaned up. Test fixtures
 never share a journal with prod.
 
+The approved order and claim are now checked within the same PostgreSQL
+transaction and row lock; the approved payload is returned only after
+commit. The isolated runner also exercises rollback before transport
+and revocation blocking a later attempt. A POST already attempted cannot
+be undone by revocation; it remains pending reconciliation. This is
+fixture wiring, not a production database permission or migration.
+
 The default command prints `worker_disabled` without network access.
 `cloud-run-job.yaml.example` is a review-only manifest with missing
 project/identity/image, one task, parallelism one, zero task retries, 120 s

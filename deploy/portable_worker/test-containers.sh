@@ -54,6 +54,11 @@ worker() {
   docker run --name "$1" --network "$network" --read-only --cap-drop ALL \
     --security-opt no-new-privileges -e AMHUB_PORTABLE_FIXTURE=1 "$image" --lost-response-fixture
 }
+docker run --rm --network "$network" --read-only --cap-drop ALL \
+  --security-opt no-new-privileges -e AMHUB_PORTABLE_FIXTURE=1 "$image" --seed-fixture-order
+docker run --rm --network "$network" --read-only --cap-drop ALL \
+  --security-opt no-new-privileges -e AMHUB_PORTABLE_FIXTURE=1 "$image" --check-fixture-rollback
+[[ $(status) == 0 ]]
 worker "$run_id-one" >"$tmp/one.log" &
 first=$!
 for attempt in {1..30}; do
@@ -80,6 +85,8 @@ for attempt in {1..40}; do
   sleep 1
 done
 [[ $(worker "$run_id-restart") == draft_needs_manual_reconciliation ]]
+docker run --rm --network "$network" --read-only --cap-drop ALL \
+  --security-opt no-new-privileges -e AMHUB_PORTABLE_FIXTURE=1 "$image" --check-fixture-revocation
 [[ $(status) == 1 ]]
 [[ $(docker exec "$run_id-db" psql -U worker_fixture -d worker_fixture -tAq \
   -c "SELECT state || ':' || (message_id IS NULL)::text FROM draft_claim") == uncertain:true ]]

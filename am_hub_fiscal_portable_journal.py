@@ -1,19 +1,37 @@
 """Shared PostgreSQL claim for a fixture-only worker; no production connector."""
 import re
+from hashlib import sha256
+import json
 
 
 class DraftConflict(RuntimeError):
     pass
 
 
-def claim(connect, obligation, revision):
+def claim(connect, obligation, revision, *, authorized_at=None, agenda=None, after_insert=None):
     """Commit a pending claim before network I/O, even across containers."""
     with connect() as conn, conn.cursor() as cur:
+        payload = None
+        if authorized_at is not None:
+            # SELECT FOR UPDATE shares a lock with revocation/agenda update.
+            # The caller receives the approved bytes only after commit.
+            cur.execute(
+                "SELECT revision,agenda,scheduled_at,valid_until,revoked,payload "
+                "FROM fixture_order WHERE obligation=%s FOR UPDATE",(obligation,))
+            order = cur.fetchone()
+            if (not order or order[0]!=revision or order[1]!=agenda or order[4]
+                    or not order[2] <= authorized_at < order[3]):
+                raise DraftConflict("draft_order_not_authorized")
+            payload = order[5]
+            if sha256(json.dumps(payload,sort_keys=True,separators=(",",":")).encode()).hexdigest()!=revision:
+                raise DraftConflict("draft_order_content_mismatch")
         cur.execute(
             "INSERT INTO draft_claim(obligation, revision, state) VALUES (%s,%s,'pending') "
             "ON CONFLICT (obligation) DO NOTHING RETURNING obligation", (obligation, revision))
         if cur.fetchone():
-            return "create", None
+            if after_insert:
+                after_insert()
+            return "create", payload
         cur.execute("SELECT revision,state,message_id FROM draft_claim WHERE obligation=%s", (obligation,))
         existing = cur.fetchone()
         if not existing or existing[0] != revision:
@@ -34,13 +52,13 @@ def finish(connect, obligation, revision, state, message_id=None):
             raise DraftConflict("draft_claim_changed")
 
 
-def execute(connect, obligation, revision, save, verify):
-    state, message_id = claim(connect, obligation, revision)
+def execute(connect, obligation, revision, save, verify, *, authorized_at=None, agenda=None):
+    state, message_id = claim(connect, obligation, revision,authorized_at=authorized_at,agenda=agenda)
     if state in {"pending","uncertain"}:
         return "draft_needs_manual_reconciliation"
     if state == "create":
         try:
-            message_id = save()
+            message_id = save(message_id) if authorized_at is not None else save()
             if not isinstance(message_id, str) or not re.fullmatch(r"[0-9]{1,24}", message_id):
                 raise ValueError("unverified_message_id")
         except Exception:
