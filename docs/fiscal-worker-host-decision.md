@@ -7,6 +7,10 @@ GitHub es público y tiene CI con PostgreSQL efímero. No se comprobó un host
 privado ya provisionado para AM Hub, ni plan/región/cupo de la organización
 Supabase. No se consultaron secretos, facturación privada ni registros de clientes.
 Las plantillas systemd existentes son de preflight y no acreditan un host activo.
+La cuenta Cloudflare propia existe según Alan; el sitio de Sites usa un
+despliegue administrado separado. No se verificó un plan Workers Paid ni
+recursos utilizables por AM Hub. La cuenta de Google Cloud revisada en el
+perfil de AM Consultora aún requiere alta y aceptación de términos.
 
 **Recomendación:** un job administrado aislado, sin entrada pública de
 producción, en infraestructura que AM Consultora apruebe. Ejemplo concreto:
@@ -22,6 +26,8 @@ persistencia productiva de idempotencia en el host elegido.
 | Opción | Continuidad | Costo y gestión | Seguridad/auditoría |
 | --- | --- | --- | --- |
 | Cloud Run Jobs privado | No depende de Mac ni Streamlit; ejecución bajo demanda, después programada | Puede quedar dentro de cuotas para piloto breve; no garantizar USD 0: requiere facturación y pueden cobrar cómputo, red, artefactos, agenda y persistencia | Identidad de ejecución y de agenda separadas; acceso puntual a secretos, job sin tráfico entrante, eventos y diario durables |
+| Cloudflare Workers + Queues + Durable Objects | Desatendido, apropiado para tareas de API cortas, no es un host Linux | Free limitado; Paid desde USD 5/mes más consumos. Puerto del orquestador y pruebas de CPU/adjuntos agregan trabajo | Secretos por Worker y ejecución sin ruta pública; cola con entrega repetible, estado transaccional separado; revisar residencia |
+| Cloudflare Containers | Ejecuta el mismo contenedor Linux a demanda si se valida compatibilidad | Requiere Workers Paid (desde USD 5/mes, cuotas y sobreconsumo de recursos de contenedor) | Alternativa si se desea un único proveedor ya usado; agrega Worker controlador y hay que resolver diario externo y secretos exclusivos. No equivale al despliegue de Sites |
 | Supabase en el proyecto productivo actual | No depende de la Mac, pero un proyecto Free puede pausarse y una función Edge tiene límites | Si ya es Pro, sería de menor alta inicial; Pro parte de USD 25/mes; plan real no comprobado | No recomendado: funciones reciben variables de acceso amplio por defecto, y la agenda con pg_net puede poner la clave descifrada en la cola. Un proyecto aislado reduce el riesgo, pero exige nueva integración, aislamiento y manejo de costo |
 | Mac dedicada con binario firmado | Automatizable solo con host despierto y Llavero accesible; tras reinicio hay que verificar el modelo de desbloqueo | Reutiliza hardware si se dedica; operación, energía y firma son adicionales | Solo el ejecutable firmado accede a las dos entradas; hoy no hay identidad válida en esta Mac. No abrir ACL a apps genéricas |
 | Streamlit Community Cloud / Actions del repo público | Streamlit hiberna; las agendas de GitHub pueden demorarse o desactivarse | Ya en uso, útiles para tablero y pruebas, no para esta operación fiscal continuada | Ningún secreto, PDF ni tarea productiva se pone en el repositorio o CI |
@@ -37,6 +43,62 @@ Fuentes primarias: [Streamlit: hibernación](https://docs.streamlit.io/deploy/st
 [Secret Manager](https://cloud.google.com/secret-manager/pricing)
 y [Cloud Scheduler](https://cloud.google.com/scheduler/pricing).
 
+## Por qué no portar hoy el orquestador a Workers
+
+- **Privacidad y secretos.** Es posible un consumidor sin `workers.dev`,
+  sin URLs de versión y sin rutas ni dominios; recibe eventos programados
+  o de cola, o invocación privada por binding. Los secretos cifrados
+  pertenecen al Worker/entorno dedicado, no al sitio ni a una variable
+  pública. Cualquier código desplegado a ese Worker podría acceder a sus
+  secretos: acotar identidad de despliegue, revisión, y ambientes. No
+  compartir llaves de Cloudflare ni el service_role de Supabase.
+  [Secrets](https://developers.cloudflare.com/workers/configuration/secrets/),
+  [Service bindings](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/),
+  [URLs de versión](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/).
+- **Obligaciones y auditoría.** Si se eligiera Workers, una cola enviaría
+  solo un ID opaco y revisión; nunca CUIT, documentos, correos ni credenciales.
+  Cada obligación tendría una clave estable y un único registro durable
+  transaccional (Durable Object SQLite *o* PostgreSQL, no dos diarios que
+  compitan). Reclamar antes del POST, relectura por ID si existe, revisión
+  humana si quedó incierto, y alerta por referencia a cola de fallas.
+  Queues entrega al menos una vez y en Free la retención es 24 h: no usar
+  la cola como fuente de verdad ni dejar que su retry repita un POST.
+  Revisar residencia antes de datos reales; límites de jurisdicción de
+  almacenamiento no abarcan toda la ejecución ni los logs.
+  [Entrega](https://developers.cloudflare.com/queues/reference/delivery-guarantees/),
+  [límites](https://developers.cloudflare.com/queues/platform/limits/),
+  [Durable Objects](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/),
+  [ubicación de Queues](https://developers.cloudflare.com/queues/configuration/data-location/).
+- **Free no es la base para un vencimiento.** Workers Free tiene 10 ms de
+  CPU por invocación (no confundir con espera de red), y Queues incluye
+  10.000 operaciones/día. Browser Run Free tiene 10 minutos de navegador/día
+  y tres sesiones concurrentes. En Paid Browser Run incluye 10 h/mes,
+  luego USD 0,09/h, y tiene cargo por concurrencia adicional. El job
+  nativo en Linux no necesita Browser Run para Zoho.
+  [Workers](https://developers.cloudflare.com/workers/platform/pricing/),
+  [Queues](https://developers.cloudflare.com/queues/platform/pricing/),
+  [Browser Run](https://developers.cloudflare.com/browser-run/pricing/).
+- **Compatibilidad.** El código actual usa Python CPython, archivos y
+  SQLite local, psycopg y Playwright que lanza Chromium. Python Workers
+  ejecuta Pyodide/Wasm, y Browser Run ofrece un Playwright adaptado;
+  no son sustitutos directos. Cambiar transporte, persistencia y navegador
+  para ese runtime duplicaría superficie de pruebas. Browser Run tampoco
+  habilita logins desatendidos ni sustituye consentimiento de los portales.
+  Cloudflare Containers sí ofrece un entorno Linux, pero requiere Paid
+  y un Worker controlador. Si se prefiere Cloudflare, reutilizar **el mismo
+  contenedor**, sin diseñar un orquestador paralelo ni activar Browser Run.
+  [Python Workers](https://developers.cloudflare.com/workers/languages/python/how-python-workers-work/),
+  [Playwright](https://developers.cloudflare.com/browser-run/playwright/),
+  [Containers y costos](https://developers.cloudflare.com/containers/platform/pricing/).
+
+**Camino elegido para presupuestar:** Cloud Run Jobs, sujeto a alta
+voluntaria de Google Cloud. Preparar un contenedor Linux portable y un
+solo diario, sin navegador ni Queue en el primer corte. Si Alan no desea
+habilitar Google Cloud, el fallback es probar ese mismo contenedor en
+Cloudflare Containers Paid, no abrir una segunda línea de orquestación.
+No aceptar términos, contratar, crear recursos ni pedir OAuth como parte de
+esta comparación.
+
 ## Autorizaciones y secuencia mínima
 
 1. Confirmar **proyecto, región y tope de gasto** del host privado, y autorizar
@@ -44,6 +106,12 @@ y [Cloud Scheduler](https://cloud.google.com/scheduler/pricing).
    No activar facturación ni crear recursos antes de esa decisión. El costo
    incremental se verifica en ese proyecto: los tramos gratuitos se comparten
    por cuenta y una alerta presupuestaria no es un freno automático.
+   Referencia para presupuestar, no pronóstico: 30 ejecuciones al mes de
+   dos minutos, con 1 vCPU y 512 MiB, consumen 3.600 vCPU-segundos y
+   1.800 GiB-segundos del job antes de revisar cuotas, red, imágenes y
+   diario. El primer ensayo es manual, sin Cloud Scheduler. Si se evalúa
+   Cloudflare Containers, USD 5 mensuales es el mínimo de cuenta de
+   Workers Paid; Browser Run y Queues no son requisitos del primer corte.
 2. Preparar una revisión fija del job, con arranque apagado e identidad sin
    roles genéricos. Crear por separado la identidad del invocador; en staging
    todavía no necesita un timer. En producción eventual, podrá ejecutar
