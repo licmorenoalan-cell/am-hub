@@ -97,6 +97,15 @@ def main():
             ("SOLO-FIXTURE-IVA-APERTURA.csv", csv, iva_manifest),
             ("SOLO-FIXTURE-IVA-RETENCIONES.csv", ret, ret_manifest),
         ]
+        from am_hub_fiscal_import_review import review
+        audited=[]
+        for route, (record, expected) in zip(("cm03","iva_apertura","iva_retenciones"),
+                                             (cm,iva,demo_retenciones())):
+            contents, _, statuses=review(route,record,expected)
+            if contents != artifacts[len(audited)][1]:
+                raise ValueError("El generador y el expediente no coinciden.")
+            audited.append(dict(ruta=route,**statuses))
+        report["estado_importacion"]=audited
         for name, payload, _ in artifacts:
             path = args.work_dir / name
             try:
