@@ -171,7 +171,7 @@ class Editorial:
         for ident, revision, doc in self._list("piece"):
             versions = doc["versions"]
             if self.access.role == "cliente":
-                versions = [{k: value for k, value in v.items() if k != "internal_review"}
+                versions = [{k: value for k, value in v.items() if k not in ("internal_review", "portal_approval_version")}
                             for v in versions if v.get("shared")]
                 if not versions:
                     continue

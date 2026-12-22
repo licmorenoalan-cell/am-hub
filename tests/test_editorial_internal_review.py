@@ -166,3 +166,35 @@ def test_ui_roles_have_only_the_expected_actions(role, phase, wanted, absent):
     assert not button(app, absent)
     if role == "jaz":
         assert not any("Briefing confidencial" in m.value for m in app.markdown)
+
+
+@pytest.mark.parametrize("approved", [False, True])
+def test_client_calendar_and_detail_keep_exact_public_presentation(approved):
+    """Compare the actual client board and detail, new pilot vs legacy, after sharing."""
+    from streamlit import cache_resource
+    cache_resource.clear()
+    with_policy = (
+        "request(l,piece,2)\n"
+        "    from am_hub_editorial_internal_review import decide\n"
+        "    decide(a,piece,3,approve=True,note='NOTA PRIVADA')\n"
+        "    a.transition([(piece,4)],'Enviado')"
+    )
+    legacy = (
+        "for r in repos: del r.internal_review_policy\n"
+        "    a.transition([(piece,2)],'Enviado')"
+    )
+    def visible(share):
+        finish = "\n    " + share
+        if approved:
+            finish += "\n    z.transition([(piece,z.pieces()[0]['revision'])],'Aprobado')"
+        ui = UI.replace("    set_brief(a, piece, 1, 'Briefing confidencial')",
+                        "    set_brief(a, piece, 1, 'Briefing confidencial')" + finish)
+        ui = ui.replace("'test_role','lali'", "'test_role','jaz'")
+        ui = ui.replace("for p in r.pieces():", "from am_hub_editorial_workspace_requests import board_piece_html\nfor p in r.pieces():\n    st.markdown(board_piece_html(p)[0], unsafe_allow_html=True)")
+        app = AppTest.from_string(ui).run(timeout=15)
+        assert not app.exception
+        visible_copy = [m.value for m in app.markdown if "am-board-card" in m.value or "Texto" in m.value]
+        assert any(("Autorizado" if approved else "Listo para autorizar") in t for t in visible_copy)
+        assert not any("NOTA PRIVADA" in m.value or "Briefing confidencial" in m.value for m in app.markdown)
+        return visible_copy, [b.label for b in app.button]
+    assert visible(with_policy) == visible(legacy)
