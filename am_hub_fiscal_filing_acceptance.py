@@ -98,6 +98,8 @@ def preview(day):
         else:
             outcome = {}
         row = dry_run((checked,), day)["obligaciones"][0]
+        detail["pago"] = ("Acreditado por constancia separada" if row["estado"] == "Pago acreditado" else
+                          "Por verificar" if detail["acuse"] else "No evaluado")
         rows.append(dict(row, **outcome, preparacion=detail))
     return dict(modo="ENSAYO_DDJJ_SINTÉTICO", fecha_corte=day, obligaciones=rows, escrituras=0)
 

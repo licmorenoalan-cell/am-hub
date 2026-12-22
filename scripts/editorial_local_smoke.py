@@ -243,6 +243,9 @@ def main():
                         assert len(ddjj["obligaciones"]) == 11 and ddjj["escrituras"] == 0
                         assert sum(r["preparacion"]["presentacion"].startswith("DDJJ presentada")
                                    for r in ddjj["obligaciones"]) == 4
+                        assert sum(r["preparacion"]["pago"] == "Por verificar" for r in ddjj["obligaciones"]) == 4
+                        assert any(r["preparacion"]["presentacion"] == "Presentación no acreditada" and
+                                   r["preparacion"]["pago"] == "No evaluado" for r in ddjj["obligaciones"])
                         client = sign_in("editorial-a", 390)
                         expect(client.get_by_text("Piloto fiscal · simulación", exact=True)).to_have_count(0)
                         browser.close()
