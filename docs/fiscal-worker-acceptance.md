@@ -3,13 +3,30 @@
 ## Worker
 
 El ensayo documental `python -m pytest -q tests/test_fiscal_orchestration_fixture.py`
-recorre IVA y CCMA de Monotributo con expedientes sintéticos. Usa la cola y
+recorre las siete rutas con expedientes sintéticos. Usa la cola y
 diario locales, con checkpoints separados de cálculo, documento, acuse,
 VEP y borrador; CCMA no exige una DDJJ. Cuando se pierde la respuesta de
 guardado, solo concilia por un ID confirmado y no intenta otro POST. No
 infiere el pago del VEP. Para pasar a un ensayo real, validar fuentes y
 vigencia con el lector autorizado; confirmar aparte el permiso de borrador
 y relectura de adjuntos en Zoho. No conecta portales ni instala un timer.
+
+| Ruta | Prueba local | Falta para una integración real |
+| --- | --- | --- |
+| IVA | Papel de trabajo, DDJJ/acuse, VEP y borrador; subconjuntos de archivos F.2051 ensayados por separado | Lector Portal IVA autorizado y conciliación de saldo/VEP vigente. |
+| ARBA local | DDJJ/acuse, VEP y borrador; ZIP R/P validado por separado | Cotejo de aceptación de un ZIP exacto y lector de DDJJ Web. |
+| AGIP local | DDJJ/acuse, VEP y borrador | Esquema vigente de e-SICOL, caso aceptado y lector autorizado. |
+| Convenio CM03 | DDJJ/acuse, VEP y borrador; XML de actividades validado por separado | Aceptación del XML y lector SIFERE por jurisdicción. |
+| Monotributo | Conciliación de tres componentes, CCMA y VEP, sin inventar DDJJ | Lector CCMA, período exacto e imputaciones. |
+| Autónomos | Cargo, constancia y VEP, sin DDJJ | Consulta vigente de CCMA e imputaciones. |
+| Anticipos | Cargo, constancia y VEP, sin DDJJ | Consulta del anticipo exacto en Cuentas Tributarias e imputaciones. |
+
+En las siete rutas se ensayan saldo a pagar, ausencia de obligación a pagar,
+evidencia faltante y pago acreditado por constancia independiente. El saldo a
+favor se prueba como tal para DDJJ; no se infiere un crédito de CCMA o anticipos.
+Los borradores usan la tabla de cinco columnas y adjuntos por régimen. La
+prueba de reinicio usa el mismo buzón ficticio como sistema externo; no valida
+la API real de Zoho.
 
 Las plantillas Linux en deploy/systemd son solo para el preflight de inventario.
 No están instaladas. Validarlas con systemd-analyze verify en el host privado

@@ -9,7 +9,7 @@ import sqlite3
 from typing import Protocol
 
 from am_hub_fiscal_dispatch import ART, Queue
-from am_hub_fiscal_draft_pipeline import Evidence, FixtureMailbox, Scope
+from am_hub_fiscal_draft_pipeline import Evidence, FixtureMailbox, Scope, source_documents
 from am_hub_fiscal_filing_acceptance import FORMS, Receipt
 from am_hub_fiscal_pilot import Candidate, Obligation, Proof
 from am_hub_fiscal_route_acceptance import CONTRACTS, examine
@@ -24,6 +24,7 @@ class Record:
     documents: dict
     receipt: Receipt = None
     voucher: Proof = None
+    payment: Proof = None
 
 
 class Documents(Protocol):
@@ -55,7 +56,7 @@ def run_fixture(queue: Queue, source: Documents, key: Obligation, mailbox, sched
     route = key.tax,key.jurisdiction
     if (type(source) is not FixtureDocuments or type(mailbox) is not FixtureMailbox
             or not key.holder.startswith("DEMO-")
-            or route not in {("IVA","NACIONAL"),("MONOTRIBUTO","NACIONAL")}
+            or route not in CONTRACTS
             or now.utcoffset() is None or scheduled.utcoffset() is None):
         raise ValueError("Solo prueba local y alcance ficticio explícito.")
     day = now.astimezone(ART).date()
@@ -68,27 +69,37 @@ def run_fixture(queue: Queue, source: Documents, key: Obligation, mailbox, sched
     if len(inputs) != len(record.inputs) or not all(isinstance(v,Decimal) and v.is_finite() and v>=0
                                                     for v in inputs.values()):
         raise ValueError("Insumos inválidos.")
-    if key.tax == "IVA":
-        if set(inputs) != {"debito","credito","deducciones"}:
-            raise ValueError("Falta papel de trabajo IVA de prueba.")
-        net = inputs["debito"]-inputs["credito"]-inputs["deducciones"]
+    needs_filing = route in FORMS
+    if needs_filing:
+        expected = {"debito","credito","deducciones"} if key.tax == "IVA" else {"impuesto","deducciones"}
+        if set(inputs) != expected:
+            raise ValueError("Falta papel de trabajo de prueba.")
+        net = (inputs["debito"]-inputs["credito"] if key.tax=="IVA" else inputs["impuesto"])-inputs["deducciones"]
         if (max(net,Decimal(0)),max(-net,Decimal(0))) != (candidate.balance,candidate.credit):
             raise ValueError("Saldo no conciliado con el papel de trabajo.")
-    else:
+    elif key.tax=="MONOTRIBUTO":
         _verify_mono_components(inputs, candidate.balance)
+    elif inputs != {"cargo":candidate.balance}:
+        raise ValueError("Cargo del período sin conciliar.")
     _checkpoint(queue,key,"calculo", {k:str(v) for k,v in inputs.items()})
-    required = {"ddjj","acuse"} if key.tax == "IVA" else {"constancia"}
+    scope = Scope(key.holder,"00000000019",key.period,"1","fixture@example.com",*route)
+    required = source_documents(scope)
     if not required <= set(docs):
         return {"estado":"Falta documentación", "pago":"No verificado"}
     _checkpoint(queue,key,"artefacto", {kind:sha256(docs[kind]).hexdigest() for kind in sorted(required)})
     grant = ReadGrant(Channel.VERIFIED_IMPORT, key, "fixture:"+CONTRACTS[route].source, day)
     status = examine(candidate, day, grants=(grant,),
                      receipts=(record.receipt,) if record.receipt else (),
-                     proofs=(record.voucher,) if record.voucher else ())
+                     proofs=tuple(p for p in (record.voucher,record.payment) if p is not None))
     filing = status["acuse"]
-    if key.tax == "IVA" and not filing.startswith("DDJJ presentada"):
+    if needs_filing and not filing.startswith("DDJJ presentada"):
         return {"estado":filing,"pago":"No verificado"}
     _checkpoint(queue,key,"acuse", {"estado":filing, "referencia":record.receipt.ref if record.receipt else None})
+    if status["resultado"] == "Pago acreditado":
+        _checkpoint(queue,key,"pago", {"estado":"Acreditado en fixture","referencia":record.payment.ref})
+        return {"estado":"Omitido: pago acreditado en fixture","pago":"Acreditado en fixture"}
+    if record.payment is not None:
+        return {"estado":status["resultado"],"pago":"No verificado"}
     payable = candidate.balance > 0
     if payable and (status["resultado"]!="VEP oficial reutilizable" or "vep" not in docs):
         return {"estado":"VEP no verificado","pago":"No verificado"}
@@ -97,7 +108,6 @@ def run_fixture(queue: Queue, source: Documents, key: Obligation, mailbox, sched
     voucher = record.voucher if payable else None
     _checkpoint(queue,key,"vep", {"referencia":voucher.ref,"expiracion":str(voucher.expires),
                                   "pdf":sha256(docs["vep"]).hexdigest()} if voucher else {"estado":"No aplica"})
-    scope = Scope(key.holder,"00000000019",key.period,"1","fixture@example.com",*route)
     money = lambda n: f"{n:.2f}".replace(".",",")
     def result():
         return "A pagar" if payable else "Saldo a favor" if candidate.credit else "Sin saldo"
