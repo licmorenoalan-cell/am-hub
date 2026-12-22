@@ -1,8 +1,14 @@
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 import sqlite3
+from datetime import date
+from decimal import Decimal
+from dataclasses import replace
+import json
 
-from am_hub_fiscal_period_materialization import reconcile_period, materialize_fixture
+from am_hub_fiscal_period_materialization import (reconcile_period, materialize_fixture, preview_monthly_fixtures,
+                                                  voucher_preview, VoucherCopy)
+from am_hub_fiscal_pilot import Candidate, Obligation, Proof
 from am_hub_tax_calendar import encode_metadata, load_calendar, metadata
 
 
@@ -75,3 +81,63 @@ def test_simultaneous_recovery_only_materializes_once(tmp_path):
     changed = deepcopy(target)
     changed["tarjeta"]["fecha_limite"] = "2026-12-22"
     assert materialize_fixture(tmp_path.resolve(),changed) == "revision_requerida"
+
+
+def test_vep_pdf_does_not_replace_qr_and_wrong_reference_is_ignored():
+    day, expiry = date(2026,12,21), date(2026,12,28)
+    key = Obligation("DEMO-A","MONOTRIBUTO","NACIONAL","2026-12")
+    voucher = Proof(key,"vep","DEMO-VEP",Decimal(20),day,expiry,network="ARCA",medium="QR",status="active")
+    candidate = Candidate(key,day,Decimal(20),(voucher,),network="ARCA",medium="QR")
+    pdf = VoucherCopy(key,voucher.ref,"pdf")
+    mismatch = VoucherCopy(key,"DEMO-DIFERENTE","qr_oficial")
+    wrong_month = VoucherCopy(replace(key,period="2026-11"),voucher.ref,"qr_oficial")
+    report = voucher_preview(candidate,day,(pdf,mismatch,wrong_month))
+    assert report["estado_vep"] == "VEP oficial reutilizable" and report["pdf"] == "Disponible"
+    assert report["qr"] == "Pendiente de recuperar" and report["borrador"] == "No preparado"
+    assert "mismo VEP" in report["proximo_paso"] and not report["reemitir_vep"]
+    assert report["vencimiento_legal"] == day and report["expiracion_vep"] == expiry
+    assert report["fecha_limite_para_aviso"] == day
+    complete = voucher_preview(candidate,day,(pdf,VoucherCopy(key,voucher.ref,"qr_oficial")))
+    assert complete["borrador"] == "Listo para revisión ficticia" and complete["pago_real"] == "No verificado"
+    expired_due = voucher_preview(replace(candidate,due=date(2026,12,20)),day,(pdf,))
+    assert expired_due["borrador"] == "No preparado" and not expired_due["reemitir_vep"]
+    earlier_expiry = voucher_preview(replace(candidate,due=date(2026,12,30)),day,(pdf,))
+    assert earlier_expiry["fecha_limite_para_aviso"] == expiry
+
+
+def test_existing_pilot_entrypoint_preview_opt_in_and_admin_only(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    def app(role):
+        return AppTest.from_string(f"""
+import streamlit as st
+from am_hub_fiscal_pilot_ui import render
+st.session_state.role = "{role}"
+render(st)
+""").run()
+
+    label = "Simular próxima cuota y seguimiento de VEP"
+    monkeypatch.delenv("AMHUB_FISCAL_PERIOD_PREVIEW",raising=False)
+    assert label not in [item.label for item in app("admin_general").checkbox]
+    monkeypatch.setenv("AMHUB_FISCAL_PERIOD_PREVIEW","1")
+    assert not app("contador").checkbox
+    preview = app("admin_general")
+    next(item for item in preview.checkbox if item.label == label).check().run()
+    assert not preview.exception and len(preview.dataframe[0].value) == 3
+    preview.selectbox[0].select(1).run()
+    missing = json.loads(preview.json[0].value)
+    assert missing["anterior"]["envio"] == "Enviado"
+    assert missing["seguimiento"]["qr"] == "Pendiente de recuperar"
+    assert missing["seguimiento"]["envio"] == "No realizado"
+
+
+def test_preview_ledger_replay_and_three_distinct_vouchers(tmp_path):
+    tmp_path.chmod(0o700)
+    report = preview_monthly_fixtures(tmp_path.resolve())
+    assert [r["primera_corrida"] for r in report["casos"]] == [
+        "materializado_en_prueba","materializado_en_prueba","periodo_existente"]
+    assert [r["segunda_corrida"] for r in report["casos"]] == [
+        "ya_materializado","ya_materializado","periodo_existente"]
+    assert [r["seguimiento"]["qr"] for r in report["casos"]] == [
+        "No aplica","Pendiente de recuperar","Disponible"]
+    assert all(report[k] == 0 for k in ("escrituras_am_hub","veps_emitidos","borradores_zoho","envios"))

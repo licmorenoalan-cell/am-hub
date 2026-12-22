@@ -21,6 +21,20 @@ revisión. La nueva tarjeta empieza sin acuse, VEP, QR, borrador, envío,
 pago ni checklist heredado. Enviar un QR del período anterior no prueba
 imputación ni modifica ese período. No está conectado a Tareas de producción.
 
+La vista previa se abre en **Liquidaciones → Piloto fiscal · simulación →
+Simular próxima cuota y seguimiento de VEP** solo con
+`AMHUB_FISCAL_PERIOD_PREVIEW=1` y rol de administración general. Por
+defecto no aparece, y los flujos manuales quedan intactos. Simula una
+segunda corrida contra su propio diario temporal; el inventario de
+producción no se lee ni se escribe. Los escenarios muestran Banelco
+sin QR y ARCA QR con y sin la imagen oficial verificada. Si el PDF
+del volante no trae el QR, el seguimiento exige recuperar el del
+mismo VEP en el detalle oficial; no solicita otra emisión. Las
+fechas de vencimiento legal y expiración se muestran por separado:
+una expiración posterior no modifica el vencimiento fiscal. Una
+entrega solo se considera lista para revisión ficticia, nunca
+correo enviado o pago acreditado. [Guía ARCA de detalle del VEP y QR](https://www.arca.gob.ar/guias/paso-a-paso/pagar-vep-cuenta-dni.pdf#page=2).
+
 Para fechas nuevas, usar el período fiscal, régimen y terminación exactos:
 [Agenda ARCA](https://arca.gob.ar/vencimientos/),
 [SIFERE 2027, RG CA 14/2026](https://www.ca.gob.ar/resoluciones/resoluciones/gr/2026/2026-14.pdf#page=3),

@@ -1,5 +1,8 @@
 """Offline recurrence reconciliation. Deliberately has no AM Hub write adapter."""
 from contextlib import closing
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
 from hashlib import sha256
 import json
 import os
@@ -9,12 +12,52 @@ import sqlite3
 
 from am_hub_fiscal_card_schedule import ROUTE, CLOSED
 from am_hub_fiscal_onboarding import validate_cuit
+from am_hub_fiscal_pilot import Candidate, Obligation, Proof, decision
 from am_hub_tax_calendar import encode_metadata, is_fiscal, load_calendar, metadata, resolve
 
 
 FIELDS = ("impuesto", "obligacion", "jurisdiccion")
 PERIOD = r"[0-9]{4}-(0[1-9]|1[0-2])"
 EMPTY_EVIDENCE = {"borrador": "No generado", "envio": "No verificado", "pago": "No verificado"}
+
+
+@dataclass(frozen=True)
+class VoucherCopy:
+    key: Obligation
+    reference: str
+    kind: str
+
+
+def voucher_preview(candidate, day, copies=()):
+    """Read-only handoff. A missing QR is never evidence of an absent VEP."""
+    if not candidate.key.holder.startswith("DEMO-"):
+        raise ValueError("La vista de volantes admite solo datos ficticios.")
+    status = decision(candidate, day)
+    ref, expiry = status["referencia_vep"], status["expiracion_volante"]
+    due = status["vencimiento_legal"]
+    relevant = {copy.kind for copy in copies if copy.key == candidate.key and copy.reference == ref and ref}
+    has_pdf, has_qr = "pdf" in relevant, "qr_oficial" in relevant
+    deadline = min(due, expiry) if due and expiry else None
+    ready = False
+    if status["estado"] != "VEP oficial reutilizable":
+        next_step = "Conciliar saldo, vigencia y estado del volante."
+    elif not deadline or day > due or day >= expiry:
+        next_step = "Revisar vencimiento legal o expiración antes de preparar un aviso."
+    elif candidate.medium == "QR" and not has_qr:
+        next_step = "Recuperar el QR oficial del mismo VEP en su detalle; no generar otro."
+    elif not has_pdf:
+        next_step = "Recuperar el comprobante del mismo VEP; no generar otro."
+    else:
+        next_step = "Documentación disponible para revisar un borrador ficticio; no se creó."
+        ready = True
+    return dict(estado_vep=status["estado"], red=candidate.network, modalidad=candidate.medium,
+                vencimiento_legal=due, expiracion_vep=expiry, fecha_limite_para_aviso=deadline,
+                pdf="Disponible" if has_pdf else "No verificado",
+                qr=("Disponible" if has_qr else "Pendiente de recuperar") if candidate.medium == "QR" else "No aplica",
+                proximo_paso=next_step, reemitir_vep=False,
+                borrador="Listo para revisión ficticia" if ready else "No preparado",
+                envio="No realizado", pago_simulado=status["estado"] if status["estado"] == "Pago acreditado" else "No verificado",
+                pago_real="No verificado")
 
 
 def reconcile_period(*, account, profile, series, route, target, inventory, calendar=None):
@@ -98,3 +141,43 @@ def materialize_fixture(directory, result):
             return "ya_materializado" if previous == (serialized,) else "revision_requerida"
         conn.execute("INSERT INTO period_fixture VALUES (?,?)", (result["clave"],serialized))
         return "materializado_en_prueba"
+
+
+def preview_monthly_fixtures(directory, *, catalog=None, day=date(2026,12,21)):
+    """Exercise real card shape, not real cards, without a storage connector."""
+    route, period, series = ("MONOTRIBUTO","MENSUAL","NACIONAL"), "2026-12", "DEMO-MENSUAL"
+    calendar = load_calendar() if catalog is None else catalog
+    for_meta = dict(zip(FIELDS, route))
+    output = []
+    for number, seed in enumerate(("DEMO-A","DEMO-B","DEMO-C"), 1):
+        account = {"id":seed,"cliente":seed,"estado":"Activo"}
+        profile = {"id":seed+"-FICHA","cliente":seed,"cuit":"00000000019"}
+        previous = {"borrador":"Listo" if number == 1 else "No verificado",
+                    "envio":"Enviado" if number == 2 else "No verificado","pago":"No verificado"}
+        def card(month):
+            return dict(cliente=seed,serie_id=series,recurrente="Sí",estado="Pendiente",
+                        id_externo=encode_metadata(dict(for_meta,periodo=month)))
+        inventory = [dict(card("2026-11"),evidencias=previous),
+                     card("2026-H2") | {"id_externo":encode_metadata(dict(
+                         for_meta,obligacion="RECATEGORIZACION",periodo="2026-H2"))}]
+        if number == 3:
+            inventory.append(card(period))
+        result = reconcile_period(account=account,profile=profile,series=series,route=route,
+                                   target=period,inventory=inventory,calendar=calendar)
+        first = materialize_fixture(directory,result)
+        replay = materialize_fixture(directory,result)
+        due = resolve({"id_externo":encode_metadata(dict(for_meta,periodo=period,terminacion=9))},calendar=calendar)
+        legal = date.fromisoformat(due["fecha"]) if due["contexto"]["estado"] == "verificado" else None
+        key = Obligation(seed,route[0],route[2],period)
+        network, medium = ("Banelco","") if number == 1 else ("ARCA","QR")
+        expiry = date(2026,12,23 + number)
+        voucher = Proof(key,"vep",f"DEMO-VEP-{number}",Decimal("42"),day,expiry,
+                        network=network,medium=medium,status="active")
+        copies = [VoucherCopy(key,voucher.ref,"pdf")]
+        if number == 3:
+            copies.append(VoucherCopy(key,voucher.ref,"qr_oficial"))
+        candidate = Candidate(key,legal,Decimal("42"),(voucher,),network=network,medium=medium)
+        output.append(dict(caso=seed,periodo=period,anterior=previous,plan=result["estado"],
+                           primera_corrida=first,segunda_corrida=replay,
+                           tarjeta_nueva=result.get("tarjeta"), seguimiento=voucher_preview(candidate,day,copies)))
+    return dict(modo="SOLO_FIXTURES", casos=output, escrituras_am_hub=0, veps_emitidos=0, borradores_zoho=0, envios=0)

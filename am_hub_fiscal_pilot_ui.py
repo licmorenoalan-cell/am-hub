@@ -1,5 +1,6 @@
 """Administrator-only report using built-in synthetic cases."""
 import json
+import os
 
 from am_hub_fiscal_pilot import DEMO_DAY, demo_cases, dry_run
 
@@ -12,6 +13,29 @@ def render(st):
         return
     st.subheader(LABEL)
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
+    if os.getenv("AMHUB_FISCAL_PERIOD_PREVIEW") == "1" and st.checkbox("Simular próxima cuota y seguimiento de VEP"):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from am_hub_fiscal_period_materialization import preview_monthly_fixtures
+
+        st.caption("La prueba usa tres cuentas ficticias y un diario temporal. No carga tarjetas ni documentos reales.")
+        with TemporaryDirectory(prefix="amhub-period-fixture-") as tmp:
+            report = preview_monthly_fixtures(Path(tmp).resolve())
+        rows = report["casos"]
+        st.dataframe([{
+            "Caso": row["caso"], "Período": row["periodo"], "Tarjeta": row["plan"],
+            "Segunda corrida": row["segunda_corrida"], "VEP": row["seguimiento"]["estado_vep"],
+            "Vencimiento legal": row["seguimiento"]["vencimiento_legal"],
+            "Expiración VEP": row["seguimiento"]["expiracion_vep"],
+            "QR": row["seguimiento"]["qr"], "Borrador ficticio": row["seguimiento"]["borrador"],
+        } for row in rows], hide_index=True)
+        selected = st.selectbox("Ver evidencia anterior y siguiente paso", range(len(rows)),
+                                format_func=lambda i: rows[i]["caso"])
+        row = rows[selected]
+        st.info(row["seguimiento"]["proximo_paso"])
+        st.json({**row, "seguimiento": {k: str(v) if hasattr(v,"isoformat") else v
+                                       for k,v in row["seguimiento"].items()}})
+        return
     if st.button("Ensayar pausa y reanudación del navegador"):
         from os import getenv
         from am_hub_fiscal_browser_worker import fixture_smoke
