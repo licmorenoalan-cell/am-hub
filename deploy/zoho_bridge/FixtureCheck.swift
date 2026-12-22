@@ -86,6 +86,31 @@ import CryptoKit
         catch DraftFailure.approval {}
 
         let job = try grant(original)
+        let one = SingleDraftScope(obligation:job.obligation, revision:job.revision,
+                                   recipient:job.recipient, contentSeal:job.contentSeal)
+        try one.require(job)
+        var expiredLater = original
+        expiredLater["expiresAt"] = job.expiresAt + 1
+        try one.require(grant(expiredLater))
+        for (field, value) in [
+            ("purpose", "am-hub-ccma-supervised-read-v1"),
+            ("recipient", "other@example.com"),
+            ("obligation", String(repeating:"c",count:64)),
+            ("revision", String(repeating:"d",count:64)),
+            ("html", "<p>Other content</p>"),
+        ] {
+            var different = original
+            different[field] = value
+            do { try one.require(grant(different)); fatalError("other signed scope accepted") }
+            catch DraftFailure.approval {}
+        }
+        let otherPDF = Data("%PDF-other".utf8)
+        var differentPDF = original
+        differentPDF["pdfs"] = [["name":"test.pdf", "bytes":otherPDF.base64EncodedString(),
+                                 "sha256":SHA256.hash(data:otherPDF).map { String(format:"%02x",$0) }.joined()]]
+        do { try one.require(grant(differentPDF)); fatalError("other signed PDF accepted") }
+        catch DraftFailure.approval {}
+        print("8 exact-scope candidate cases passed")
         let pinned = try payload(original)
         func approval(revoked: Bool = false, expires: Date? = nil) -> DraftApproval {
             DraftApproval(obligation:job.obligation,revision:job.revision,payloadHash:SHA256.hash(data:pinned),

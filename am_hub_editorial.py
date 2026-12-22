@@ -165,11 +165,14 @@ class Editorial:
                     at=now().isoformat(timespec="minutes"))
 
     def pieces(self):
+        from am_hub_editorial_internal_review import CHANGES, READY, REQUESTED, can_edit_piece, policy_for
         result = []
+        internal_visible = self.access.role == "staff" and can_edit_piece(self)
         for ident, revision, doc in self._list("piece"):
             versions = doc["versions"]
             if self.access.role == "cliente":
-                versions = [v for v in versions if v.get("shared")]
+                versions = [{k: value for k, value in v.items() if k not in ("internal_review", "portal_approval_version")}
+                            for v in versions if v.get("shared")]
                 if not versions:
                     continue
                 visible = versions[-1]
@@ -184,12 +187,21 @@ class Editorial:
                            and e["version"] in {v["number"] for v in versions}]
             else:
                 visible, active, history = versions[-1], True, doc["history"]
+            if self.access.role == "staff" and policy_for(self) and not internal_visible:
+                versions = [{k: value for k, value in v.items() if k != "internal_review"} for v in versions]
+                visible = versions[-1]
+                history = [e for e in history if e["action"] not in
+                           (CHANGES, READY, REQUESTED, "Briefing interno actualizado")]
+            if internal_visible and "briefing" in doc:
+                visible = dict(visible, briefing=doc["briefing"])
             result.append(dict(visible, id=ident, revision=revision if active else None, versions=versions,
                                history=history, review_open=active and visible["state"] == "Enviado"))
         return sorted(result, key=lambda item: (item["scheduled"], item["id"]))
 
     def save_piece(self, fields, ident=None, expected=0, media=None, keep_media=True):
-        self._staff()
+        from am_hub_editorial_internal_review import can_edit_piece
+        if not can_edit_piece(self):
+            raise PermissionError("No tenés permiso para editar piezas de esta cuenta.")
         ident = ident or uuid4().hex
         # Enforce the payload contract at the storage boundary as well as in the UI.
         legacy_id = fields.get("legacy_id")
@@ -247,7 +259,9 @@ class Editorial:
 
     def create_drafts(self, rows, media=None):
         """Create a validated batch atomically, without sharing or publishing."""
-        self._staff()
+        from am_hub_editorial_internal_review import can_edit_piece
+        if not can_edit_piece(self):
+            raise PermissionError("No tenés permiso para editar piezas de esta cuenta.")
         if not 1 <= len(rows) <= 30:
             raise ValueError("Cargá entre 1 y 30 piezas por lote.")
         media = media or {}
@@ -287,6 +301,10 @@ class Editorial:
             raise Conflict("Este registro anterior ya se copió.") from exc
 
     def transition(self, selected, action, note="", published_at=None):
+        from am_hub_editorial_internal_review import can_handoff, fixed_asset, policy_for, ready_to_share, requires_portal_approval
+        policy = policy_for(self)
+        if action in ("Enviado", "Programado", "Publicado", "Cancelado") and policy and not can_handoff(self):
+            raise PermissionError("Solo la persona aprobadora de esta cuenta puede realizar esta acción.")
         if action in ("Aprobado", "Cambios solicitados"):
             if self.access.role != "cliente":
                 raise PermissionError("Solo el cliente puede aprobar o pedir cambios.")
@@ -313,17 +331,27 @@ class Editorial:
                     raise ValueError("La programación interna requiere fecha futura; creá una versión actualizada.")
                 if action in ("Programado", "Publicado") and not v.get("approved"):
                     raise ValueError("Falta la aprobación de esta versión.")
+                if action in ("Programado", "Publicado") and requires_portal_approval(v):
+                    if v.get("portal_approval_version") != v["number"] or not fixed_asset(self, conn, ident, v):
+                        raise PermissionError("Solo se publica el archivo final aprobado en el portal para esta versión.")
                 if action == "Publicado":
                     if not published_at or published_at > now() or published_at < datetime.fromisoformat(v["approved_at"]):
                         raise ValueError("Registrá una publicación real, posterior a la aprobación y no futura.")
                     v["published_at"] = published_at.astimezone(TZ).isoformat(timespec="minutes")
                 if action == "Enviado":
+                    if policy and (not ready_to_share(self, v) or not fixed_asset(self, conn, ident, v)):
+                        raise PermissionError("Esta versión necesita revisión interna aprobada y archivo final antes de compartir.")
                     v["shared"] = True
                 if action == "Aprobado":
+                    if requires_portal_approval(v):
+                        v["portal_approval_version"] = v["number"]
                     v["approved"] = True
                     v["approved_at"] = now().isoformat(timespec="minutes")
                 if action == "Cancelado":
                     v["approved"] = False
+                if action == "Cambios solicitados" and policy and (doc.get("linked_creative_task") or getattr(self, "linked_task_cycle_available", False)):
+                    from am_hub_editorial_task_link import return_task_for_changes
+                    return_task_for_changes(self, conn, ident, policy.editor)
                 v["state"] = action
                 doc["history"].append(self._event(v["number"], action, note))
                 self._save(conn, "piece", ident, rev, doc)

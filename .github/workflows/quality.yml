@@ -61,10 +61,23 @@ jobs:
           fixture_build=$(mktemp -d)
           swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,DraftApproval,FixtureApprovalBackend,FixtureBinding,FixtureCheck}.swift -lsqlite3 -o "$fixture_build/fixture"
           "$fixture_build/fixture"
-          swiftc deploy/zoho_bridge/{Bridge,Draft,FixtureBinding}.swift -lsqlite3 -o "$fixture_build/bridge"
+          swiftc -D DRAFT_CANDIDATE deploy/zoho_bridge/{Bridge,Draft,FixtureBinding}.swift -lsqlite3 -o "$fixture_build/bridge"
           set +e
           result=$("$fixture_build/bridge" --process-approved-draft)
           status=$?
           set -e
           test "$status" -eq 1
           test "$result" = draft_disabled
+          set +e
+          result=$("$fixture_build/bridge" --check-renewal)
+          status=$?
+          set -e
+          test "$status" -eq 2
+          test "$result" = unsupported_operation
+          swiftc -D RENEWAL_CANDIDATE deploy/zoho_bridge/{Bridge,FixtureBinding}.swift -o "$fixture_build/renewal"
+          set +e
+          result=$("$fixture_build/renewal" --process-approved-draft)
+          status=$?
+          set -e
+          test "$status" -eq 2
+          test "$result" = unsupported_operation

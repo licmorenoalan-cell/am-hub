@@ -1,0 +1,149 @@
+# Fiscal release review — code only, no activation
+
+Integration baseline: main `0a363af`. Review the exact PR heads
+and their virtual merge with current main before any release. No
+commit in this stack authorizes production action. The editorial
+PR #85 and inventory role #77 are not release dependencies.
+
+| layer | delta | acceptance |
+| --- | --- | --- |
+| #78 → main | local orchestrator, evidence/draft contracts, Swift fixture | Linux suite; local native scope, account, readback and duplicate tests |
+| #79 → #78 | durable portable worker and PG claims; recurrence and simulated readiness | disposable PG, two containers, lost response and restart (one POST), full synthetic CCMA-to-draft; no running service |
+| #86 → #79 | manually exported CCMA scope and offline verification; per-draft writer and one-off build source | Chrome through Liquidaciones with all features off/on; signed order validation; Swift fixture and mode fences; whole-stack container CI |
+
+## Deployment check
+
+- Verify that all the `AMHUB_FISCAL_*` activation flags named in
+  [the CCMA runbook](fiscal-ccma-one-case.md) are unset. Do not set
+  `AMHUB_PORTABLE_FIXTURE` on the host. No changes to Streamlit
+  secrets, runner identities, OAuth or Keychain.
+- The combined fiscal diff does not modify either app entry point,
+  runtime requirements or systemd units. PostgreSQL DDL in the diff
+  is under `deploy/portable_worker/*fixture*.sql` and runs only in
+  disposable CI containers; it must never be used as a migration.
+  SQLite creation requires explicit invocation with a private spool
+  or isolated fixture. Do not deploy an OCI worker, a native binary,
+  database DDL, a schedule or a portal connection to release this code.
+- The existing AM Pocket startup after authentication already calls
+  `asegurar_columnas()` against its configured database. It is
+  unchanged by this stack; do not describe the host as having no
+  startup SQL at all. For a strict no-write release check, exercise
+  the access screen or use a separate authorized staging database for
+  the authenticated flow, and do not restart production just to test.
+- On the exact release commit verify login and existing manual
+  Liquidaciones modes in AM Hub; check that no new export or readiness
+  matrix appears with flags off; smoke-test AM Pocket startup and no
+  new scheduler actions. If the host is not serving the intended
+  revision, report that separately. Roll back the code release if
+  necessary; no data/schema cleanup belongs to this release.
+
+## Single-case supervised checks (not performed in this release)
+
+| portal | exact scope to authorize | success evidence | stop |
+| --- | --- | --- | --- |
+| IVA | one represented taxpayer, month, sequence and already-filed F.2051 transaction; consent for download separate from viewing | same taxpayer/period/sequence and transaction in F.2051 and accepted receipt; separately tie a VEP or payment to its own evidence | preparing or resubmitting a declaration, wrong sequence, ambiguous receipt |
+| SIFERE/CM03 | one already-filed monthly declaration, represented taxpayer, month, sequence and transaction; select explicit jurisdictions; download separately approved | filed CM03 and matching official receipt, jurisdiction breakdown reconciled, separate status of any payments; a receipt is not import acceptance | missing jurisdiction, missing corresponding receipt, any write/import action |
+| CCMA | already-authorized case only, exact CUIT and Monotributo monthly period, existing VEP; approved delegated session | visible month and components, explicit imputation or not verified; compare existing voucher independently, no downloads in this scope | missing session, scope mismatch, unrelated month or request to create a VEP |
+
+Use the operator's verified role through the normal portal interface;
+operator handles login/MFA. Keep documents only in approved private
+storage with exact source and retrieval time; audit only states and
+hashes. Do not handle a draft until independently authorized; no
+presentation, new VEP, reimputation, payments, shared links or sends.
+
+### Offline intake from an already-authorized case
+
+`python -m scripts.fiscal_supervised_intake --private-dir /private/case --detail ddjj.pdf --receipt acuse.pdf`
+accepts a local directory mode 0700, with `alcance.json` and documents
+mode 0600, owned by the operator. Build the JSON from an already authorized
+minimal AM Hub projection; this CLI does not grant access or read AM Hub.
+The keys are `client, profile, cuit, card, period, route, reference,
+sequence, clients, profiles, cards, reviewed_agenda_revision`.
+Copy the exact `agenda_revision` of the selected row after reviewing
+the due date and its source. The intake CLI resolves both again; if
+the chosen card, period, official date or source changes, it refuses
+the order before opening PDF or observation input. The fingerprint
+does not grant access or replace separately authorized portal scope.
+The route is `[tax, jurisdiction]`
+using the existing schedule catalog; use the exact transaction/reference
+and explicit sequence (`original`, `rectificativa N`, or `cuota`).
+The client is the exact existing account label; the fiscal profile and card
+must match by ID. Include the respective minimal rows used by
+`preview_existing_scope`: client account/status, profile ID/account/CUIT,
+and card ID/account/recurrence/series/status/structured fiscal metadata.
+Do not download or export other accounts to feed it.
+
+IVA and ARBA correlate the actual local layouts with the pinned case.
+CM03 correlates the printed transaction and jurisdiction totals but
+continues to require its own verified official receipt. AGIP and CCMA
+do not infer filing or payment from an unsupported layout. The report contains no CUIT, names, amount or receipt
+number; document hashes stay private. It never approves a draft, registers
+a payment, writes AM Hub, or repeats a declaration.
+
+### AGIP, CCMA and anticipos: supervised correlation
+
+- AGIP: the [historical official model](https://www.agip.gob.ar/filemanager/source/Grandes%20contribuyentes/Instructivo%20e-SICOL.pdf#page=30)
+  gives F.5220, IIBB 5100, CUIT, month and transaction. Match only
+  that narrow layout. Its sample does not identify sequence;
+  compare the original/rectificativa in the current read-only
+  presented-declarations view before treating it as accepted.
+  A barcode or VEP is not proof of payment.
+- Autónomos and Monotributo: use [CCMA](https://serviciosweb.arca.gob.ar/genericos/guiasPasoPaso/VerGuia.aspx?id=100).
+  Ganancias anticipos: use [Sistema de Cuentas Tributarias](https://www.arca.gob.ar/cuentasTributarias/funcionamiento/)
+  and preserve the numbered advance. Keep statutory due date,
+  observation date and voucher expiration separate.
+- For an already-authorized local capture, supply `--observation` with
+  private `observacion.json` (no PDF inputs). Record independently the
+  source, taxpayer/tax/month, existing reference, legal due date,
+  observation date, source SHA-256, balance kind and amount, installment
+  if SCT, and optional separate VEP and payment records. The CLI treats
+  the file as a human transcript, not an official download or API response.
+  For a payment, verify taxpayer/tax/month/advance again in the imputation
+  view, record a separate movement ID/amount/hash and observed state.
+  A partial imputation may coexist with outstanding debt. A zero balance,
+  credit or VEP does not set payment. Do not call this an unattended check.
+
+- A provider receipt already downloaded locally can be reviewed separately
+  with `--external-receipt <image.png>` and a private
+  `recibo-externo.json` containing the expected existing-VEP amount
+  and the transcribed provider, period, VEP reference, amount, date and
+  file SHA-256. A matching Mercado Pago PNG means external evidence
+  matches the VEP; do not reissue or authorize another notice. Only
+  an independent scoped CCMA observation can support fiscal imputation.
+  This is not OCR, an authenticity guarantee or a payment-provider API.
+
+### Review-only agenda for approved pending cards
+
+`python -m scripts.fiscal_supervised_agenda --projection /private/agenda.json --at 2026-12-22T18:00:00-03:00`
+takes a private, minimal projection `clients, profiles, cards, enrolled`.
+Each enrollment specifies `client, profile, cuit, card_ids` explicitly.
+One card cannot be enrolled twice. The catalog supplies the statutory
+date and its source; missing or contradictory scope/calendar information
+is reported as blocked, not inferred. The report is private because
+it contains card IDs. It never opens a scheduler, sleeps, queries a
+database or writes one. `planned_run`, `execution`, `portal`,
+`filing_receipt`, `vep`, `payment` and `draft` are independent columns:
+a due date or an overdue task is not a scheduled or executed job.
+The existing read-only scheduler still preflights IVA only, defaults
+to disabled, and never completes a portal/draft from this report.
+
+Use `--dossier-as-of YYYY-MM-DD` on supervised intake to combine
+the supported, separately verified observations for one card. The
+cutoff does not prevent retrieving an overdue receipt. For a notice
+already checked privately in Sent, `--confirmed-notice` requires
+`aviso.json` with the same period, reference and agenda_revision,
+`folder: "Sent"`, and source hash; it does not connect to the
+mailbox. External receipt or sent evidence blocks duplicate preparation.
+The admin UI sample (`AMHUB_FISCAL_CASE_PREVIEW=1` on a test instance
+only) uses no real card data. The local dossier never authorizes writes.
+
+Archive validation: reviewed names and paths in the corrected local
+`Documents/AM - Liquidaciones` folder. Four PDFs were present;
+none was clearly attributable to AGIP, CCMA or SCT anticipo by
+name or folder, so no unmatched PDFs were opened. No real sample
+could be confirmed there. Current validated inputs remain the
+official historical model and synthetic equivalents. Real acceptance
+requires an archived current AGIP receipt plus exact sequence, a
+CCMA extract with explicit CUIT/month and separately imputed movement
+if available, and SCT detail with tax/year/advance number and movement
+reference. A PDF VEP by itself does not satisfy those requirements.

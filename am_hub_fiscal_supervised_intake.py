@@ -1,0 +1,129 @@
+"""Scope local fiscal evidence to an explicitly selected AM Hub card; no external I/O."""
+from dataclasses import dataclass
+from datetime import date
+from hashlib import sha256
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import re
+import stat
+
+from am_hub_fiscal_card_schedule import preview_existing_scope, plan
+from am_hub_fiscal_supervised_agenda import agenda_revision
+from am_hub_fiscal_iibb_local_check import arba, cm03
+from am_hub_fiscal_iva_local_check import compare
+from am_hub_fiscal_onboarding import validate_cuit
+
+
+@dataclass(frozen=True)
+class Case:
+    card: str
+    cuit: str
+    period: str
+    route: tuple
+    legal_due: date
+    reference: str
+    sequence: str
+    agenda_revision: str = ""
+
+
+def select_case(*, client, profile, cuit, card, period, route, reference, sequence,
+                clients, profiles, cards, calendar=None, fixture=False, reviewed_agenda_revision=None):
+    if (not isinstance(reference, str) or not re.fullmatch(r"[0-9]{7,24}", reference)
+            or not isinstance(sequence, str) or not re.fullmatch(r"original|rectificativa [1-9][0-9]*|cuota",sequence)):
+        raise ValueError("Referencia o secuencia no válida.")
+    if fixture:
+        rows, blocked = plan(client, profile, [card], clients, profiles, cards, calendar=calendar, _fixture=True)
+        pinned = next((row for row in profiles if row.get("id") == profile), {})
+        if validate_cuit(pinned.get("cuit")) != validate_cuit(cuit):
+            raise ValueError("La ficha no coincide.")
+    else:
+        rows, blocked = preview_existing_scope(profile, client, cuit, [card], clients, profiles, cards, calendar=calendar)
+    if blocked or len(rows) != 1:
+        raise ValueError("Tarjeta o vencimiento no verificados.")
+    row = rows[0]
+    observed = (row["key"].tax, row["key"].jurisdiction)
+    if (observed != route or row["key"].period != period or
+            (sequence == "cuota") != (route[0] not in {"IVA","IIBB"})):
+        raise ValueError("Ruta, período o secuencia no corresponden a la tarjeta.")
+    revision = agenda_revision(dict(card=card,tax=route[0],jurisdiction=route[1],period=period,
+                                    legal_due=row["due"].isoformat(),legal_source=row["source"]))
+    if reviewed_agenda_revision is not None and revision != reviewed_agenda_revision:
+        raise ValueError("La fecha o la fuente de la agenda cambiaron; revisar nuevamente.")
+    return Case(card, validate_cuit(cuit), period, observed, row["due"], reference, sequence, revision)
+
+
+def _texts(directory, name, *, layout):
+    from pypdf import PdfReader
+
+    if name != Path(name).name or not name.lower().endswith(".pdf"):
+        raise ValueError("Archivo fuera del expediente.")
+    # Read once so the fingerprint always corresponds to the bytes parsed.
+    fd = os.open(directory / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd,"rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1 or not 0 < info.st_size <= 10_000_000):
+            raise ValueError("PDF no admitido en carpeta privada.")
+        raw = stream.read(10_000_001)
+    if len(raw) > 10_000_000 or not raw.startswith(b"%PDF-"):
+        raise ValueError("PDF no admitido en carpeta privada.")
+    pdf = PdfReader(BytesIO(raw))
+    if pdf.is_encrypted or not 1 <= len(pdf.pages) <= 8:
+        raise ValueError("PDF no admitido en carpeta privada.")
+    return "\n".join((p.extract_text(extraction_mode="layout") if layout else p.extract_text()) or ""
+                     for p in pdf.pages), sha256(raw).hexdigest()
+
+
+def assess(case, *, detail="", receipt="", hashes=()):
+    """Even a matched PDF can only authorize internal review, not a vendor call."""
+    status, presentation = "awaiting_evidence", "unverified"
+    correlated = False
+    try:
+        pin = dict(expected_cuit=case.cuit, expected_period=case.period, expected_transaction=case.reference)
+        if case.route == ("IVA", "NACIONAL") and detail and receipt:
+            outcome = compare(detail,receipt,expected_sequence=case.sequence,**pin)
+            presentation = "document_match" if outcome["presentacion"] == "Acreditada" else "unverified"
+            correlated = bool(outcome["controles"]["saldos_en_ddjj"] and
+                              outcome.get("resultado_ddjj") in {"Saldo a pagar informado","Saldo a favor informado"})
+            status = "review_notice" if presentation == "document_match" and correlated else "needs_review"
+        elif case.route == ("IIBB","BUENOS AIRES") and detail and receipt and case.sequence == "original":
+            correlated = arba(detail,receipt,**pin)[2] == "Conciliado"
+            presentation = "document_match"
+            status = "review_notice" if correlated else "needs_review"
+        elif case.route == ("IIBB","COMARB") and detail:
+            correlated = cm03(detail,expected_sequence=case.sequence,**pin)[2] == "Conciliado"
+            status = "separate_receipt_required" if correlated else "needs_review"
+        elif case.route == ("IIBB","CABA"):
+            if receipt:
+                from am_hub_fiscal_supervised_observation import agip_receipt
+                status = agip_receipt(case,receipt)
+            else:
+                status = "manual_layout_review"
+        elif case.sequence == "cuota":
+            status = "separate_portal_balance_review"
+    except (ValueError, ArithmeticError):
+        status = "needs_review"
+    return {"route": list(case.route), "legal_due": case.legal_due.isoformat(), "state": status,
+            "presentation": presentation, "totals_correlated": correlated,
+            "payment": "not_verified", "vep": "not_verified",
+            "draft": "not_authorized", "document_sha256": list(hashes)}
+
+
+def inspect(case, directory, *, detail=None, receipt=None):
+    directory = Path(directory)
+    if (directory.resolve() != directory or not directory.is_dir()
+            or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077
+            or (detail is not None and detail == receipt)):
+        raise ValueError("Se requiere una carpeta privada y documentos distintos.")
+    if not (case.route in {("IVA","NACIONAL"),("IIBB","BUENOS AIRES"),("IIBB","COMARB"),("IIBB","CABA")}):
+        return assess(case)
+    text, hashes = {}, []
+    for field, name in (("detail",detail),("receipt",receipt)):
+        if name:
+            text[field], digest = _texts(directory,name,layout=case.route != ("IIBB","BUENOS AIRES"))
+            hashes.append(digest)
+    if len(hashes) != len(set(hashes)):
+        raise ValueError("La DDJJ y el acuse no son documentos distintos.")
+    return assess(case, hashes=hashes, **text)

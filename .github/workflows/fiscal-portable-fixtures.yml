@@ -4,6 +4,8 @@ on:
     paths:
       - am_hub_fiscal_portable_journal.py
       - deploy/portable_worker/**
+      - am_hub_fiscal_pilot_ui.py
+      - scripts/fiscal_period_desktop_smoke.py
       - .github/workflows/fiscal-portable-fixtures.yml
 permissions:
   contents: read

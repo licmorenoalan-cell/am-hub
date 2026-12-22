@@ -3,6 +3,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 from am_hub_editorial import ASSETS, Conflict, _scope, now, valid_url
 from am_hub_editorial_weekly import can_manage_calendar
+from am_hub_editorial_internal_review import requires_portal_approval
 
 APPROVED = ('Aprobado', 'Aprobada con cambios', 'Programado')
 
@@ -29,11 +30,16 @@ def source(repo, ident, revision, number):
         if not piece.get('shared') or not piece.get('approved') or piece['state'] not in APPROVED:
             return dict(kind='pending',message=f'v{number} vigente pendiente o no habilitada para publicar. No usar una aprobación anterior.')
         # Never promote inherited artwork from another version or legacy import.
-        if piece.get('asset') == number and not piece.get('legacy_id'):
+        strict = requires_portal_approval(piece)
+        if strict and piece.get('portal_approval_version') != number:
+            return dict(kind='pending', message=f'v{number} sin autorización del cliente en el portal.')
+        if piece.get('asset') == number and (strict or not piece.get('legacy_id')):
             asset=conn.execute(select(ASSETS.c.name,ASSETS.c.mime,ASSETS.c.payload).where(
                 _scope(ASSETS,repo.client,piece=ident,version=number))).first()
             if asset and asset.mime in ('image/png','image/jpeg','video/mp4'):
                 return dict(kind='asset',name=asset.name,mime=asset.mime,payload=asset.payload,number=number)
+        if strict:
+            return dict(kind='missing', message=f'v{number}: falta el archivo final exacto autorizado en el portal.')
         url=canva_url(piece.get('url',''))
         verified=piece.get('publication_copy',{})
         if url and verified.get('url')==url and verified.get('version')==number:

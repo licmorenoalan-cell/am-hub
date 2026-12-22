@@ -48,8 +48,15 @@ struct DraftJob: Decodable {
         guard input.count <= inputLimit,
               let envelope = try? decoder.decode(Envelope.self, from: input),
               let key = try? Curve25519.Signing.PublicKey(rawRepresentation: publicKey),
-              key.isValidSignature(envelope.signature, for: envelope.payload),
-              let job = try? decoder.decode(Self.self, from: envelope.payload)
+              key.isValidSignature(envelope.signature, for: envelope.payload)
+        else { throw DraftFailure.approval }
+        return try reviewedPayload(envelope.payload, now: now)
+    }
+
+    // The supervised candidate embeds its only admissible payload in its
+    // hash-approved executable. Never pass stdin to this API.
+    static func reviewedPayload(_ payload: Data, now: Date) throws -> Self {
+        guard payload.count <= inputLimit, let job = try? JSONDecoder().decode(Self.self, from: payload)
         else { throw DraftFailure.approval }
         let nowSeconds = now.timeIntervalSince1970
         guard job.purpose == "amhub-fiscal-draft-v1",
@@ -78,6 +85,24 @@ struct DraftJob: Decodable {
         let tuple: [Any] = [revision, sender, accountID, recipient, subject, html,
                             pdfs.map { [$0.name, $0.sha256] }]
         return digest(try! JSONSerialization.data(withJSONObject: tuple))
+    }
+}
+
+/// Build-time fence for a single supervised draft. Independent of whichever
+/// signer created the envelope; a different signed job still cannot run.
+struct SingleDraftScope {
+    let obligation: String
+    let revision: String
+    let recipient: String
+    let contentSeal: String
+
+    func require(_ job: DraftJob) throws {
+        guard matches(obligation, #"\A[0-9a-f]{64}\z"#),
+              matches(revision, #"\A[0-9a-f]{64}\z"#),
+              matches(contentSeal, #"\A[0-9a-f]{64}\z"#),
+              job.obligation == obligation, job.revision == revision,
+              job.recipient == recipient, job.contentSeal == contentSeal
+        else { throw DraftFailure.approval }
     }
 }
 

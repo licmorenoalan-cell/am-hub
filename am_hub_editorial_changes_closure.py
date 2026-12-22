@@ -1,12 +1,15 @@
 """Explicit internal closure of applied changes; never a client approval."""
 from am_hub_editorial import Conflict, now
 from am_hub_editorial_weekly import can_manage_calendar
+from am_hub_editorial_internal_review import requires_portal_approval
 
 STATE = "Aprobada con cambios"
 EVENT = "Cierre interno por cambios aplicados"
 
 
 def eligible(piece):
+    if requires_portal_approval(piece):
+        return False
     return bool(piece.get("shared") and piece.get("state") in ("Enviado", "Cambios solicitados"))
 
 
