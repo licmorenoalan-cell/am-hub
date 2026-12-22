@@ -313,3 +313,35 @@ def test_reschedule_16_to_18_keeps_approval_and_fences_old_job(setup):
     assert len(posts)==1 and posts[0]["mode"]=="draft"
     with pytest.raises(ValueError):
         queue.reschedule(scope, proof, fields, at18+timedelta(hours=1), expected_revision=2, now=at18)
+
+
+def test_private_zoho_worker_checks_grant_and_binds_account_before_write(setup, monkeypatch):
+    from am_hub_zoho_worker import DraftGrant, private_worker_mailbox
+    args, config, day, create, read = setup
+    db, scope, proof, fields, docs = args
+    notice,_ = notice_from_evidence(scope,proof,fields,docs,day)
+    pdfs = [(f"{k.upper()} IVA {scope.period}.pdf",docs[k]) for k in sorted(docs)]
+    grant = DraftGrant.reviewed(config.account_id,config.from_address,scope.email,notice,pdfs)
+    monkeypatch.delenv("AMHUB_FISCAL_ZOHO_WORKER",raising=False)
+    with pytest.raises(ZohoDraftError,match="desactivado"):
+        private_worker_mailbox(config,grant,session=Session([]))
+    monkeypatch.setenv("AMHUB_FISCAL_ZOHO_WORKER","1")
+    incorrect = Session([create[0],Response({"data":[dict(accountId=config.account_id,
+        primaryEmailAddress="other@example.com",mailboxStatus="enabled")]})])
+    client = private_worker_mailbox(config,grant,session=incorrect)
+    with pytest.raises(ZohoDraftError,match="revisión"):
+        client.create_draft(dict(notice,email="other@example.com"),pdfs)
+    with pytest.raises(ZohoDraftError,match="revisión"):
+        client.create_draft(notice,pdfs[:-1])
+    assert not incorrect.calls
+    with pytest.raises(ZohoDraftError,match="remitente principal"):
+        client.create_draft(notice,pdfs)
+    assert len(incorrect.calls)==2
+    account = Response({"data":[dict(accountId=config.account_id,
+        primaryEmailAddress=config.from_address,mailboxStatus="enabled")]})
+    session = Session([create[0],account,*create[1:]]+[read[0],account,*read[1:]]*2)
+    client = private_worker_mailbox(config,grant,session=session)
+    for _ in range(2):
+        assert run(*args,client,day,absence_reviewed=True,allow_submit=True)=="Borrador verificado · no enviado"
+    posts = [kw["json"] for (method,url),kw in session.calls if method=="POST" and url.endswith("/messages")]
+    assert len(posts)==1 and posts[0]["toAddress"]==scope.email and posts[0]["mode"]=="draft"
