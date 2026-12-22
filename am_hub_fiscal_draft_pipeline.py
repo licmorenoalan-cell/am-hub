@@ -108,6 +108,8 @@ def sandbox_preview():
     from types import SimpleNamespace
     from datetime import datetime, timedelta
     from am_hub_fiscal_dispatch import ART, Queue
+    from am_hub_fiscal_iva_runner import Grant, Snapshot, Package, tick
+    from am_hub_fiscal_card_schedule import demo_config
 
     class LocalMailbox:
         config = SimpleNamespace(account_id="1")
@@ -123,22 +125,31 @@ def sandbox_preview():
             if message_id != "1" or self.saved != (fields, tuple(attachments)):
                 raise ZohoDraftError("No coincide la evidencia ficticia.")
 
-    day=date(2026,12,21)
+    day=date(2026,12,23)
     scope=Scope("DEMO-FICHA","00000000019","2026-11","1","fixture@example.com")
     documents={"ddjj":b"%PDF-DDJJ-PRUEBA","acuse":b"%PDF-ACUSE-PRUEBA"}
     proof=Evidence(scope,"9999999990",day,"0",tuple(sorted(
         (k,sha256(v).hexdigest()) for k,v in documents.items())),True)
     fields=dict(email=scope.email,cliente="Cuenta ficticia",resultado="Sin saldo",monto="0")
     mailbox=LocalMailbox()
+    config=demo_config()
+    holder="DEMO-FICHA"
+    clients=tuple(dict(r,id=holder) for r in config["clients"])
+    snapshot=Snapshot(clients,tuple(config["profiles"]),tuple(config["cards"]))
+    load=lambda grant:snapshot
+    class LocalPortal:
+        def read(self, scope, now):
+            return Package(proof,fields,documents,delivery="reviewed_absent")
     with TemporaryDirectory(prefix="amhub-draft-demo-") as directory:
         directory=Path(directory).resolve()
-        at=datetime(2026,12,21,9,tzinfo=ART)
+        at=datetime(2026,12,23,9,tzinfo=ART)
         queue=Queue(directory)
-        queue.stage(scope,proof,fields,documents,at)
-        approved=queue._binding(scope,proof,fields)
-        early=queue.tick(scope,proof,fields,mailbox,at-timedelta(minutes=1),approved=approved)
-        first=queue.tick(scope,proof,fields,mailbox,at,approved=approved,absence_reviewed=True)
-        second=Queue(directory).tick(scope,proof,fields,mailbox,at,approved=approved,absence_reviewed=True)
+        grant=Grant(scope,"DEMO-CUENTA",config["card_ids"][0],at+timedelta(hours=1),
+                    queue._binding(scope,proof,fields),may_create_draft=True)
+        reader=LocalPortal()
+        early=tick(queue,grant,load,reader,mailbox,at-timedelta(minutes=1),at,fixture=True)
+        first=tick(queue,grant,load,reader,mailbox,at,at,fixture=True)
+        second=tick(Queue(directory),grant,load,reader,mailbox,at,at,fixture=True)
     return {"primera_corrida":first, "segunda_corrida":second,
             "antes_del_horario":early,
             "borradores_ficticios_creados":mailbox.posts, "adjuntos_ficticios":len(documents),

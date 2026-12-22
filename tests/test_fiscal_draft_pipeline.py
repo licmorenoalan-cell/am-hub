@@ -12,6 +12,14 @@ from am_hub_fiscal_dispatch import ART, Queue
 from datetime import datetime, timedelta
 
 
+def test_integrated_card_scheduler_and_no_restart_duplicate():
+    from am_hub_fiscal_draft_pipeline import sandbox_preview
+    result=sandbox_preview()
+    assert result["antes_del_horario"]=="Programado"
+    assert result["primera_corrida"]==result["segunda_corrida"]=="Borrador verificado · no enviado"
+    assert result["borradores_ficticios_creados"]==1 and result["escrituras_externas"]==0
+
+
 @pytest.fixture
 def setup(tmp_path):
     tmp_path.chmod(0o700)
