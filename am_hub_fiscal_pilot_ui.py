@@ -16,10 +16,13 @@ def render(st):
         from am_hub_fiscal_filing_acceptance import preview
         report = preview(DEMO_DAY)
         st.caption("Ensayo de presentaciones: el acuse aceptado, el VEP y el pago son evidencias distintas.")
+        pending = sum(bool(r["preparacion"]["revision_humana"]) for r in report["obligaciones"])
+        if pending:
+            st.warning(f"Revisión humana requerida: {pending} casos. Ningún trámite ni aviso se ejecuta desde esta pantalla.")
         st.dataframe([{"Caso": r["holder"], "Jurisdicción": r["jurisdiction"], "Período": r["period"],
                        "Secuencia": r["preparacion"]["secuencia_consultada"],
                        "Presentación": r["preparacion"]["presentacion"], "Pago": r["preparacion"]["pago"],
-                       "Motivo": r["causa"]}
+                       "Próximo paso": r["preparacion"]["revision_humana"] or "Sin acción en el ensayo"}
                       for r in report["obligaciones"]], hide_index=True)
         st.download_button("Descargar auditoría DDJJ de prueba",
                            json.dumps(report, ensure_ascii=False, default=str, indent=2),

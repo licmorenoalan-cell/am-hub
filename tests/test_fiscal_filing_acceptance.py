@@ -15,7 +15,7 @@ ROUTES = frozenset({"IVA", "IIBB"})
 def test_ddjj_preview_requires_exact_accepted_receipt_and_never_claims_paid():
     report = preview(DAY)
     rows = {r["holder"].removeprefix("DEMO-"): r for r in report["obligaciones"]}
-    assert len(rows) == 11 and report["escrituras"] == 0
+    assert len(rows) == 12 and report["escrituras"] == 0 and not any(report["efectos_externos"].values())
     for name in ("IVA-ORIGINAL", "ARBA-ORIGINAL", "CABA-ORIGINAL", "CM-RECT-ACEPTADA"):
         row = rows[name]
         assert row["preparacion"]["presentacion"] == "DDJJ presentada (simulación)"
@@ -23,6 +23,10 @@ def test_ddjj_preview_requires_exact_accepted_receipt_and_never_claims_paid():
     for name in ("IVA-SOLO-VEP", "CABA-CERRADA-SIN-ACUSE", "CM-RECT-BORRADOR"):
         row = rows[name]
         assert row["estado"] == "Evidencia incompleta" and row["preparacion"]["acuse"] is None
+        assert row["preparacion"]["revision_humana"] and row["preparacion"]["pago"] == "No evaluado"
+    paid = rows["IVA-PAGO-SEPARADO"]
+    assert paid["preparacion"]["pago"] == "Pago verificado (prueba)" and not paid["preparacion"]["revision_humana"]
+    assert rows["IVA-ORIGINAL"]["preparacion"]["pago"] == "Por verificar"
     assert rows["CM-RECT-BORRADOR"]["preparacion"]["secuencias_aceptadas"] == [0]
     assert rows["CM-RECT-ACEPTADA"]["preparacion"]["secuencias_aceptadas"] == [0, 1]
     for name in ("IVA-OTRO-PERIODO", "ARBA-OTRO-TITULAR", "CM-OTRA-JURISDICCION", "CM-EMPATE-MISMA-SECUENCIA"):
@@ -61,6 +65,6 @@ def test_sequence_audit_remembers_original_same_day_and_replay_dedupes(tmp_path)
 def test_full_rehearsal_idempotent_including_suspended_cases(tmp_path):
     db = tmp_path / "fiscal-fixture-ddjj-all.sqlite3"
     first, retry = (tick(db, Rehearsal(cases()), clock=lambda: CLOCK, routes=ROUTES) for _ in range(2))
-    assert (first["nuevos_eventos"], retry["nuevos_eventos"]) == (11, 0)
+    assert (first["nuevos_eventos"], retry["nuevos_eventos"]) == (12, 0)
     assert len([r for r in first["obligaciones"] if r["estado"] == "Suspendido"]) == 4
     assert all(r["borrador"] is None for r in first["obligaciones"])

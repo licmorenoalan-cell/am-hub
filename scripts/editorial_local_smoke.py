@@ -237,15 +237,19 @@ def main():
                         assert mono["escrituras"] == 0
                         admin.get_by_text("Ensayar DDJJ de IVA e Ingresos Brutos", exact=True).click()
                         expect(admin.get_by_text("Ensayo de presentaciones:", exact=False)).to_be_visible()
+                        expect(admin.get_by_text("Revisión humana requerida:", exact=False)).to_be_visible()
                         with admin.expect_download() as ddjj_pending:
                             action(admin, "Descargar auditoría DDJJ de prueba")
                         ddjj = json.loads(Path(ddjj_pending.value.path()).read_text())
-                        assert len(ddjj["obligaciones"]) == 11 and ddjj["escrituras"] == 0
+                        assert len(ddjj["obligaciones"]) == 12 and ddjj["escrituras"] == 0
+                        assert not any(ddjj["efectos_externos"].values())
                         assert sum(r["preparacion"]["presentacion"].startswith("DDJJ presentada")
-                                   for r in ddjj["obligaciones"]) == 4
+                                   for r in ddjj["obligaciones"]) == 5
                         assert sum(r["preparacion"]["pago"] == "Por verificar" for r in ddjj["obligaciones"]) == 4
                         assert any(r["preparacion"]["presentacion"] == "Presentación no acreditada" and
                                    r["preparacion"]["pago"] == "No evaluado" for r in ddjj["obligaciones"])
+                        assert any(r["preparacion"]["pago"] == "Pago verificado (prueba)" and
+                                   not r["preparacion"]["revision_humana"] for r in ddjj["obligaciones"])
                         client = sign_in("editorial-a", 390)
                         expect(client.get_by_text("Piloto fiscal · simulación", exact=True)).to_have_count(0)
                         browser.close()

@@ -10,6 +10,7 @@ from am_hub_tax_calendar import encode_metadata, resolve
 
 FORMS = {("IVA", "NACIONAL"): "F2051", ("IIBB", "CABA"): "E-SICOL",
          ("IIBB", "BUENOS AIRES"): "ARBA-DDJJ", ("IIBB", "COMARB"): "CM03"}
+NO_EXTERNAL_EFFECTS = dict(presentaciones=0, veps_emitidos=0, pagos=0, avisos_enviados=0)
 
 
 @dataclass(frozen=True)
@@ -98,10 +99,16 @@ def preview(day):
         else:
             outcome = {}
         row = dry_run((checked,), day)["obligaciones"][0]
-        detail["pago"] = ("Acreditado por constancia separada" if row["estado"] == "Pago acreditado" else
+        detail["pago"] = ("Pago verificado (prueba)" if row["estado"] == "Pago acreditado" else
                           "Por verificar" if detail["acuse"] else "No evaluado")
+        state = outcome.get("estado", row["estado"])
+        detail["revision_humana"] = (
+            (outcome.get("causa") or row["causa"]) if state in {"Suspendido", "Bloqueado", "Evidencia incompleta"}
+            else "Cotejar constancia de pago por separado." if detail["pago"] == "Por verificar" else None
+        )
         rows.append(dict(row, **outcome, preparacion=detail))
-    return dict(modo="ENSAYO_DDJJ_SINTÉTICO", fecha_corte=day, obligaciones=rows, escrituras=0)
+    return dict(modo="ENSAYO_DDJJ_SINTÉTICO", fecha_corte=day, obligaciones=rows, escrituras=0,
+                efectos_externos=dict(NO_EXTERNAL_EFFECTS))
 
 
 def cases():
@@ -114,7 +121,8 @@ def cases():
                               obligacion=obligation, periodo=key.period, terminacion=ending))})
         if result["contexto"].get("estado") != "verificado":
             raise ValueError("Fecha oficial no resuelta para el caso de DDJJ.")
-        c = Candidate(key, date.fromisoformat(result["fecha"]), Decimal(0), requires_filing=True)
+        amount = Decimal("253.04") if scenario == "paid" else Decimal(0)
+        c = Candidate(key, date.fromisoformat(result["fecha"]), amount, requires_filing=True)
         original = Receipt(key, FORMS[route], 0, f"DEMO-ACUSE-{name}-0", day, c.balance, c.credit)
         rect = replace(original, sequence=1, ref=f"DEMO-ACUSE-{name}-1")
         variants = {
@@ -128,10 +136,13 @@ def cases():
             "vep": Filing(replace(c, evidence=(Proof(key, "vep", "DEMO-VOLANTE", Decimal("920"), day, day,
                                                     status="recorded"),)), 0),
             "closed": Filing(c, 0),  # The closure marker doesn't enter the evidence model.
+            "paid": Filing(replace(c, evidence=(Proof(key, "payment", "DEMO-PAGO-SEPARADO", amount, day,
+                                                      status="accredited"),)), 0, (original,)),
         }
         return variants[scenario]
     return (
         build("IVA-ORIGINAL", ("IVA", "NACIONAL")),
+        build("IVA-PAGO-SEPARADO", ("IVA", "NACIONAL"), "paid"),
         build("IVA-SOLO-VEP", ("IVA", "NACIONAL"), "vep"),
         build("ARBA-ORIGINAL", ("IIBB", "BUENOS AIRES")),
         build("CABA-ORIGINAL", ("IIBB", "CABA")),
