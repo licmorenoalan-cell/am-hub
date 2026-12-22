@@ -1,5 +1,6 @@
 """Open real app.py in a local browser with a synthetic login, OFF then ON."""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -32,6 +33,7 @@ def run(browser, folder, enabled, screenshot):
     env.update(HOME=str(home), AM_HUB_DATA_DIR=str(base), STREAMLIT_BROWSER_GATHER_USAGE_STATS="false")
     if enabled:
         env["AMHUB_FISCAL_PERIOD_PREVIEW"] = "1"
+        env["AMHUB_FISCAL_CCMA_TICKET_PREVIEW"] = "1"
     with (base / "server.log").open("w+") as log:
         server = subprocess.Popen([sys.executable,"-m","streamlit","run",str(ROOT/"app.py"),
                                    "--server.address","127.0.0.1","--server.port",port,
@@ -69,7 +71,18 @@ def run(browser, folder, enabled, screenshot):
             main.get_by_text("Piloto fiscal · simulación",exact=True).click()
             expect(main.get_by_text("Datos ficticios.",exact=False)).to_be_visible()
             toggle = main.get_by_text(TOGGLE,exact=True)
+            ticket = main.get_by_text("Orden de consulta CCMA · prueba",exact=True)
             if enabled:
+                ticket.click()
+                export = main.get_by_role("button", name="Exportar solicitud de prueba")
+                expect(export).to_have_count(0)
+                main.get_by_text("Revisé el alcance de esta orden de prueba",exact=True).click()
+                with page.expect_download() as downloaded:
+                    export.click()
+                request = json.loads(Path(downloaded.value.path()).read_bytes())
+                assert request["access"] == "balance_only" and request["period"] == "2026-12"
+                assert request["client"] == "DEMO-CLIENT" and "signature" not in request
+                ticket.click()
                 toggle.click()
                 expect(main.get_by_test_id("stDataFrame")).to_be_visible()
                 combo = main.get_by_role("combobox",name=re.compile("Ver evidencia anterior"))
@@ -83,6 +96,7 @@ def run(browser, folder, enabled, screenshot):
                     page.screenshot(path=screenshot)
             else:
                 expect(toggle).to_have_count(0)
+                expect(ticket).to_have_count(0)
             expect(page.get_by_test_id("stException")).to_have_count(0)
             print(f"desktop {'ON' if enabled else 'OFF'} verified")
         except Exception:
