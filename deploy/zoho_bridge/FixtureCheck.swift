@@ -115,6 +115,9 @@ import CryptoKit
                                                     attributes:[.posixPermissions:0o700])
             defer { try? FileManager.default.removeItem(at:dir) }
             let path = dir.appendingPathComponent("journal").path
+            let approvalsPath = dir.appendingPathComponent("approvals").path
+            try FixtureApprovalBackend(path:approvalsPath).seed(pinned, job:job, agenda:2,
+                scheduled:now,until:now.addingTimeInterval(120))
             var uploads = 0, saves = 0
             func transport(_ req: URLRequest) async throws -> (Data,Int) {
                 let url = req.url!
@@ -154,7 +157,11 @@ import CryptoKit
             }
             for _ in 0..<2 {
                 do {
-                    let id = try await processDraft(job,journal:DraftJournal(path:path),
+                    let envelope = try FixtureApprovalBackend(path:approvalsPath).authorize(job.obligation,
+                        revision:job.revision,agenda:2,now:now,key:key)
+                    let validated = try DraftJob.validated(envelope,now:now,publicKey:key.publicKey.rawRepresentation)
+                    try FixtureApprovalBackend(path:approvalsPath).revalidate(validated,agenda:2,now:now,key:key)
+                    let id = try await processDraft(validated,journal:DraftJournal(path:path),
                                                     load:{_ in "fixture-only"},request:transport)
                     precondition(scenario == "valid" && id == "42")
                 } catch let error as DraftFailure {
@@ -164,6 +171,22 @@ import CryptoKit
                 }
             }
             precondition(saves == 1 && uploads == 1)
+            for (revision, agenda, clock) in [
+                (String(repeating:"f",count:64), 2, now),
+                (job.revision, 1, now),
+                (job.revision, 2, now.addingTimeInterval(121))
+            ] {
+                do {
+                    _ = try FixtureApprovalBackend(path:approvalsPath).authorize(job.obligation,
+                        revision:revision,agenda:agenda,now:clock,key:key)
+                    fatalError("invalid backend order authorized")
+                } catch DraftFailure.approval {}
+            }
+            try FixtureApprovalBackend(path:approvalsPath).revoke(job.obligation)
+            do {
+                try FixtureApprovalBackend(path:approvalsPath).revalidate(job,agenda:2,now:now,key:key)
+                fatalError("previously signed order accepted after durable revocation")
+            } catch DraftFailure.approval {}
             do {
                 _ = try await processDraft(grant(changed),journal:DraftJournal(path:path),
                                            load:{_ in "fixture-only"},request:transport)

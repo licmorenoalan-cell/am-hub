@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           fixture_build=$(mktemp -d)
-          swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,DraftApproval,FixtureBinding,FixtureCheck}.swift -lsqlite3 -o "$fixture_build/fixture"
+          swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,DraftApproval,FixtureApprovalBackend,FixtureBinding,FixtureCheck}.swift -lsqlite3 -o "$fixture_build/fixture"
           "$fixture_build/fixture"
           swiftc deploy/zoho_bridge/{Bridge,Draft,FixtureBinding}.swift -lsqlite3 -o "$fixture_build/bridge"
           set +e

@@ -58,6 +58,12 @@ transporte, los secretos y la cuenta son ficticios. No instalar
 acotado con `payload` y `signature` en base64. El backend de aprobación
 privado debe firmar los bytes exactos del payload con Ed25519; solo la
 clave pública va compilada. El propósito es `amhub-fiscal-draft-v1`.
+En el ensayo aislado, el registro de aprobaciones elige los bytes
+autorizados a partir de obligación/revisión/agenda, vuelve a comprobar
+la aprobación antes de usar el sobre y conserva revocaciones al
+reiniciar. Este chequeo no elimina una carrera con un POST ya iniciado:
+para producción falta ligar la autorización al reclamo transaccional
+del trabajo con un solicitante autenticado.
 El contrato incluye la clave estable de obligación, revisión vigente,
 expiración Unix (máximo 15 minutos), remitente, ID de buzón, un solo
 destinatario, asunto, HTML y PDFs (nombre, bytes base64, SHA-256).
@@ -146,7 +152,7 @@ timer y conexión al inventario siguen apagados. No se renovó Zoho en
 esta prueba.
 
 ```sh
-swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,DraftApproval,FixtureBinding,FixtureCheck}.swift -lsqlite3 -o "$directorio_de_prueba/fixture"
+swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,DraftApproval,FixtureApprovalBackend,FixtureBinding,FixtureCheck}.swift -lsqlite3 -o "$directorio_de_prueba/fixture"
 "$directorio_de_prueba/fixture"
 ```
 
