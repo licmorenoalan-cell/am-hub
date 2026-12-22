@@ -11264,13 +11264,17 @@ def render_editorial_module(cliente, mode="calendar", *, marketing=False):
                 data = read_csv_cliente(CLIENTES_PATH, ["cliente", "rubro"], cliente)
                 if not data.empty and pd.notna(data.iloc[0]["rubro"]):
                     activity = str(data.iloc[0]["rubro"]).strip()
+            role = st.session_state.get("role", "")
+            # editorial_repo already revalidates the live user and the assigned client.
+            equipo_semanal = marketing and role == "equipo" and bool(servicios_activos_cliente(cliente).get("digital"))
             calendar_view(repo, review_only=mode == "approvals",
                           legacy=lambda: load_contenidos(cliente).fillna(""), materials=materials,
                           sources=lambda periodo: editoriales_fuentes(cliente, periodo),
                           reports=mode == "reports" and (marketing or st.session_state.get("sidebar_page_changed", True)),
                           marketing=marketing, activity=activity,
-                          staff_weekly=marketing and st.session_state.get("username") == "alan"
-                          and st.session_state.get("role") == "admin_general",
+                          staff_weekly=equipo_semanal or (
+                              marketing and st.session_state.get("username") == "alan" and role == "admin_general"),
+                          staff_version_labels=equipo_semanal,
                           client_section=client_section,
                           tracking_target=target[1] if target and target[0] == cliente and repo.access.role == "cliente" else None,
                           historical=(lambda period=None: render_reportes_gestion_legacy(cliente, "equipo",
