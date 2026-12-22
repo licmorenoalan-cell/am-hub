@@ -26,25 +26,35 @@ class Policy:
         return bool(self.editor and identity(actor) == identity(self.editor) and self.live_check("edit"))
 
 
-def policy_for(repo):
-    return getattr(repo, "internal_review_policy", None)
+def policy_from_snapshot(repo, snapshot):
+    if not snapshot:
+        return None
+    live = getattr(repo, "editorial_workflow_actor_check", None)
+    return Policy(snapshot.get("reviewer", ""), snapshot.get("editor", ""),
+                  live if callable(live) else lambda _stage: False)
 
 
-def can_handoff(repo):
-    policy = policy_for(repo)
+def policy_for(repo, piece=None):
+    return getattr(repo, "internal_review_policy", None) or policy_from_snapshot(
+        repo, (piece or {}).get("_internal_workflow")
+    )
+
+
+def can_handoff(repo, piece=None):
+    policy = policy_for(repo, piece)
     return bool(repo.access.role == "staff" and (not policy or policy.can_review(repo.access.name)))
 
 
-def can_edit_piece(repo):
-    policy = policy_for(repo)
+def can_edit_piece(repo, piece=None):
+    policy = policy_for(repo, piece)
     return bool(repo.access.role == "staff" and (
         not policy or policy.can_edit(repo.access.name) or policy.can_review(repo.access.name)
     ))
 
 
 def ready_to_share(repo, piece):
-    policy = policy_for(repo)
-    return can_handoff(repo) and piece["state"] == "Borrador" and (
+    policy = policy_for(repo, piece)
+    return can_handoff(repo, piece) and piece["state"] == "Borrador" and (
         not policy or piece.get("internal_review", {}).get("status") == READY
     )
 
@@ -63,12 +73,12 @@ def _clean(text, label, max_length, *, required=True):
 
 def _load(repo, conn, ident, expected, *, action):
     repo._staff()
-    policy = policy_for(repo)
-    if not policy or not action(policy, repo.access.name):
-        raise PermissionError("No tenés permiso para esta etapa interna.")
     rev, doc = repo._read(conn, "piece", ident)
     if not doc or not expected or expected != rev:
         raise Conflict("La pieza cambió. Volvé a abrir la versión vigente.")
+    policy = policy_for(repo, {"_internal_workflow": doc.get("_internal_workflow")})
+    if not policy or not action(policy, repo.access.name):
+        raise PermissionError("No tenés permiso para esta etapa interna.")
     piece = doc["versions"][-1]
     if piece["state"] != "Borrador" or piece.get("shared"):
         raise ValueError("Solo se revisan internamente borradores no compartidos.")

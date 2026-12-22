@@ -167,8 +167,9 @@ class Editorial:
     def pieces(self):
         from am_hub_editorial_internal_review import CHANGES, READY, REQUESTED, can_edit_piece, policy_for
         result = []
-        internal_visible = self.access.role == "staff" and can_edit_piece(self)
         for ident, revision, doc in self._list("piece"):
+            scope = {"_internal_workflow": doc.get("_internal_workflow")}
+            internal_visible = self.access.role == "staff" and can_edit_piece(self, scope)
             versions = doc["versions"]
             if self.access.role == "cliente":
                 versions = [{k: value for k, value in v.items() if k not in ("internal_review", "portal_approval_version")}
@@ -187,13 +188,17 @@ class Editorial:
                            and e["version"] in {v["number"] for v in versions}]
             else:
                 visible, active, history = versions[-1], True, doc["history"]
-            if self.access.role == "staff" and policy_for(self) and not internal_visible:
+            if self.access.role == "staff" and policy_for(self, scope) and not internal_visible:
                 versions = [{k: value for k, value in v.items() if k != "internal_review"} for v in versions]
                 visible = versions[-1]
                 history = [e for e in history if e["action"] not in
                            (CHANGES, READY, REQUESTED, "Briefing interno actualizado")]
             if internal_visible and "briefing" in doc:
                 visible = dict(visible, briefing=doc["briefing"])
+            if self.access.role == "staff" and scope["_internal_workflow"]:
+                visible = dict(visible, _internal_workflow=(
+                    scope["_internal_workflow"] if internal_visible else {"restricted": True}
+                ))
             result.append(dict(visible, id=ident, revision=revision if active else None, versions=versions,
                                history=history, review_open=active and visible["state"] == "Enviado"))
         return sorted(result, key=lambda item: (item["scheduled"], item["id"]))
@@ -220,6 +225,8 @@ class Editorial:
             if rev != expected:
                 raise Conflict("La pieza cambió. Volvé a abrirla.")
             doc = doc or dict(versions=[], history=[])
+            if not can_edit_piece(self, {"_internal_workflow": doc.get("_internal_workflow")}):
+                raise PermissionError("No tenés permiso para editar esta pieza.")
             old = doc["versions"][-1] if doc["versions"] else None
             if old and old.get("legacy_id"):
                 fields = dict(fields, legacy_id=old["legacy_id"])
@@ -325,6 +332,10 @@ class Editorial:
                 if not doc or not expected or rev != expected:
                     raise Conflict("Una pieza cambió o ya no está disponible. Revisá la selección.")
                 v = doc["versions"][-1]
+                private_view = dict(v, _internal_workflow=doc.get("_internal_workflow"))
+                policy = policy_for(self, private_view)
+                if action in ("Enviado", "Programado", "Publicado", "Cancelado") and policy and not can_handoff(self, private_view):
+                    raise PermissionError("Solo la persona aprobadora de esta pieza puede realizar esta acción.")
                 if v["state"] not in allowed.get(action, ()):
                     raise ValueError("La pieza no está en un estado válido para esa acción.")
                 if action == "Programado" and datetime.fromisoformat(v["scheduled"]) < now():
@@ -339,7 +350,7 @@ class Editorial:
                         raise ValueError("Registrá una publicación real, posterior a la aprobación y no futura.")
                     v["published_at"] = published_at.astimezone(TZ).isoformat(timespec="minutes")
                 if action == "Enviado":
-                    if policy and (not ready_to_share(self, v) or not fixed_asset(self, conn, ident, v)):
+                    if policy and (not ready_to_share(self, private_view) or not fixed_asset(self, conn, ident, v)):
                         raise PermissionError("Esta versión necesita revisión interna aprobada y archivo final antes de compartir.")
                     v["shared"] = True
                 if action == "Aprobado":

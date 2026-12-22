@@ -487,7 +487,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
             if pilot:
                 open_panel(panel_key, "Cargar varias piezas", "batch_piece")
         with st.popover("Filtros" if not any(selection.values()) else "Filtros · activos"):
-            calendar_filters(scope, selection, staff, repo)
+            calendar_filters(scope, selection, staff, repo, pieces)
     display = [p for p in pieces if (mode == "Todas" or lo.isoformat() <= p["scheduled"][:10] <= hi.isoformat())
                and (not selection["net"] or p["channel"] in selection["net"])
                and (not selection["format"] or p["format"] in selection["format"])
@@ -686,10 +686,13 @@ def approval_board(pieces, panel_key):
                 open_panel(panel_key, "Revisar pieza", ("piece", p["id"]), help=p["title"])
 
 
-def calendar_filters(scope, selection, staff, repo):
-    from am_hub_editorial_internal_review import CHANGES, READY, REQUESTED, policy_for
+def calendar_filters(scope, selection, staff, repo, pieces):
+    from am_hub_editorial_internal_review import CHANGES, READY, REQUESTED, can_edit_piece, policy_for
     state = st.session_state
-    options = STATES + (REQUESTED, CHANGES, READY) if policy_for(repo) else STATES
+    has_internal = staff and (policy_for(repo) or any(
+        p.get("_internal_workflow") and can_edit_piece(repo, p) for p in pieces
+    ))
+    options = STATES + (REQUESTED, CHANGES, READY) if has_internal else STATES
     with st.form("editorial_filters_" + scope):
         nets = st.multiselect("Canal", CHANNELS, default=selection["net"])
         forms = st.multiselect("Formato", FORMATS, default=selection["format"])
@@ -839,7 +842,7 @@ def legacy_card(item):
 
 def internal_review_panel(repo, piece, key):
     from am_hub_editorial_internal_review import CHANGES, REQUESTED, decide, policy_for, request, set_brief
-    policy = policy_for(repo)
+    policy = policy_for(repo, piece)
     if not policy or piece["state"] != "Borrador":
         return
     reviewer = policy.can_review(repo.access.name)
@@ -849,7 +852,7 @@ def internal_review_panel(repo, piece, key):
     review = piece.get("internal_review", {})
     ident, rev = piece["id"], piece["revision"]
     with st.expander("Briefing y revisión interna", expanded=True):
-        st.caption("Solo equipo autorizado. Jazmín no ve el briefing ni los comentarios internos.")
+        st.caption("Solo equipo autorizado. El cliente no ve el briefing ni los comentarios internos.")
         if piece.get("briefing"):
             safe_line(piece["briefing"])
         if reviewer:
@@ -890,7 +893,7 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
             open_panel(panel_key, "Ver detalle", ("piece", p["id"]))
             return
         edit_key = key + "_edit"
-        if staff and can_edit_piece(repo) and st.session_state.get(edit_key):
+        if staff and can_edit_piece(repo, p) and st.session_state.get(edit_key):
             back_panel(edit_key, "Cancelar edición")
             st.caption("Una nueva versión cierra la revisión anterior y deja sin efecto su aprobación y programación.")
             piece_editor(repo, p, plans=plans, done=lambda: st.session_state.pop(edit_key, None))
@@ -932,18 +935,18 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
         if staff:
             if ready_to_share(repo, p) and st.button("Compartir para revisión", key=key+"_share"):
                 attempt(lambda: repo.transition(action, "Enviado"))
-            if can_handoff(repo) and state in ("Aprobado", "Aprobada con cambios") and st.button("Marcar programación interna", key=key+"_schedule"):
+            if can_handoff(repo, p) and state in ("Aprobado", "Aprobada con cambios") and st.button("Marcar programación interna", key=key+"_schedule"):
                 attempt(lambda: repo.transition(action, "Programado"))
-            if can_handoff(repo) and state in ("Aprobado", "Aprobada con cambios", "Programado"):
+            if can_handoff(repo, p) and state in ("Aprobado", "Aprobada con cambios", "Programado"):
                 with st.expander("Registrar publicación ya realizada"):
                     with st.form(key+"_published"):
                         day = st.date_input("Fecha real", now().date())
                         hour = st.time_input("Hora real", now().time().replace(second=0, microsecond=0))
                         if st.form_submit_button("Confirmar registro interno"):
                             attempt(lambda: repo.transition(action, "Publicado", published_at=datetime.combine(day, hour, TZ)))
-            if state not in ("Publicado", "Cancelado") and can_edit_piece(repo):
+            if state not in ("Publicado", "Cancelado") and can_edit_piece(repo, p):
                 open_panel(edit_key, "Editar")
-            if state not in ("Publicado", "Cancelado") and can_handoff(repo):
+            if state not in ("Publicado", "Cancelado") and can_handoff(repo, p):
                 cancel_key = key+"_cancel_check"
                 if st.session_state.get(cancel_key):
                     if st.button("Confirmar cancelación", key=key+"_cancel"):
