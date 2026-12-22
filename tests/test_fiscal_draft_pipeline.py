@@ -8,6 +8,8 @@ from am_hub_fiscal_draft_pipeline import Scope, Evidence, run
 from am_hub_payment_notice import body_html, notice_subject
 from am_hub_zoho_drafts import ZohoConfig, ZohoDraftClient
 from test_zoho_drafts import Response, Session
+from am_hub_fiscal_dispatch import ART, Queue
+from datetime import datetime, timedelta
 
 
 @pytest.fixture
@@ -92,3 +94,24 @@ def test_payable_requires_fresh_unpaid_and_a_live_matching_vep(setup):
             run(db,scope,p,fields,docs,box,day,allow_submit=True,absence_reviewed=True)
     assert run(db,scope,ready,fields,docs,box,day).startswith("Revisión humana")
     assert not s.calls
+
+
+def test_queue_restarts_with_private_artifacts_but_only_for_current_scope(setup):
+    args,config,day,create,read=setup
+    db,scope,proof,fields,docs=args
+    queue=Queue(db.parent.resolve())
+    at=datetime.combine(day,datetime.min.time(),ART)
+    assert queue.stage(scope,proof,fields,docs,at)==queue.stage(scope,proof,fields,docs,at)
+    assert queue.path.stat().st_mode & 0o777 == 0o600
+    pin=queue._binding(scope,proof,fields)
+    s=Session(create+read*2)
+    mailbox=ZohoDraftClient(config,s)
+    assert queue.tick(scope,proof,fields,mailbox,at).startswith("Bloqueado")
+    assert queue.tick(scope,proof,fields,mailbox,at-timedelta(seconds=1),approved=pin)=="Programado"
+    other=replace(scope,profile_id="DEMO-OTRA")
+    assert queue.tick(other,replace(proof,scope=other),fields,mailbox,at,approved=pin).startswith("Bloqueado")
+    assert not s.calls
+    for i in range(2):
+        assert Queue(db.parent.resolve()).tick(scope,proof,fields,mailbox,at,approved=pin,
+            absence_reviewed=True).startswith("Borrador verificado")
+    assert sum(m=="POST" and u.endswith("/messages") for (m,u),_ in s.calls)==1

@@ -106,6 +106,8 @@ def run(path, scope, proof, fields, documents, mailbox, day, *, existing_id=None
 def sandbox_preview():
     """Exercise the same journal and validation stages without any HTTP calls."""
     from types import SimpleNamespace
+    from datetime import datetime, timedelta
+    from am_hub_fiscal_dispatch import ART, Queue
 
     class LocalMailbox:
         config = SimpleNamespace(account_id="1")
@@ -129,9 +131,15 @@ def sandbox_preview():
     fields=dict(email=scope.email,cliente="Cuenta ficticia",resultado="Sin saldo",monto="0")
     mailbox=LocalMailbox()
     with TemporaryDirectory(prefix="amhub-draft-demo-") as directory:
-        args=(Path(directory)/"fiscal-draft-journal.sqlite3",scope,proof,fields,documents,mailbox,day)
-        first=run(*args,allow_submit=True,absence_reviewed=True)
-        second=run(*args,allow_submit=True,absence_reviewed=True)
+        directory=Path(directory).resolve()
+        at=datetime(2026,12,21,9,tzinfo=ART)
+        queue=Queue(directory)
+        queue.stage(scope,proof,fields,documents,at)
+        approved=queue._binding(scope,proof,fields)
+        early=queue.tick(scope,proof,fields,mailbox,at-timedelta(minutes=1),approved=approved)
+        first=queue.tick(scope,proof,fields,mailbox,at,approved=approved,absence_reviewed=True)
+        second=Queue(directory).tick(scope,proof,fields,mailbox,at,approved=approved,absence_reviewed=True)
     return {"primera_corrida":first, "segunda_corrida":second,
+            "antes_del_horario":early,
             "borradores_ficticios_creados":mailbox.posts, "adjuntos_ficticios":len(documents),
             "escrituras_externas":0}
