@@ -3795,6 +3795,12 @@ def sidebar():
             elif role == "equipo" and destino_cliente in clientes_asignados:
                 st.session_state["cliente_equipo_activo"] = destino_cliente
                 st.session_state["portal_tareas_filtro_destino"] = destino_cliente
+            target_piece = st.session_state.get("tarea_creativa_destino")
+            if (
+                role == "equipo" and target_piece and target_piece[0] in clientes_asignados
+                and st.session_state.get("menu_equipo_destino") == "Marketing digital"
+            ):
+                st.session_state["cliente_equipo_activo"] = target_piece[0]
             cliente_equipo = st.sidebar.selectbox(
                 ui("Cliente asignado"),
                 clientes_asignados,
@@ -11251,6 +11257,19 @@ def editorial_repo(cliente, *, client_view=False):
                         editorial_para_cliente(cliente))
         repo.calendar_admin_check = calendar_admin_check
 
+        def can_assign_creative_editor(editor):
+            current = load_users().get(editor)
+            if not current or current.get("role") != "equipo":
+                return False
+            assignments = cargar_asignaciones_equipo()
+            rows = assignments.to_dict("records") if assignments is not None else []
+            return any(
+                row.get("username") == editor and row.get("cliente") == cliente
+                and str(row.get("activo", "")).strip().casefold() in ("sí", "si", "activo", "true", "1")
+                for row in rows
+            )
+        repo.can_assign_creative_editor = can_assign_creative_editor
+
         from os import getenv
         pilot_client = getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
         if pilot_client and cliente == pilot_client:
@@ -11318,6 +11337,14 @@ def render_editorial_module(cliente, mode="calendar", *, marketing=False):
             role = st.session_state.get("role", "")
             # editorial_repo already revalidates the live user and the assigned client.
             equipo_semanal = marketing and role == "equipo" and bool(servicios_activos_cliente(cliente).get("digital"))
+            pieza_tarea = st.session_state.pop("tarea_creativa_destino", None) if marketing else None
+            if pieza_tarea and repo.access.role == "staff" and pieza_tarea[0] == cliente:
+                from am_hub_editorial_internal_review import can_edit_piece, policy_for
+                if policy_for(repo) and can_edit_piece(repo) and any(p["id"] == pieza_tarea[1] for p in repo.pieces()):
+                    scope = f"{cliente}_True_False_marketing"
+                    st.session_state["editorial_section_" + scope] = "Calendario"
+                    st.session_state["workspace_" + scope] = "Calendario"
+                    st.session_state["editorial_panel_" + scope] = ("piece", pieza_tarea[1])
             calendar_view(repo, review_only=mode == "approvals",
                           legacy=lambda: load_contenidos(cliente).fillna(""), materials=materials,
                           sources=lambda periodo: editoriales_fuentes(cliente, periodo),
@@ -12705,6 +12732,75 @@ def normalizar_tareas_internas(df):
     return df
 
 
+def render_crear_tarea_creativa():
+    """Separate form in Tareas internas; a common task never enters editorial."""
+    from sqlalchemy.exc import SQLAlchemyError
+    from am_hub_editorial_internal_review import policy_for
+    from am_hub_editorial_task_link import can_manage_link, create_linked_task
+    client = os.getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
+    if not client or not usar_postgres() or client not in clientes_visibles_para_usuario():
+        return
+    with st.expander("Crear tarea de creatividad · vincular borrador", expanded=False):
+        if not st.toggle("Preparar una tarea creativa", key="preparar_vinculo_tarea_creativa"):
+            return
+        repo = editorial_repo(client)
+        if not repo or not can_manage_link(repo):
+            st.warning("Solo la persona aprobadora del piloto puede asignar creatividad.")
+            return
+        policy = policy_for(repo)
+        drafts = {p["id"]: p for p in repo.pieces()
+                  if p["state"] == "Borrador" and not p.get("shared") and not p.get("internal_review")}
+        if not drafts:
+            st.info("No hay borradores elegibles. Primero creá un borrador en el calendario sin compartir.")
+            return
+        st.caption(f"Cliente: {client} · Responsable: {policy.editor}")
+        ident = st.selectbox("Borrador existente", tuple(drafts), format_func=lambda k:
+                             f'{drafts[k]["title"]} · v{drafts[k]["number"]} · {drafts[k]["scheduled"][:10]}')
+        with st.form("tarea_creativa_vinculada_" + ident):
+            briefing = st.text_area("Briefing interno", value=drafts[ident].get("briefing", ""), max_chars=4000)
+            due = st.date_input("Vencimiento para producción", value=date.today())
+            priority = st.selectbox("Prioridad", ("Alta", "Media", "Baja"), index=1)
+            if st.form_submit_button("Crear tarea de creatividad", type="primary"):
+                try:
+                    create_linked_task(repo, ident, drafts[ident]["revision"],
+                                       briefing=briefing, due=due, priority=priority)
+                except (PermissionError, ValueError) as error:
+                    st.error(str(error))
+                except SQLAlchemyError:
+                    LOGGER.exception("No se pudo vincular la tarea de creatividad.")
+                    st.error("No se pudo guardar la tarea vinculada. No se cambiaron piezas.")
+                else:
+                    _limpiar_cache_postgres()
+                    st.success("Tarea asignada y vinculada al mismo borrador. No se compartió con el cliente.")
+
+
+def mostrar_destino_tarea_creativa(row, role, username):
+    from am_hub_editorial_internal_review import can_edit_piece, policy_for
+    from am_hub_editorial_task_link import linked_task_id, piece_from_reference
+    client = str(row.get("cliente", "")).strip()
+    piece = piece_from_reference(row.get("id_externo"))
+    if (
+        not piece or not client or client != os.getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
+        or str(row.get("id")) != linked_task_id(client, piece)
+        or role not in ("equipo", "admin", "admin_general")
+        or (role == "equipo" and str(row.get("responsable_am", "")).strip() != username)
+    ):
+        return
+    if not st.button("Abrir pieza vinculada", key=f"abrir_pieza_vinculada_{row['id']}"):
+        return
+    repo = editorial_repo(client)
+    if not repo or not policy_for(repo) or not can_edit_piece(repo) or not any(p["id"] == piece for p in repo.pieces()):
+        st.warning("La pieza ya no está disponible para tu perfil.")
+        return
+    st.session_state["tarea_creativa_destino"] = (client, piece)
+    if role == "equipo":
+        st.session_state["menu_equipo_destino"] = "Marketing digital"
+    else:
+        st.session_state["menu_admin_destino"] = "Marketing digital"
+        st.session_state["cliente_editorial_activo"] = client
+    st.rerun()
+
+
 def render_tareas_internas(cliente_fijo="", modo="admin"):
     role = st.session_state.get("role", "")
     username = st.session_state.get("username", "")
@@ -13667,6 +13763,9 @@ def render_tareas_internas(cliente_fijo="", modo="admin"):
     # ========================================================
     # Alta de tarea
     # ========================================================
+
+    if role in ("admin", "admin_general") and modo == "admin":
+        render_crear_tarea_creativa()
 
     with st.expander(
         "Crear nueva tarea",
@@ -14908,6 +15007,7 @@ def render_tareas_internas(cliente_fijo="", modo="admin"):
                         # Solo se construye el formulario de
                         # la tarea actualmente seleccionada.
                         if tarjeta_abierta:
+                            mostrar_destino_tarea_creativa(row, role, username)
                             st.divider()
 
                             if role == "admin_general" and usar_postgres() and iva_legacy_eligible(row):
