@@ -148,3 +148,32 @@ and signature, test its isolated ACL, then request approval for
 that build alone to read only its two OAuth entries and for a single
 synthetic draft in the operator's own mailbox. Do not broaden the
 renewal binary's authorization or grant general access to Keychain.
+
+### First supervised live run and release gate
+
+* CCMA: the authorized operator opens the delegated session for the
+  one already approved case. Export and locally sign that exact scope.
+  Check the downloaded order and visible represented taxpayer, month
+  and existing VEP before reading. If the session is unavailable or
+  the scope differs, stop. The live result is a private observation:
+  verified payment imputation, still pending, or not verified. Keep the
+  VEP and payment statuses separate. Do not create a second VEP.
+* Do not use this existing case to test draft creation: its notice
+  was already sent. For one subsequent live vendor test supply an
+  operator-controlled destination, synthetic PDF and explicit separate
+  draft approval; for a real unsent notice require exact recipient,
+  obligation and fresh no-duplicate check in addition. Never send.
+* Build the candidate with `swiftc -D DRAFT_CANDIDATE` from the
+  reviewed source, substituting a private binding (no tokens in the
+  binding). Pin exact mailbox ID/address, two existing Keychain entry
+  labels, independent draft signer's public key, private durable journal
+  and `SingleDraftScope`: obligation, revision, recipient and content
+  seal (includes subject, HTML and each PDF name/hash). Its hash and
+  code signature are **specific to that binding**, not the disabled
+  fixture hash. Request approval for the exact protected install path,
+  hash/signature and read ACL on only those two entries for the new
+  binary; do not reauthorize the installed renewal-only verifier.
+  If that build or pinned scope isn't available, no installation or
+  access. On success require exact Drafts readback and PDF hashes; on
+  uncertainty reconcile the stored ID or stop without reposting.
+  The CCMA signing namespace is never accepted as draft authority.

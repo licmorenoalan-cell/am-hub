@@ -10,4 +10,7 @@ enum Binding {
     static let writerEnabled = false
     static let journal = "/nonexistent/am-hub-fixture.sqlite3"
     static let approvalKey = Data()
+    #if DRAFT_CANDIDATE
+    static let singleDraftScope: SingleDraftScope? = nil
+    #endif
 }

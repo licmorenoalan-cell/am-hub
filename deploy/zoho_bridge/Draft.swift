@@ -81,6 +81,24 @@ struct DraftJob: Decodable {
     }
 }
 
+/// Build-time fence for a single supervised draft. Independent of whichever
+/// signer created the envelope; a different signed job still cannot run.
+struct SingleDraftScope {
+    let obligation: String
+    let revision: String
+    let recipient: String
+    let contentSeal: String
+
+    func require(_ job: DraftJob) throws {
+        guard matches(obligation, #"\A[0-9a-f]{64}\z"#),
+              matches(revision, #"\A[0-9a-f]{64}\z"#),
+              matches(contentSeal, #"\A[0-9a-f]{64}\z"#),
+              job.obligation == obligation, job.revision == revision,
+              job.recipient == recipient, job.contentSeal == contentSeal
+        else { throw DraftFailure.approval }
+    }
+}
+
 final class DraftJournal {
     private let db: OpaquePointer
     init(path: String) throws {
