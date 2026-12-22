@@ -22,7 +22,7 @@ def connect():
 
 
 def http(method, path, payload=None):
-    remote = HTTPConnection("fixture-mail", 8080, timeout=8)
+    remote = HTTPConnection("fixture-mail", 8080, timeout=35)
     try:
         remote.request(method, path, None if payload is None else json.dumps(payload),
                        {"Content-Type": "application/json"})

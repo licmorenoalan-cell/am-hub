@@ -56,12 +56,19 @@ worker() {
 }
 worker "$run_id-one" >"$tmp/one.log" &
 first=$!
-worker "$run_id-two" >"$tmp/two.log" &
-second=$!
-wait "$first"
-wait "$second"
-grep -qx draft_needs_manual_reconciliation "$tmp/one.log"
+for attempt in {1..30}; do
+  if [[ $(status) == 1 ]]; then break; fi
+  if [[ $attempt == 30 ]]; then echo "First POST did not reach fixture" >&2; exit 1; fi
+  sleep 0.15
+done
+worker "$run_id-two" >"$tmp/two.log"
 grep -qx draft_needs_manual_reconciliation "$tmp/two.log"
+[[ $(docker exec "$run_id-db" psql -U worker_fixture -d worker_fixture -tAq \
+  -c "SELECT state FROM draft_claim") == pending ]]
+docker exec "$run_id-mail" python -c \
+  'import http.client; c=http.client.HTTPConnection("127.0.0.1",8080,timeout=1); c.request("GET","/release"); assert c.getresponse().status==200'
+wait "$first"
+grep -qx draft_needs_manual_reconciliation "$tmp/one.log"
 [[ $(worker "$run_id-restart") == draft_needs_manual_reconciliation ]]
 [[ $(status) == 1 ]]
 [[ $(docker exec "$run_id-db" psql -U worker_fixture -d worker_fixture -tAq \

@@ -2,13 +2,13 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import socket
-from threading import Lock
-import time
+from threading import Event, Lock
 
 
 class Handler(BaseHTTPRequestHandler):
     count = 0
     lock = Lock()
+    release = Event()
 
     def log_message(self, *_):
         pass
@@ -27,12 +27,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         with self.lock:
             Handler.count += 1
-        # Keep the first task outstanding so the second observes a pending claim.
-        time.sleep(2)
+        # The harness releases only after the competing worker exits.
+        if not Handler.release.wait(timeout=30):
+            self.send_error(504)
+            return
         self.connection.shutdown(socket.SHUT_RDWR)
         self.connection.close()
 
     def do_GET(self):
+        if self.path == "/release":
+            Handler.release.set()
+            self.send_response(200)
+            self.end_headers()
+            return
         if self.path != "/status":
             self.send_error(404)
             return
