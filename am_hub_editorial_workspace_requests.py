@@ -209,7 +209,7 @@ def stats(repo, pieces, lo, hi, settings, month=False):
 
 def calendar_view(repo, *, review_only=False, legacy=None, materials=None, sources=None,
                   reports=False, tracking_target=None, historical=None, client_section=None,
-                  marketing=False, activity="", staff_weekly=False):
+                  marketing=False, activity="", staff_weekly=False, staff_version_labels=False):
     with st.container(key="am_editorial_surface"):
         st.markdown("""<style>
         .st-key-am_editorial_surface [data-testid="stVerticalBlock"] {gap:.58rem}
@@ -248,7 +248,8 @@ def calendar_view(repo, *, review_only=False, legacy=None, materials=None, sourc
         return _calendar_view(repo, review_only=review_only, legacy=legacy, materials=materials, sources=sources,
                               reports=reports, tracking_target=tracking_target, historical=historical,
                               client_section=client_section, marketing=marketing, activity=activity,
-                              return_after_review=return_after_review, staff_weekly=staff_weekly)
+                              return_after_review=return_after_review, staff_weekly=staff_weekly,
+                              staff_version_labels=staff_version_labels)
 
 
 def open_panel(key, label, value=True, token="", **options):
@@ -262,7 +263,8 @@ def back_panel(key, label="Volver"):
 
 def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sources=None,
                    reports=False, tracking_target=None, historical=None, client_section=None,
-                   marketing=False, activity="", return_after_review=False, staff_weekly=False):
+                   marketing=False, activity="", return_after_review=False, staff_weekly=False,
+                   staff_version_labels=False):
     staff = repo.access.role == "staff"
     scope = f"{repo.client}_{staff}_{review_only}" + ("_marketing" if marketing else "")
     state = st.session_state
@@ -378,6 +380,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                         selected = next((first for first, last in windows.items() if first <= upcoming <= last), selected)
                     elif windows:
                         selected = selected or next(iter(windows))
+                if staff_board and staff_version_labels and section == "Calendario" and windows:
+                    selected = selected or next(iter(windows))
                 state[week_key] = selected
             else:
                 selected = state[week_key]
@@ -492,7 +496,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                         and p.get("internal_review", {}).get("status") in selection["state"]))
                and (not review_only or p["review_open"])]
     if ((pilot and not staff) or staff_board) and mode == "Semana" and not review_only:
-        weekly_summary(display, lo, hi, panel_key, staff=staff)
+        weekly_summary(display, lo, hi, panel_key, staff=staff,
+                       show_version=staff_board and staff_version_labels)
         if not client_board and (visits or history):
             with st.expander("Jornadas e historial"):
                 render_agenda(repo, scope, get_materials, (), visits, mode, lo, hi, staff, review_only, plans,
@@ -568,7 +573,7 @@ def editorial_board_approved(piece):
     return bool(piece.get("approved") and piece.get("state") in ("Aprobado", "Aprobada con cambios", "Programado", "Publicado"))
 
 
-def board_piece_html(piece, *, review=False, staff=False):
+def board_piece_html(piece, *, review=False, staff=False, show_version=False):
     network = piece["channel"]
     palette = tuple(NETWORKS).index(network) if network in NETWORKS else tuple(NETWORKS).index("Otro")
     fmt = {"Story": "Historia", "Feed": "Post"}.get(piece["format"], piece["format"])
@@ -578,11 +583,16 @@ def board_piece_html(piece, *, review=False, staff=False):
     if staff and piece["state"] == "Borrador":
         status = piece.get("internal_review", {}).get("status", status)
     status_class = " am-board-authorized" if piece["state"] in ("Aprobado", "Aprobada con cambios") else ""
+    version = ""
+    if staff and show_version and piece.get("number"):
+        version_label = f'v{piece["number"]} · versión ' + (
+            "autorizada" if editorial_board_approved(piece) else "vigente")
+        version = f'<span class="am-board-chip">{html.escape(version_label)}</span>'
     return (f'<div class="am-board-card am-board-network-{palette}">'
             f'<span class="am-board-chip">{html.escape(info)}</span>'
             f'<strong>{html.escape(piece["title"])}</strong>'
             f'<span class="am-board-time">{html.escape(piece["scheduled"][11:16])}</span>'
-            f'<span class="am-board-review-status{status_class}">{html.escape(status)}</span></div>'), False
+            f'<span class="am-board-review-status{status_class}">{html.escape(status)}</span>{version}</div>'), False
 
 
 def client_piece_state(state):
@@ -644,7 +654,7 @@ def board_style():
     </style>''', unsafe_allow_html=True)
 
 
-def weekly_summary(pieces, lo, hi, panel_key, *, staff=False):
+def weekly_summary(pieces, lo, hi, panel_key, *, staff=False, show_version=False):
     board_style()
     days = day_groups((p for p in pieces if staff or p["state"] != "Cancelado"), lo, hi)
     if not days:
@@ -658,7 +668,7 @@ def weekly_summary(pieces, lo, hi, panel_key, *, staff=False):
                 if not day_pieces:
                     st.caption("Sin piezas")
                 for p in day_pieces:
-                    card, _ = board_piece_html(p, staff=staff)
+                    card, _ = board_piece_html(p, staff=staff, show_version=show_version)
                     st.markdown(card, unsafe_allow_html=True)
                     open_panel(panel_key, "Ver detalle", ("piece", p["id"]), help=p["title"])
 
@@ -1681,7 +1691,7 @@ def shoot_card(repo, scope, materials, ident, rev, s, *, opened=False, panel_key
             open_panel(panel_key, "Ver jornada", ("shoot", ident))
             return
         edit_key = "edit_shoot_"+scope+ident+str(rev)
-        if staff and can_edit_piece(repo) and st.session_state.get(edit_key):
+        if staff and st.session_state.get(edit_key):
             back_panel(edit_key, "Cancelar edición")
             shoot_editor(repo, scope, materials(), ident, rev, s, done=lambda: st.session_state.pop(edit_key, None))
             return
