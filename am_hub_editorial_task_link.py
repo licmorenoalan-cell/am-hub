@@ -1,11 +1,13 @@
 """Create one private work ticket for a real editorial draft, in the same transaction."""
+import json
 import re
-from datetime import date
+from datetime import date, datetime
 from uuid import NAMESPACE_URL, uuid5
 
-from sqlalchemy import text
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 
-from am_hub_editorial import Conflict, now
+from am_hub_editorial import DOCS, Conflict, _scope, now, planned_piece
 from am_hub_editorial_internal_review import policy_for
 
 PREFIX = "editorial:piece:v1:"
@@ -27,7 +29,7 @@ def can_manage_link(repo):
     return bool(policy and repo.access.role == "staff" and policy.can_review(repo.access.name))
 
 
-def create_linked_task(repo, ident, expected, *, briefing, due, priority):
+def _link(repo, ident, expected, *, briefing, due, priority, draft=None):
     """The host must supply an editor-assignment verifier bound to this account."""
     if not can_manage_link(repo):
         raise PermissionError("Solo la persona aprobadora del piloto puede asignar creatividad.")
@@ -47,23 +49,38 @@ def create_linked_task(repo, ident, expected, *, briefing, due, priority):
     reference = PREFIX + ident
     with repo.engine.begin() as conn:
         rev, doc = repo._read(conn, "piece", ident)
-        if not doc:
+        if not doc and draft is None:
             raise Conflict("El borrador ya no existe en esta cuenta.")
         prior = conn.execute(text(
             'SELECT cliente, id_externo FROM tareas WHERE id = :task_id'
         ), {"task_id": task_id}).first()
         if prior:
             if prior.cliente == repo.client and prior.id_externo == reference:
+                if draft is not None and doc:
+                    return task_id
                 raise Conflict("Esta pieza ya tiene una tarea de creatividad. No se creó otra.")
             raise Conflict("El identificador de la tarea no está disponible.")
-        if not expected or expected != rev:
-            raise Conflict("El borrador cambió. Volvé a abrir la versión vigente.")
-        version = doc["versions"][-1]
+        if draft is None:
+            if not expected or expected != rev:
+                raise Conflict("El borrador cambió. Volvé a abrir la versión vigente.")
+            version = doc["versions"][-1]
+        else:
+            if doc:
+                raise Conflict("La pieza ya existe; elegí el borrador existente.")
+            drafts = conn.execute(select(DOCS.c.body).where(_scope(DOCS, repo.client, kind="piece"))).scalars()
+            coordinate = lambda v: (v["title"].casefold(), v["scheduled"], v["channel"], v["format"])
+            for raw in drafts:
+                current = json.loads(raw)["versions"][-1]
+                if current["state"] != "Cancelado" and coordinate(current) == coordinate(draft):
+                    raise Conflict("Hay una pieza con el mismo título, fecha, red y formato. Vinculá el borrador existente.")
+            version = dict(draft, number=1, state="Borrador", shared=False, approved=False, asset=None)
+            doc = dict(versions=[version], history=[repo._event(1, "Nueva versión")])
         if version["state"] != "Borrador" or version.get("shared") or version.get("internal_review"):
             raise ValueError("Elegí un borrador no compartido que todavía no ingresó a revisión interna.")
         # Revalidate role and delegation directly before starting the writes.
         if not can_manage_link(repo) or not can_assign(editor):
             raise PermissionError("Cambió la asignación o tu acceso a esta cuenta.")
+        doc["linked_creative_task"] = True
         doc["briefing"] = brief
         doc["history"].append(repo._event(version["number"], "Briefing interno actualizado"))
         repo._save(conn, "piece", ident, rev, doc)
@@ -82,3 +99,32 @@ def create_linked_task(repo, ident, expected, *, briefing, due, priority):
         conn.execute(text(f'INSERT INTO "tareas" ({columns}) VALUES ({params})'),
                      {key: str(value) for key, value in fields.items()})
     return task_id
+
+
+
+def create_linked_task(repo, ident, expected, *, briefing, due, priority):
+    return _link(repo, ident, expected, briefing=briefing, due=due, priority=priority)
+
+
+def create_draft_and_task(repo, *, title, scheduled, channel, format, briefing, due, priority):
+    draft = planned_piece(title, scheduled, channel, format, "")
+    if type(due) is not date or due > datetime.fromisoformat(draft["scheduled"]).date():
+        raise ValueError("La entrega interna no puede ser posterior a la publicación.")
+    signature = repr((repo.client, draft["title"].casefold(), draft["scheduled"], channel, format))
+    ident = uuid5(NAMESPACE_URL, "amhub:new-editorial:" + signature).hex
+    try:
+        return _link(repo, ident, 0, briefing=briefing, due=due, priority=priority, draft=draft)
+    except IntegrityError:
+        # A concurrent submit can create the same deterministic pair first.
+        return _link(repo, ident, 0, briefing=briefing, due=due, priority=priority, draft=draft)
+
+
+def return_task_for_changes(repo, connection, ident, editor):
+    """Return only the deterministic task belonging to the reviewed piece and account."""
+    connection.execute(text(
+        'UPDATE tareas SET estado = :state, actualizado_por = :actor, fecha_actualizacion = :updated '
+        'WHERE id = :task_id AND cliente = :client AND id_externo = :reference '
+        'AND categoria = :category AND responsable_am = :editor AND estado <> :state'
+    ), dict(state="Pendiente", actor=repo.access.name, updated=now().date().isoformat(),
+            task_id=linked_task_id(repo.client, ident), client=repo.client, reference=PREFIX + ident,
+            category=CREATIVE, editor=editor))

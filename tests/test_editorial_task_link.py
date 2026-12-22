@@ -182,4 +182,64 @@ def editorial_repo(_):
     assert not app.exception
     assert any("No se compartió con el cliente" in s.value for s in app.success)
     assert any("Cantidad de piezas: 1" == m.value for m in app.markdown)
+    app.radio[0].set_value("Crear un borrador nuevo").run()
+    app.text_input[0].set_value("Nuevo desde Tareas internas")
+    app.text_area[0].set_value("Briefing para la nueva pieza")
+    next(b for b in app.button if b.label == "Crear tarea y borrador privado").click().run()
+    assert not app.exception
+    assert any("Cantidad de piezas: 2" == m.value for m in app.markdown)
     cache_resource.clear()
+
+
+def test_create_once_and_reopen_same_task_for_version_two(accounts):
+    from am_hub_editorial_internal_review import decide, request
+    from am_hub_editorial_task_link import create_draft_and_task
+    alan, lali, jaz, other = accounts
+    scheduled = datetime(2027, 1, 6, 9, tzinfo=TZ)
+    payload = dict(title="Creative test", scheduled=scheduled, channel="Instagram", format="Feed",
+                   briefing="Briefing privado", due=date(2027, 1, 5), priority="Alta")
+    with pytest.raises(PermissionError):
+        create_draft_and_task(other, **payload)
+    task_id = create_draft_and_task(alan, **payload)
+    assert create_draft_and_task(alan, **payload) == task_id
+    assert len(tasks(alan)) == len(alan.pieces()) == 1
+    assert tasks(alan)[0]["fecha_limite"] == "2027-01-05"
+    assert jaz.pieces() == []
+    draft = lali.pieces()[0]
+    ident = draft["id"]
+    asset = ("art.png", "image/png", b"\x89PNG\r\n\x1a\nfixture")
+    lali.save_piece(dict(draft, copy="Texto definitivo"), ident, draft["revision"], media=asset)
+    request(lali, ident, 2)
+    decide(alan, ident, 3, approve=True)
+    alan.transition([(ident, 4)], "Enviado")
+    with alan.engine.begin() as conn:
+        conn.execute(text("UPDATE tareas SET estado='Finalizada' WHERE id=:id"), {"id": task_id})
+    jaz.transition([(ident, 5)], "Cambios solicitados", "Ajustar el copy")
+    assert tasks(alan)[0]["id"] == task_id and tasks(alan)[0]["estado"] == "Pendiente"
+    p = lali.pieces()[0]
+    old = p["number"]
+    lali.save_piece(dict(p, copy="Texto corregido"), ident, p["revision"], media=asset)
+    assert jaz.pieces()[0]["number"] == old
+    assert jaz.pieces()[0]["state"] == "Revisión cerrada"
+    with pytest.raises(PermissionError):
+        alan.transition([(ident, 7)], "Enviado")
+    request(lali, ident, 7)
+    decide(alan, ident, 8, approve=True)
+    alan.transition([(ident, 9)], "Enviado")
+    jaz.transition([(ident, 10)], "Aprobado")
+    p = alan.pieces()[0]
+    alan.save_piece(dict(p, scheduled="2027-01-09T09:00:00-03:00"), ident, p["revision"])
+    assert jaz.pieces()[0]["number"] == old + 1 and jaz.pieces()[0]["state"] == "Aprobado"
+    assert len(tasks(alan)) == 1
+
+
+def test_creating_pair_rolls_back_draft_when_task_insertion_fails(accounts):
+    from am_hub_editorial_task_link import create_draft_and_task
+    alan, lali, jaz, _ = accounts
+    with alan.engine.begin() as conn:
+        conn.execute(text("CREATE TRIGGER fail_creative BEFORE INSERT ON tareas BEGIN SELECT RAISE(ABORT,'test only'); END"))
+    with pytest.raises(IntegrityError):
+        create_draft_and_task(alan, title="Rollback", scheduled=datetime(2027, 1, 6, 9, tzinfo=TZ),
+                              channel="Instagram", format="Feed", briefing="Private",
+                              due=date(2027, 1, 5), priority="Alta")
+    assert not alan.pieces() and not lali.pieces() and not jaz.pieces() and not tasks(alan)

@@ -11269,6 +11269,7 @@ def editorial_repo(cliente, *, client_view=False):
                 for row in rows
             )
         repo.can_assign_creative_editor = can_assign_creative_editor
+        repo.linked_task_cycle_available = usar_postgres()
 
         from os import getenv
         pilot_client = getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
@@ -12736,7 +12737,7 @@ def render_crear_tarea_creativa():
     """Separate form in Tareas internas; a common task never enters editorial."""
     from sqlalchemy.exc import SQLAlchemyError
     from am_hub_editorial_internal_review import policy_for
-    from am_hub_editorial_task_link import can_manage_link, create_linked_task
+    from am_hub_editorial_task_link import can_manage_link, create_linked_task, create_draft_and_task
     client = os.getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
     if not client or not usar_postgres() or client not in clientes_visibles_para_usuario():
         return
@@ -12748,6 +12749,34 @@ def render_crear_tarea_creativa():
             st.warning("Solo la persona aprobadora del piloto puede asignar creatividad.")
             return
         policy = policy_for(repo)
+        from datetime import datetime, time
+        from am_hub_editorial import CHANNELS, FORMATS, TZ
+        crear = st.radio("Pieza del calendario", ("Vincular borrador existente", "Crear un borrador nuevo"), horizontal=True)
+        if crear == "Crear un borrador nuevo":
+            st.caption(f"Cliente: {client} · Responsable: {policy.editor}")
+            with st.form("tarea_creativa_borrador_nuevo"):
+                title = st.text_input("Título de la pieza", max_chars=255)
+                channel = st.selectbox("Red", CHANNELS)
+                format = st.selectbox("Formato de publicación", FORMATS)
+                publication_day = st.date_input("Fecha prevista de publicación", value=date.today())
+                publication_time = st.time_input("Hora prevista de publicación", value=time(9))
+                briefing = st.text_area("Briefing interno", max_chars=4000)
+                due = st.date_input("Entrega interna a Alan", value=date.today())
+                priority = st.selectbox("Prioridad", ("Alta", "Media", "Baja"), index=1)
+                if st.form_submit_button("Crear tarea y borrador privado", type="primary"):
+                    try:
+                        create_draft_and_task(repo, title=title,
+                            scheduled=datetime.combine(publication_day, publication_time, tzinfo=TZ),
+                            channel=channel, format=format, briefing=briefing, due=due, priority=priority)
+                    except (PermissionError, ValueError) as error:
+                        st.error(str(error))
+                    except SQLAlchemyError:
+                        LOGGER.exception("No se pudo crear la pieza y la tarea.")
+                        st.error("No se pudo guardar. No se creó ninguna pieza ni tarea nueva.")
+                    else:
+                        _limpiar_cache_postgres()
+                        st.success("Tarea y borrador vinculados. No se compartió con el cliente.")
+            return
         drafts = {p["id"]: p for p in repo.pieces()
                   if p["state"] == "Borrador" and not p.get("shared") and not p.get("internal_review")}
         if not drafts:
