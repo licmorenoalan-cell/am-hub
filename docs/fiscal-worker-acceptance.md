@@ -2,6 +2,15 @@
 
 ## Worker
 
+El ensayo documental `python -m pytest -q tests/test_fiscal_orchestration_fixture.py`
+recorre IVA y CCMA de Monotributo con expedientes sintéticos. Usa la cola y
+diario locales, con checkpoints separados de cálculo, documento, acuse,
+VEP y borrador; CCMA no exige una DDJJ. Cuando se pierde la respuesta de
+guardado, solo concilia por un ID confirmado y no intenta otro POST. No
+infiere el pago del VEP. Para pasar a un ensayo real, validar fuentes y
+vigencia con el lector autorizado; confirmar aparte el permiso de borrador
+y relectura de adjuntos en Zoho. No conecta portales ni instala un timer.
+
 Las plantillas Linux en deploy/systemd son solo para el preflight de inventario.
 No están instaladas. Validarlas con systemd-analyze verify en el host privado
 elegido; crear primero un usuario dedicado y un rol PostgreSQL SELECT-only con
