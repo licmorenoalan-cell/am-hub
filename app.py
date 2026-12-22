@@ -11200,7 +11200,8 @@ def editorial_repo(cliente, *, client_view=False):
                         editorial_para_cliente(cliente))
         repo.calendar_admin_check = calendar_admin_check
 
-        pilot_client = os.environ.get("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
+        from os import getenv
+        pilot_client = getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
         if pilot_client and cliente == pilot_client:
             from am_hub_editorial_internal_review import Policy
             def editorial_actor_check(stage):
@@ -11211,8 +11212,8 @@ def editorial_repo(cliente, *, client_view=False):
                             and st.session_state.get("role") == role
                             and cliente in clientes_visibles_para_usuario() and editorial_para_cliente(cliente))
             repo.internal_review_policy = Policy(
-                os.environ.get("AM_HUB_INTERNAL_REVIEW_REVIEWER", "").strip(),
-                os.environ.get("AM_HUB_INTERNAL_REVIEW_EDITOR", "").strip(),
+                getenv("AM_HUB_INTERNAL_REVIEW_REVIEWER", "").strip(),
+                getenv("AM_HUB_INTERNAL_REVIEW_EDITOR", "").strip(),
                 editorial_actor_check,
             )
 
