@@ -28,6 +28,15 @@ and revocation blocking a later attempt. A POST already attempted cannot
 be undone by revocation; it remains pending reconciliation. This is
 fixture wiring, not a production database permission or migration.
 
+`test-containers.sh` also runs an independent simulated Monotributo
+period: an early event does nothing; at the catalog date it takes the
+approved order, downloads an existing one-page synthetic VEP over GET,
+reconciles identity/status/deadline and pinned PDF hash, prepares a
+private temporary attachment, creates one mock draft, then verifies
+its bytes on two separate processes. It never emits or pays a VEP.
+`created` in the journal denotes a draft ID; readback is the separate
+verification and does not imply delivery or payment.
+
 The default command prints `worker_disabled` without network access.
 `cloud-run-job.yaml.example` is a review-only manifest with missing
 project/identity/image, one task, parallelism one, zero task retries, 120 s

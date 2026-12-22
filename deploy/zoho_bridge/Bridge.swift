@@ -110,10 +110,17 @@ func renewableAccess(
             exit(2)
         }
         #else
+        #if DRAFT_CANDIDATE
+        guard operation == ["--process-approved-draft"] else {
+            print("unsupported_operation")
+            exit(2)
+        }
+        #else
         guard operation == ["--check-renewal"] || operation == ["--process-approved-draft"] else {
             print("unsupported_operation")
             exit(2)
         }
+        #endif
         #endif
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
