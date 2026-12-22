@@ -1,0 +1,94 @@
+from dataclasses import replace
+from datetime import date
+from hashlib import sha256
+
+import pytest
+
+from am_hub_fiscal_draft_pipeline import Scope, Evidence, run
+from am_hub_payment_notice import body_html, notice_subject
+from am_hub_zoho_drafts import ZohoConfig, ZohoDraftClient
+from test_zoho_drafts import Response, Session
+
+
+@pytest.fixture
+def setup(tmp_path):
+    tmp_path.chmod(0o700)
+    scope=Scope("DEMO-FICHA","00000000019","2026-11","123","fixture@example.com")
+    documents={"ddjj":b"%PDF-fixture-ddjj","acuse":b"%PDF-fixture-acuse"}
+    day=date(2026,12,21)
+    proof=Evidence(scope,"9999999990",day,"0",tuple(sorted(
+        (k,sha256(v).hexdigest()) for k,v in documents.items())),True)
+    fields=dict(email=scope.email,cliente="Prueba",resultado="Sin saldo",monto="0")
+    config=ZohoConfig("fixture","fixture","fixture","123","demo@example.com")
+    normalized=dict(fields,periodo=scope.period,impuesto="IVA",vencimiento="21/12/2026")
+    read=[
+        Response({"access_token":"demo"}),
+        Response({"data":[dict(folderType="Drafts",folderId="33")]}),
+        Response({"data":dict(folderId="33",messageId="456",subject=notice_subject(normalized),
+                              toAddress=scope.email,fromAddress=config.from_address)}),
+        Response({"data":{"attachments":[dict(attachmentName=f"{k.upper()} IVA {scope.period}.pdf") for k in documents]}}),
+        Response({"data":{"content":body_html(normalized)}}),
+    ]
+    create=[Response({"access_token":"demo"}),Response({"data":[dict(name="Contable",content="Depto. Contable")]}),
+            *[Response({"data":dict(attachmentName="fixture.pdf",attachmentPath="path",storeName="demo")})
+              for _ in documents],Response({"data":{"messageId":"456"}})]
+    return (tmp_path/"fiscal-draft-journal.sqlite3", scope, proof, fields, documents), config, day, create, read
+
+
+def test_existing_is_read_only_and_never_recreated(setup):
+    args, config, day, _, read=setup
+    s=Session(read*2)
+    for i in range(2):
+        assert run(*args,ZohoDraftClient(config,s),day,existing_id="456").startswith("Borrador verificado")
+    assert all(method=="GET" or url.endswith("/oauth/v2/token") for (method,url),_ in s.calls)
+
+
+def test_create_then_verify_and_retry_without_second_draft_post(setup):
+    args, config, day, create, read=setup
+    s=Session(create+read*2)
+    for i in range(2):
+        assert run(*args,ZohoDraftClient(config,s),day,allow_submit=True,absence_reviewed=True).startswith("Borrador verificado")
+    posts=[kw["json"] for (method,url),kw in s.calls if method=="POST" and url.endswith("/messages")]
+    assert len(posts)==1 and posts[0]["mode"]=="draft" and len(posts[0]["attachments"])==2
+
+
+def test_timeout_requires_exact_reference_and_never_reposts(setup):
+    args, config, day, create, read=setup
+    s=Session(create[:-1]+[TimeoutError("fixture")]+read)
+    for i in range(2):
+        assert run(*args,ZohoDraftClient(config,s),day,allow_submit=True,absence_reviewed=True).startswith("Revisión humana")
+    assert run(*args,ZohoDraftClient(config,s),day,existing_id="456").startswith("Borrador verificado")
+    assert sum(m=="POST" and u.endswith("/messages") for (m,u),_ in s.calls)==1
+
+
+def test_default_and_identity_or_document_mismatch_never_use_mailbox(setup):
+    args, config, day, _, _=setup
+    db,scope,proof,fields,docs=args
+    s=Session([])
+    mailbox=ZohoDraftClient(config,s)
+    assert run(*args,mailbox,day).startswith("Revisión humana")
+    for change in ((replace(scope,profile_id="DEMO-OTRA"),proof,fields,docs),
+                   (scope,proof,dict(fields,email="otra@example.com"),docs),
+                   (scope,proof,fields,dict(docs,ddjj=b"%PDF-other"))):
+        with pytest.raises(ValueError):
+            run(db,*change,mailbox,day,allow_submit=True,absence_reviewed=True)
+    assert not s.calls
+
+
+def test_payable_requires_fresh_unpaid_and_a_live_matching_vep(setup):
+    from datetime import timedelta
+    args, config, day, _, _=setup
+    db,scope,proof,fields,docs=args
+    docs=dict(docs,vep=b"%PDF-ticket")
+    ready=replace(proof,balance="23,04",vep_amount="23,04",vep_expires=day+timedelta(days=1),
+                  unpaid_verified_on=day,reviewed_hashes=tuple(sorted(
+                      (k,sha256(v).hexdigest()) for k,v in docs.items())))
+    fields=dict(fields,monto="23,04",resultado="A pagar")
+    s=Session([])
+    box=ZohoDraftClient(config,s)
+    for p in (replace(ready,vep_expires=day),replace(ready,unpaid_verified_on=None),
+              replace(ready,vep_amount="22,00"),replace(ready,due=day-timedelta(days=1))):
+        with pytest.raises(ValueError,match="vigencia"):
+            run(db,scope,p,fields,docs,box,day,allow_submit=True,absence_reviewed=True)
+    assert run(db,scope,ready,fields,docs,box,day).startswith("Revisión humana")
+    assert not s.calls

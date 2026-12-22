@@ -45,6 +45,56 @@ class ZohoDraftClient:
         except Exception:
             raise ZohoDraftError('No se pudo confirmar la operación. Revisá Borradores en Zoho antes de reintentar.') from None
 
+    def _headers(self):
+        token=self._request('POST',self.config.accounts_url+'/oauth/v2/token',data={
+            'grant_type':'refresh_token','client_id':self.config.client_id,
+            'client_secret':self.config.client_secret,'refresh_token':self.config.refresh_token})
+        access=token.get('access_token')
+        if not isinstance(access,str) or not access:
+            raise ZohoDraftError('No se pudo renovar el acceso a Zoho.')
+        return {'Authorization':'Zoho-oauthtoken '+access}
+
+    def verify_draft(self, message_id, fields, attachments):
+        """Read only an exact ID from this account's Drafts folder."""
+        from collections import Counter
+        from email.utils import getaddresses
+        from html import unescape
+        from am_hub_payment_notice import notice_subject, named_attachments, calendar_attachments, body_html
+        if not re.fullmatch(r'\d+', str(message_id)):
+            raise ValueError('Identificador Zoho inválido.')
+        headers=self._headers()
+        base=self.config.mail_url+'/api/accounts/'+self.config.account_id+'/folders'
+        data=self._request('GET',base,headers=headers).get('data')
+        folders=[str(x.get('folderId')) for x in data if isinstance(x,dict) and
+                 x.get('folderType')=='Drafts'] if isinstance(data,list) else []
+        if len(folders)!=1 or not re.fullmatch(r'\d+',folders[0]):
+            raise ZohoDraftError('No se verificó la carpeta Borradores.')
+        path=f'{base}/{folders[0]}/messages/{message_id}'
+        detail=self._request('GET',path+'/details',headers=headers).get('data')
+        def addresses(value):
+            return sorted(a.casefold() for _,a in getaddresses([unescape(str(value))]) if a)
+        if (not isinstance(detail,dict) or str(detail.get('folderId'))!=folders[0]
+                or str(detail.get('messageId'))!=str(message_id)
+                or detail.get('subject')!=notice_subject(fields)
+                or addresses(detail.get('toAddress'))!=addresses(fields['email'])
+                or addresses(detail.get('fromAddress'))!=addresses(self.config.from_address)
+                or any(str(detail.get(k,'')).strip().casefold() not in ('','not provided')
+                       for k in ('ccAddress','bccAddress'))):
+            raise ZohoDraftError('No coincide el borrador, su asunto o sus destinatarios.')
+        raw=self._request('GET',path+'/attachmentinfo',headers=headers).get('data')
+        values=raw.get('attachments') if isinstance(raw,dict) else None
+        expected=named_attachments(fields,attachments)+calendar_attachments(fields)
+        if (not isinstance(values,list) or not all(isinstance(v,dict) for v in values)
+                or Counter(str(v.get('attachmentName')) for v in values)!=Counter(n for n,_ in expected)):
+            raise ZohoDraftError('Los adjuntos del borrador no coinciden.')
+        body=self._request('GET',path+'/content',headers=headers).get('data')
+        def visible(value):
+            return ' '.join(unescape(re.sub(r'<[^>]*>', ' ', value)).split())
+        if (not isinstance(body,dict) or not isinstance(body.get('content'),str)
+                or visible(body_html(fields)) not in visible(body['content'])):
+            raise ZohoDraftError('No se confirmó el contenido del borrador.')
+        return {'message_id':str(message_id),'attachments':len(values)}
+
     def create_draft(self,fields,attachments):
         from am_hub_payment_notice import notice_items,notice_subject,named_attachments,body_html,MAX_BYTES,calendar_attachments
         notice_items(fields)
@@ -59,12 +109,7 @@ class ZohoDraftClient:
             prepared.append((name,data,'application/pdf'))
         for name,ics in calendar_attachments(fields):
             prepared.append((name,ics,'text/calendar'))
-        token=self._request('POST',self.config.accounts_url+'/oauth/v2/token',data={
-            'grant_type':'refresh_token','client_id':self.config.client_id,
-            'client_secret':self.config.client_secret,'refresh_token':self.config.refresh_token})
-        access=token.get('access_token')
-        if not access: raise ZohoDraftError('No se pudo renovar el acceso a Zoho.')
-        headers={'Authorization':'Zoho-oauthtoken '+access}
+        headers=self._headers()
         signatures=self._request('GET',self.config.mail_url+'/api/accounts/signature',headers=headers)
         signature=select_accounting_signature(signatures)
         base=self.config.mail_url+'/api/accounts/'+self.config.account_id+'/messages'

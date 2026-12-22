@@ -12,6 +12,11 @@ def render(st):
         return
     st.subheader(LABEL)
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
+    if st.checkbox("Ensayar entrega de IVA a borrador"):
+        from am_hub_fiscal_draft_pipeline import sandbox_preview
+        st.caption("Buzón local ficticio. Verifica acuse, adjuntos y segunda corrida; no usa Zoho ni ARCA.")
+        st.json(sandbox_preview())
+        return
     if st.checkbox("Ensayar DDJJ de IVA e Ingresos Brutos"):
         from am_hub_fiscal_filing_acceptance import preview
         report = preview(DEMO_DAY)

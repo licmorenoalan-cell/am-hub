@@ -250,6 +250,9 @@ def main():
                                    r["preparacion"]["pago"] == "No evaluado" for r in ddjj["obligaciones"])
                         assert any(r["preparacion"]["pago"] == "Pago verificado (prueba)" and
                                    not r["preparacion"]["revision_humana"] for r in ddjj["obligaciones"])
+                        admin.get_by_text("Ensayar entrega de IVA a borrador", exact=True).click()
+                        expect(admin.get_by_text("Buzón local ficticio.", exact=False)).to_be_visible()
+                        expect(admin.get_by_text("Borrador verificado · no enviado", exact=False).first).to_be_visible()
                         client = sign_in("editorial-a", 390)
                         expect(client.get_by_text("Piloto fiscal · simulación", exact=True)).to_have_count(0)
                         browser.close()
