@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 @main enum FixtureCheck {
     static func main() async throws {
@@ -46,6 +47,107 @@ import Foundation
                 ? [Binding.clientSecretService] : [Binding.clientSecretService, Binding.refreshService]))
             cases += 1
         }
-        print("\(cases) fixture cases passed")
+        print("\(cases) renewal cases passed")
+        try await draftCases()
+    }
+
+    static func draftCases() async throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let now = Date()
+        let pdf = Data("%PDF-fixture only".utf8)
+        let hash = SHA256.hash(data: pdf).map { String(format:"%02x",$0) }.joined()
+        let original: [String:Any] = [
+            "purpose":"amhub-fiscal-draft-v1","obligation":String(repeating:"a",count:64),
+            "revision":String(repeating:"b",count:64),"expiresAt":Int(now.timeIntervalSince1970)+60,
+            "sender":Binding.address,"accountID":Binding.accountID,"recipient":"recipient@example.com",
+            "subject":"Fixture","html":"<p>Fixture</p>",
+            "pdfs":[["name":"test.pdf","sha256":hash,"bytes":pdf.base64EncodedString()]]
+        ]
+        func payload(_ fields: [String:Any]) throws -> Data { try JSONSerialization.data(withJSONObject:fields) }
+        func grant(_ fields: [String:Any], signed: Data? = nil) throws -> DraftJob {
+            let bytes = try payload(fields)
+            let signature = try key.signature(for: signed ?? bytes)
+            let envelope = try payload(["payload":bytes.base64EncodedString(),
+                                        "signature":signature.base64EncodedString()])
+            return try DraftJob.validated(envelope,now:now,publicKey:key.publicKey.rawRepresentation)
+        }
+        for (field,value) in [("recipient","recipient@example.com,other@example.com"),
+                              ("sender","other@example.com"),("accountID","999"),
+                              ("expiresAt",0), ("pdfs",[["name":"test.pdf","sha256":String(repeating:"0",count:64),
+                                                         "bytes":pdf.base64EncodedString()]])] as [(String,Any)] {
+            var altered = original
+            altered[field] = value
+            do { _ = try grant(altered); fatalError("invalid signed grant accepted") }
+            catch DraftFailure.approval {}
+        }
+        var changed = original
+        changed["recipient"] = "other@example.com"
+        do { _ = try grant(changed,signed:payload(original)); fatalError("tampered grant accepted") }
+        catch DraftFailure.approval {}
+
+        let job = try grant(original)
+        for scenario in ["valid","uncertain","wrong_pdf","wrong_readback_recipient"] {
+            let dir = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+                .appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,
+                                                    attributes:[.posixPermissions:0o700])
+            defer { try? FileManager.default.removeItem(at:dir) }
+            let path = dir.appendingPathComponent("journal").path
+            var uploads = 0, saves = 0
+            func transport(_ req: URLRequest) async throws -> (Data,Int) {
+                let url = req.url!
+                func reply(_ data: Any) throws -> (Data,Int) { (try payload(["data":data]),200) }
+                switch (req.httpMethod!,url.host!,url.path) {
+                case ("POST","accounts.zoho.com","/oauth/v2/token"):
+                    return (Data(#"{"access_token":"fixture-access"}"#.utf8),200)
+                case ("GET","mail.zoho.com","/api/accounts"):
+                    return try reply([["accountId":Binding.accountID,"primaryEmailAddress":Binding.address,
+                                       "mailboxStatus":"enabled"]])
+                case ("GET","mail.zoho.com","/api/accounts/12345/folders"):
+                    return try reply([["folderId":"33","folderType":"Drafts"]])
+                case ("POST","mail.zoho.com","/api/accounts/12345/messages/attachments"):
+                    uploads += 1
+                    precondition(url.query == "uploadType=multipart&isInline=false"
+                                 && req.httpBody?.range(of:pdf) != nil)
+                    return try reply([["attachmentName":"test.pdf","attachmentPath":"/Mail/test.pdf","storeName":"22"]])
+                case ("POST","mail.zoho.com","/api/accounts/12345/messages"):
+                    saves += 1
+                    let sent = try JSONSerialization.jsonObject(with:req.httpBody!) as! [String:Any]
+                    precondition(sent["mode"] as? String == "draft" && sent["fromAddress"] as? String == job.sender
+                        && sent["toAddress"] as? String == job.recipient && sent["ccAddress"] == nil && sent["bccAddress"] == nil)
+                    if scenario == "uncertain" { throw URLError(.timedOut) }
+                    return try reply(["messageId":"42"])
+                case ("GET","mail.zoho.com","/api/accounts/12345/folders/33/messages/42/details"):
+                    let winner = scenario == "wrong_readback_recipient" ? "other@example.com" : job.recipient
+                    return try reply(["messageId":"42","folderId":"33","subject":job.subject,
+                                      "toAddress":winner,"fromAddress":job.sender])
+                case ("GET","mail.zoho.com","/api/accounts/12345/folders/33/messages/42/attachmentinfo"):
+                    return try reply(["attachments":[["attachmentName":"test.pdf","attachmentId":"89"]]])
+                case ("GET","mail.zoho.com","/api/accounts/12345/folders/33/messages/42/attachments/89"):
+                    return (scenario == "wrong_pdf" ? Data(repeating:0,count:pdf.count) : pdf,200)
+                case ("GET","mail.zoho.com","/api/accounts/12345/folders/33/messages/42/content"):
+                    return try reply(["content":job.html])
+                default: fatalError("unexpected transport operation")
+                }
+            }
+            for _ in 0..<2 {
+                do {
+                    let id = try await processDraft(job,journal:DraftJournal(path:path),
+                                                    load:{_ in "fixture-only"},request:transport)
+                    precondition(scenario == "valid" && id == "42")
+                } catch let error as DraftFailure {
+                    precondition(scenario == "uncertain" ? error == .reconcile
+                        : scenario != "valid" && error == .verify,
+                        "\(scenario): \(error), uploads=\(uploads), saves=\(saves)")
+                }
+            }
+            precondition(saves == 1 && uploads == 1)
+            do {
+                _ = try await processDraft(grant(changed),journal:DraftJournal(path:path),
+                                           load:{_ in "fixture-only"},request:transport)
+                fatalError("second recipient accepted for same obligation")
+            } catch DraftFailure.conflict {}
+        }
+        print("10 draft fixture cases passed")
     }
 }

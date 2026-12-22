@@ -1,3 +1,4 @@
+import Foundation
 // Deliberately nonoperational; do not install this build.
 enum Binding {
     static let keychain = "/nonexistent/am-hub-fixture.keychain-db"
@@ -6,4 +7,7 @@ enum Binding {
     static let address = "fixture@example.com"
     static let clientSecretService = "fixture client item"
     static let refreshService = "fixture refresh item"
+    static let writerEnabled = false
+    static let journal = "/nonexistent/am-hub-fixture.sqlite3"
+    static let approvalKey = Data()
 }

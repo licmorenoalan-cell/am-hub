@@ -3,7 +3,7 @@ import LocalAuthentication
 import Security
 
 // Binding is compiled from a private, nonsecret deployment manifest.
-// The production executable exposes one operation and no token-returning IPC.
+// Credentials never leave the native process except in requests to Zoho.
 enum BridgeFailure: String, Error {
     case keychainUnavailable = "keychain_unavailable"
     case renewalUnverified = "renewal_unverified"
@@ -52,6 +52,13 @@ func checkRenewal(
     load: (String) throws -> String,
     request: (URLRequest) async throws -> (Data, Int)
 ) async throws {
+    _ = try await renewableAccess(load: load, request: request)
+}
+
+func renewableAccess(
+    load: (String) throws -> String,
+    request: (URLRequest) async throws -> (Data, Int)
+) async throws -> String {
     var renewal = URLRequest(url: URL(string: "https://accounts.zoho.com/oauth/v2/token")!)
     renewal.httpMethod = "POST"
     renewal.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -90,12 +97,14 @@ func checkRenewal(
             .compactMap { $0["mailId"] as? String } == [Binding.address]
     }
     guard found.count == 1 else { throw BridgeFailure.accountMismatch }
+    return token
 }
 
 #if !FIXTURE
 @main enum Bridge {
     static func main() async {
-        guard CommandLine.arguments.dropFirst() == ["--check-renewal"] else {
+        let operation = CommandLine.arguments.dropFirst()
+        guard operation == ["--check-renewal"] || operation == ["--process-approved-draft"] else {
             print("unsupported_operation")
             exit(2)
         }
@@ -107,11 +116,28 @@ func checkRenewal(
         let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         do {
-            try await checkRenewal(load: loadKeychainItem) { request in
+            let transport: (URLRequest) async throws -> (Data, Int) = { request in
                 let (body, response) = try await session.data(for: request)
                 return (body, (response as? HTTPURLResponse)?.statusCode ?? 0)
             }
-            print("renewal_verified")
+            if operation == ["--check-renewal"] {
+                try await checkRenewal(load: loadKeychainItem, request: transport)
+                print("renewal_verified")
+            } else {
+                guard Binding.writerEnabled else { throw DraftFailure.disabled }
+                var input = Data()
+                while let chunk = try FileHandle.standardInput.read(upToCount: 65_536), !chunk.isEmpty {
+                    input.append(chunk)
+                    guard input.count <= DraftJob.inputLimit else { throw DraftFailure.approval }
+                }
+                let job = try DraftJob.validated(input, now: Date(), publicKey: Binding.approvalKey)
+                let journal = try DraftJournal(path: Binding.journal)
+                let id = try await processDraft(job, journal: journal, load: loadKeychainItem, request: transport)
+                print("draft_verified " + id)
+            }
+        } catch let failure as DraftFailure {
+            print(failure.rawValue)
+            exit(1)
         } catch let failure as BridgeFailure {
             print(failure.rawValue)
             exit(1)

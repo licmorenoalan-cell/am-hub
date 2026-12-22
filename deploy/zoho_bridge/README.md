@@ -1,10 +1,11 @@
 # Zoho: identidad dedicada en macOS
 
-`Bridge.swift` prepara el primer paso: renovación y comprobación del buzón
-sin leer mensajes, sin crear borradores y sin devolver tokens. No escucha
-HTTP, no acepta rutas ni cuentas por argumento y solo responde con un
-código de estado. En el ensayo local el transporte, los secretos y la
-cuenta son ficticios. No instalar `FixtureBinding.swift`.
+`Bridge.swift` y `Draft.swift` reúnen renovación y escritor dentro del
+mismo proceso. No escuchan HTTP, no devuelven tokens ni aceptan rutas
+por argumento. Solo devuelven un estado y, si se verificó, el ID del
+borrador. El escritor permanece desactivado. En el ensayo local el
+transporte, los secretos y la cuenta son ficticios. No instalar
+`FixtureBinding.swift`.
 
 ## Aprobación e instalación, todavía pendientes
 
@@ -18,7 +19,9 @@ cuenta son ficticios. No instalar `FixtureBinding.swift`.
    dos entradas existentes (secreto del cliente OAuth y credencial
    renovable), ID de la app, ID del buzón y dirección principal esperada.
    Instalar el ejecutable firmado, con runtime reforzado, en ruta fija
-   sin escritura para el proceso que lo ejecuta. Verificar con
+   sin escritura para el proceso que lo ejecuta. Los binarios y la
+   configuración aprobada deben estar fuera de carpetas de trabajo
+   modificables por el operador. Verificar con
    `codesign --verify --strict` y registrar en el acta privada ruta,
    requisito designado, identidad de firma y SHA-256 del build revisado.
    No confiar solo en el nombre de archivo ni en una firma ad hoc.
@@ -32,6 +35,15 @@ cuenta son ficticios. No instalar `FixtureBinding.swift`.
    lectura; otro ejecutable o binario sustituido → sin acceso automático.
    Si no hay identidad de firma, aislamiento verificable, o macOS
    solicita intervención, no instalar ni automatizar el diálogo.
+   En esta Mac `security find-identity -v -p codesigning` no encontró
+   identidades válidas. Alternativa para una prueba supervisada: usar
+   el binario exacto revisado en una ruta fija de solo lectura, verificar
+   su hash, y que Alan apruebe **una vez** la lectura de cada una de
+   estas dos entradas en el diálogo del sistema. El build interactivo
+   necesitaría revisión separada: el actual falla si el Llavero pide
+   un diálogo. No usar esa opción para servicio desatendido. Para
+   activarlo, traer una identidad de firma aprobada o provisionar
+   credenciales nuevas en un almacén privado del host de servicio.
 4. Ejecutar una prueba manual de `am-hub-zoho-bridge --check-renewal`
    con esa identidad. Solo hace POST a Zoho Accounts y GET a
    `/api/accounts`; no sigue redirecciones. Debe devolver
@@ -40,24 +52,38 @@ cuenta son ficticios. No instalar `FixtureBinding.swift`.
    tokens. Bloquear salida si la cuenta no coincide, la credencial fue
    revocada o el Llavero está bloqueado. No se instala ningún timer.
 
-## Frontera del futuro escritor de borradores
+## Contrato del escritor local
 
-El binario actual **no escribe borradores** y no transfiere el token a
-Python. Para usar la misma custodia en una operación de borrador, mover
-también el transporte de esa operación al proceso que lee el Llavero. Una
-interfaz privada futura deberá autenticar al invocante (identidad separada
-y alcance de backend), aceptar solo una obligación y revisión aprobadas,
-sin modo de transporte genérico, sin consultar listados de correo, sin
-aceptar URL de destino y sin devolver credenciales. No es suficiente
-permitir que cualquier programa del mismo usuario invoque «crear».
+`--process-approved-draft` acepta por stdin un sobre JSON de tamaño
+acotado con `payload` y `signature` en base64. El backend de aprobación
+privado debe firmar los bytes exactos del payload con Ed25519; solo la
+clave pública va compilada. El propósito es `amhub-fiscal-draft-v1`.
+El contrato incluye la clave estable de obligación, revisión vigente,
+expiración Unix (máximo 15 minutos), remitente, ID de buzón, un solo
+destinatario, asunto, HTML y PDFs (nombre, bytes base64, SHA-256).
+El backend debe obtener obligación/revisión del control fiscal ya
+existente y verificar el destinatario y ausencia de un borrador previo
+antes de firmar; no emitir firmas a partir de una tarjeta o pedido del
+navegador. Ese firmante privado todavía no está conectado. La firma
+de prueba se genera solo en memoria y no se reutiliza.
 
-La rama local ya ensaya en Python el contrato del escritor: buzón e
-identidad verificados, remitente y un solo destinatario vinculados a la
-revisión, PDF sellado, POST exclusivamente `mode=draft`, sin CC/CCO,
-relectura exacta y diario sin reintento ante resultado incierto. Esto
-no sustituye la implementación y autorización del escritor en el
-binario dedicado. El scope OAuth CREATE permite técnicamente enviar;
-no incorporar modo de envío ni puentearlo por SMTP.
+El proceso comprueba la cuenta renovada, solo guarda con `mode=draft`,
+sin CC/CCO, y relee ID, carpeta, destinatario, HTML y SHA-256 de cada PDF.
+Si reaparece el mismo job y hay ID, solo relee. Si la llamada quedó
+incierta sin ID, bloquea la recreación y requiere conciliación humana.
+No se envía correo ni se busca en carpetas. Si Zoho normaliza el HTML,
+cambia el nombre de un PDF o no conserva el adjunto, el resultado queda
+sin verificar y no se crea otro borrador. No se verificó la forma del
+HTML de este nuevo escritor con la API real; el ensayo real previo
+usó otro adaptador.
+
+El diario requiere un directorio privado 0700, persistente, de una
+identidad de sistema dedicada y no compartida con el solicitante.
+No borrar, restaurar a un punto anterior ni iniciar un diario vacío en
+otro host sin reconciliar IDs y estados: se perdería la deduplicación.
+El protocolo nativo v1 admite PDF, no ICS; el texto o enlace de
+calendario puede viajar en el HTML aprobado. No se cambia el
+adaptador Python existente.
 
 Para revertir: deshabilitar el proceso y cualquier timer futuro, quitar
 solo el binario de las dos ACL específicas y, si se autoriza, revocar
@@ -66,7 +92,7 @@ en Zoho la credencial renovable. No borrar ni modificar otros ítems.
 ## Reproducir sin tocar cuentas ni Llavero
 
 ```sh
-swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,FixtureBinding,FixtureCheck}.swift -o "$directorio_de_prueba/fixture"
+swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,FixtureBinding,FixtureCheck}.swift -lsqlite3 -o "$directorio_de_prueba/fixture"
 "$directorio_de_prueba/fixture"
 ```
 
