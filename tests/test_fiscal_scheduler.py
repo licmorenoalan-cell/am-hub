@@ -13,16 +13,18 @@ def test_scheduler_off_never_reads_config(monkeypatch,capsys):
 
 def test_scheduler_checks_window_and_exact_period_before_invoking_any_connector(monkeypatch):
     now=datetime(2026,12,23,9,tzinfo=ART)
-    job=dict(account="DEMO",profile_id="DEMO-1",card_id="DEMO-T1",cuit="00000000019",
+    job=dict(client_id="DEMO",obligation="IVA",revision="77359762-d098-46c0-801e-ee15375f26b1",
              period="2026-11",scheduled=now.isoformat(),expires=(now+timedelta(hours=1)).isoformat())
     calls=[]
-    monkeypatch.setattr(scheduler,"read_inventory",lambda *a,**kw: calls.append(kw) or ((),(),()))
-    monkeypatch.setattr(scheduler,"preview_existing_scope",lambda *a: ([],{}))
+    monkeypatch.setattr(scheduler,"read_approval",lambda *a,**kw: calls.append(kw))
     assert scheduler.preflight(None,job,now-timedelta(minutes=1))["estado"]=="Programado"
     assert "vencido" in scheduler.preflight(None,job,now+timedelta(hours=2))["estado"]
     assert not calls
-    assert "no elegible" in scheduler.preflight(None,job,now)["estado"]
-    assert calls==[dict(account="DEMO",profile_id="DEMO-1",card_id="DEMO-T1")]
+    assert scheduler.preflight(None,job,now)["codigo"]=="approval_unavailable"
+    assert calls==[dict(client_id="DEMO",period="2026-11",obligation="IVA",revision=job["revision"])]
+    assert scheduler.preflight(None,dict(job,cuit="NO-ADMITIDO"),now)["codigo"]=="invalid_scope"
+    assert scheduler.preflight(None,dict(job,revision="NO-ADMITIDA"),now)["codigo"]=="invalid_window"
+    assert len(calls)==1
 
 
 def test_monitoring_output_distinguishes_disabled_from_bad_config(monkeypatch,capsys):
