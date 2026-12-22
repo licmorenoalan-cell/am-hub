@@ -40,19 +40,25 @@ No recupera disparos perdidos ni reintenta fallas. No activa un ejecutor de DDJJ
 
 ## Zoho
 
-En la [Consola de API](https://api-console.zoho.com/) Alan debe completar
-«Confirme su identidad» con su cuenta de AM Consultora. Luego se podrá revisar
-la aplicación y la URL de retorno; no confundir ese paso con otorgar permisos.
-Solicitar primero scopes de lectura, según [configuración](zoho_drafts.md).
-CREATE se pide aparte: también habilita envío en la API. No reusar SMTP ni
-reintentar el token rechazado.
+En el ensayo puntual autorizado se confirmó un único guardado API en
+`mode: draft` al buzón del propio operador. Se releyó el ID de Borradores,
+se descargó el PDF sintético y coincidió su SHA-256; una búsqueda acotada
+por asunto único no encontró coincidencias en Enviados. No repetir el
+ensayo real ni eliminar su borrador. La prueba de reinicio sin otro POST
+se hace en local con el diario y el transporte ficticio; no fue parte de
+esa operación real. El identificador real y el receptor temporal quedan
+fuera de Git.
 
-Antes de habilitar CREATE para SaaS, validar un único PDF sintético y un
-destinatario propio de Alan. Confirmar el POST efectivo con mode: draft,
-reabrir Borradores, comparar los bytes devueltos por la API de lectura y
-verificar que no exista en Enviados. Repetir con la misma clave del diario
-y exigir cero nuevos POST. La [API de guardado](https://www.zoho.com/mail/help/api/post-save-draft-template.html)
-no documenta attachments; si no retiene el archivo no habilitar el circuito.
+La autorización puntual no habilita un proceso permanente. La credencial
+renovable requiere consentimiento separado con los mismos cuatro scopes
+de [configuración](zoho_drafts.md), renovación verificada contra el buzón
+exacto y custodia en un almacén privado. El flag del worker no se activa
+al guardar la credencial. CREATE permite técnicamente envíos: mantener el
+adaptador que restringe el POST a borrador, con remitente/destinatario
+exactos y sin CC/CCO, y bloquea redirecciones, listados y búsquedas de
+mensajes en el worker. No usar SMTP ni conceder acceso al binario genérico
+del sistema para evitar una autorización interactiva del Llavero.
+
 El [compositor web](https://www.zoho.com/mail/help/using-drafts.html) es una
 alternativa manual, no una integración desatendida. Un POST incierto se
 reconcilia por ID; no se reenvía ni se crea otro automáticamente.
@@ -77,7 +83,7 @@ El correo histórico de referencia era visible en Zoho web: se cotejó tabla, en
 - **AGIP local:** e-SICOL con miBA en el titular autorizado; extraer solo el diseño visible de deducciones y cotejar un ejemplo aceptado ya existente, sin guardar ni importar.
 - **Monotributo / Autónomos:** CCMA del período exacto con saldo o imputación; consultas separadas de estado y número de VEP. Para Monotributo, conciliar los tres componentes.
 - **Anticipos:** Cuentas Tributarias del titular con número de anticipo, período, saldo y pagos imputados; no usar el saldo anual como sustituto.
-- **Zoho API:** terminar una vez la lectura de metadatos con `ZohoMail.accounts.READ`; que abra web no lo acredita. La verificación automatizada de adjuntos de un único borrador sintético requiere los permisos adicionales documentados en [Zoho drafts](zoho_drafts.md), con aprobación puntual y nunca enviar.
+- **Zoho API:** ensayo puntual y relectura de PDF completos. Para operar a futuro, instalar solo un backend con acceso privado, revocable y verificable a la credencial renovable, sin conectar ese acceso durante el ensayo de consulta fiscal.
 
 Para operación sin guardar contraseñas: si el organismo ofrece una API de negocio aplicable, usar el mecanismo documentado (por ejemplo, [WSAA](https://www.arca.gob.ar/ws/documentacion/wsaa.asp) exige certificado y autorización del servicio específico) y un almacén de secretos del host privado; emitir credenciales independientes y revocables por entorno. El certificado no habilita por sí solo Portal IVA, CCMA o Cuentas Tributarias. Si solo hay portal, usar navegador dedicado con inicio y MFA manuales; detener el worker al vencer la sesión. Como contingencia, importar exportaciones oficiales desde carpeta privada vinculada a una obligación aprobada. Zoho desatendido necesita OAuth en un backend privado con callback HTTPS registrado y token en su almacén seguro; no copiar cookies del navegador ni secretos a Git/CI.
 
@@ -89,12 +95,24 @@ En el backend privado futuro, la reanudación deberá provenir de un operador au
 
 1. Validar `deploy/fiscal_worker_events.sql` en PostgreSQL aislado antes de aplicarlo en otro entorno. Dar al proceso privado INSERT sobre el registro y SELECT solo sobre `event_id` para resolver `ON CONFLICT`; al lector UI, únicamente SELECT adicional. No autorizar al worker a modificar tareas, fichas ni tablas existentes. La configuración de conexión pertenece al backend privado. Las autorizaciones por obligación y operación deben venir de ese backend, nunca del navegador, de la tarjeta ni del archivo descargado. No se instaló un publicador productivo.
 2. Probar en staging lectura y descarga con un único titular y período ya presentado, con acceso previamente autorizado. La autorización de consulta no autoriza descarga. Validar acuse, saldo, estado de VEP y pago por sus propias fuentes, no por estado anterior de la tarjeta. Confirmar que el publicador ignora replays e informa solo estados agregados. Después de aprobar staging, la opción admin se habilita con `AMHUB_FISCAL_STATUS_LEDGER=1`; para revertir, apagar la bandera y detener el publicador; conservar el registro auditado.
-3. La integración actual admite solo eventos de lectura/descarga. Los permisos de presentación y borrador están separados y bloqueados incluso si alguien aporta un grant. Para Zoho, completar primero `accounts.READ`, ya aprobado. Crear y releer un borrador sintético con PDF requiere autorización explícita adicional y el alcance OAuth de escritura y relectura documentado, o autorización para un ensayo web sin destinatarios (que no valida la API). Enviar o pagar no entra en este flujo.
+3. La integración de eventos admite solo lectura/descarga. Los permisos de presentación y borrador están separados y bloqueados en ese circuito, incluso si alguien aporta un grant. El ensayo de Zoho no los habilita. Enviar o pagar no entra en el flujo.
 
 **Aceptación productiva — un único caso, sin mutaciones.** Candidato: la DDJJ IVA de noviembre 2026 ya conciliada en el archivo privado. Antes de entrar, un operador confirma en un canal interno la ficha/CUIT exactos, período, secuencia, permiso vigente de solo consulta y acceso a la DDJJ ya presentada. No usar la sesión de otro titular. En Portal IVA comparar contra las constancias archivadas: identidad, período, original/rectificativa, referencia y fecha de acuse, saldo final y crédito (no saldo técnico). Si se consulta VEP o pago, registrarlos como evidencias independientes; si no figuran, decir «no verificado». No descargar salvo autorización separada. Interrumpir ante falta de alcance, sesión vencida, datos contradictorios o interfaz inesperada. Criterios de éxito: coincidencia única, cero presentaciones/VEP nuevos/pagos/envíos y cero cambios en tarjetas; no crear borrador en esta prueba. No publicar eventos mientras se prueba lectura en producción.
+
+Datos mínimos para autorizar ese ensayo (registrar en ámbito privado, nunca
+en Git o en un log): entorno, operador/rol, ID estable de ficha o cliente,
+CUIT representado, servicio Portal IVA, impuesto IVA, jurisdicción Nacional,
+período AAAA-MM, formulario F.2051, secuencia original/rectificativa y
+referencia de transacción/acuse esperado. Fijar inicio/fin de vigencia,
+operación `consulta` y, si se autoriza explícitamente, enumerar por separado
+archivos a descargar. La lectura de VEP o de pagos también se explicita;
+sin ella se informa «no verificado». No incluir el buzón ni datos de correo.
 
 **Alcance de release y reversión.** Mantener apagados `AMHUB_FISCAL_STATUS_LEDGER`, `AMHUB_FISCAL_STATUS_PUBLISH` y `AMHUB_FISCAL_READ_PREFLIGHT`, sin instalar el timer. La migración crea una tabla e índice aditivos; no altera tarjetas. El catálogo de vencimientos actualizado y la UI de simulación tienen cambios independientes de esas banderas y sí cambiarían al desplegar código: revisar regresiones de AM Hub y AM Pocket antes de autorizar. Para revertir, apagar banderas/detener el proceso; si se necesita volver a la versión previa por UI o catálogo, revertir el commit de release por la vía habitual, conservando el registro auditable.
 
 **Evidencia del ensayo previo al release.** Se cotejó localmente un par histórico oficial F.2051/acuse con saldo a pagar: identidad, período, secuencia, transacción, fecha, identificador de integridad declarado en ambos y aritmética del saldo técnico y final. Se omitió la presentación duplicada en el comprobador local; el saldo del formulario no prueba pago ni existencia de VEP. No hubo lectura live del portal: la sesión expiró. Separadamente, el operador confirmó un borrador con PDF guardado en Zoho web; eso no acredita creación ni relectura de adjuntos por el worker.
 
-**Aprobaciones pendientes:** autorización explícita para fusionar/desplegar este PR con banderas apagadas, tras CI del commit exacto y verificación de arranque de AM Hub y Pocket; autorización separada para instalar la migración y activar solo los componentes aprobados. Para la primera lectura ya autorizada por contribuyente/período, retomar únicamente con una sesión válida de ese alcance, sin reintentar claves. OAuth y la prueba de borrador del worker siguen siendo un paso independiente; no sustituirlos por el resultado web.
+**Límites de esta rama:** revisión local independiente, sin fusionar ni
+desplegar. No incorpora instalación del lector restringido #77, cambios de
+permisos, timer ni activación de flags. Para la primera lectura productiva,
+usar solo una sesión válida para el alcance exacto, sin reintentar claves.

@@ -345,3 +345,31 @@ def test_private_zoho_worker_checks_grant_and_binds_account_before_write(setup, 
         assert run(*args,client,day,absence_reviewed=True,allow_submit=True)=="Borrador verificado · no enviado"
     posts = [kw["json"] for (method,url),kw in session.calls if method=="POST" and url.endswith("/messages")]
     assert len(posts)==1 and posts[0]["toAddress"]==scope.email and posts[0]["mode"]=="draft"
+
+
+def test_private_zoho_worker_rejects_out_of_scope_transport_before_http(setup, monkeypatch):
+    from am_hub_zoho_worker import DraftGrant, private_worker_mailbox
+    args, config, _, _, _ = setup
+    scope = args[1]
+    monkeypatch.setenv("AMHUB_FISCAL_ZOHO_WORKER", "1")
+    session = Session([])
+    grant = DraftGrant.reviewed(config.account_id, config.from_address, scope.email, {}, ())
+    box = private_worker_mailbox(config, grant, session=session)
+    account = config.mail_url + "/api/accounts/" + config.account_id
+    draft = dict(mode="draft", fromAddress=config.from_address, toAddress=scope.email,
+                 subject="Fixture", content="", mailFormat="html", attachments=[])
+    for method, url, kwargs in [
+        ("GET", "https://example.com/api/accounts", {}),
+        ("GET", account + "/messages/search", {}),
+        ("GET", config.mail_url + "/api/accounts/456/folders/33/messages/1/details", {}),
+        ("POST", account + "/messages", {"json": dict(draft, mode="send")}),
+        ("POST", account + "/messages", {"json": dict(draft, toAddress="other@example.com")}),
+        ("POST", account + "/messages", {"json": dict(draft, bccAddress="other@example.com")}),
+        ("POST", account + "/messages", {"json": draft, "params": {"mode": "send"}}),
+        ("POST", account + "/messages/1", {"json": draft}),
+    ]:
+        with pytest.raises(ZohoDraftError, match="fuera del alcance"):
+            box._request(method, url, **kwargs)
+    with pytest.raises(ZohoDraftError, match="Descarga fuera"):
+        box._verify_attachment(account + "/messages/1/attachments/2", {}, b"fixture")
+    assert not session.calls

@@ -30,6 +30,35 @@ class _ScopedDraftClient(ZohoDraftClient):
         super().__init__(config,session)
         self.grant = grant
 
+    def _read_allowed(self, url, *, binary=False):
+        root = self.config.mail_url + "/api/accounts"
+        folders = f"{root}/{self.grant.account_id}/folders"
+        record = re.escape(folders) + r"/[0-9]+/messages/[0-9]+"
+        if binary:
+            return re.fullmatch(record + r"/attachments/[0-9]+", url) is not None
+        return (url in {root, root + "/signature", folders}
+                or re.fullmatch(record + r"/(?:details|attachmentinfo|content)", url) is not None)
+
+    def _request(self, method, url, **kwargs):
+        if method == "GET" and not self._read_allowed(url):
+            raise ZohoDraftError("Lectura fuera del alcance de borradores de Zoho.")
+        messages = self.config.mail_url + f"/api/accounts/{self.grant.account_id}/messages"
+        if method == "POST" and url == messages:
+            payload = kwargs.get("json")
+            if (not isinstance(payload, dict) or payload.get("mode") != "draft"
+                    or payload.get("fromAddress") != self.grant.sender
+                    or payload.get("toAddress") != self.grant.recipient
+                    or set(payload) != {"mode", "fromAddress", "toAddress", "subject",
+                                        "content", "mailFormat", "attachments"}
+                    or kwargs.get("params") or kwargs.get("data") or kwargs.get("files")):
+                raise ZohoDraftError("Escritura fuera del alcance de borradores de Zoho.")
+        return super()._request(method, url, **kwargs)
+
+    def _verify_attachment(self, url, headers, expected):
+        if not self._read_allowed(url, binary=True):
+            raise ZohoDraftError("Descarga fuera del alcance de borradores de Zoho.")
+        return super()._verify_attachment(url, headers, expected)
+
     def _guard(self, fields, attachments):
         recipient = fields.get("email")
         if (not isinstance(recipient,str)
