@@ -1,6 +1,7 @@
 # Importación fiscal: límites de cada ruta
 
-En **Liquidaciones → Piloto fiscal → Comparar cobertura fiscal por obligación**,
+Con `AMHUB_FISCAL_ROUTE_READINESS_PREVIEW=1`, en
+**Liquidaciones → Piloto fiscal → Comparar cobertura fiscal por obligación**,
 los siete regímenes muestran el vencimiento exacto del catálogo para cada
 período ficticio, la fuente documental, el instrumento de pago por separado
 y el bloqueo de la operación definitiva. Cuando falta la fecha oficial o
@@ -10,6 +11,9 @@ guardan ni se suben. El botón descarga solo la matriz sintética JSON.
 Se distinguen DDJJ/acuse, constancia de cuota o anticipo y pago imputado.
 El buzón ficticio y sus VEP simulados no prueban que el organismo emita un
 VEP para toda ruta, en particular ARBA o AGIP.
+
+Por defecto se conserva la comparación de cobertura anterior: no
+aparecen el detalle de documentos ni la descarga de la matriz nueva.
 
 La reconciliación local de períodos no espera a que alguien cierre el mes
 previo. Con alcance, serie y período explícitos y una única fecha oficial,

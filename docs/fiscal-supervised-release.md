@@ -1,0 +1,52 @@
+# Fiscal release review — code only, no activation
+
+Integration baseline: main `0a363af`. Review the exact PR heads
+and their virtual merge with current main before any release. No
+commit in this stack authorizes production action. The editorial
+PR #85 and inventory role #77 are not release dependencies.
+
+| layer | delta | acceptance |
+| --- | --- | --- |
+| #78 → main | local orchestrator, evidence/draft contracts, Swift fixture | Linux suite; local native scope, account, readback and duplicate tests |
+| #79 → #78 | durable portable worker and PG claims; recurrence and simulated readiness | disposable PG, two containers, lost response and restart (one POST), full synthetic CCMA-to-draft; no running service |
+| #86 → #79 | manually exported CCMA scope and offline verification; per-draft writer and one-off build source | Chrome through Liquidaciones with all features off/on; signed order validation; Swift fixture and mode fences; whole-stack container CI |
+
+## Deployment check
+
+- Verify that all the `AMHUB_FISCAL_*` activation flags named in
+  [the CCMA runbook](fiscal-ccma-one-case.md) are unset. Do not set
+  `AMHUB_PORTABLE_FIXTURE` on the host. No changes to Streamlit
+  secrets, runner identities, OAuth or Keychain.
+- The combined fiscal diff does not modify either app entry point,
+  runtime requirements or systemd units. PostgreSQL DDL in the diff
+  is under `deploy/portable_worker/*fixture*.sql` and runs only in
+  disposable CI containers; it must never be used as a migration.
+  SQLite creation requires explicit invocation with a private spool
+  or isolated fixture. Do not deploy an OCI worker, a native binary,
+  database DDL, a schedule or a portal connection to release this code.
+- The existing AM Pocket startup after authentication already calls
+  `asegurar_columnas()` against its configured database. It is
+  unchanged by this stack; do not describe the host as having no
+  startup SQL at all. For a strict no-write release check, exercise
+  the access screen or use a separate authorized staging database for
+  the authenticated flow, and do not restart production just to test.
+- On the exact release commit verify login and existing manual
+  Liquidaciones modes in AM Hub; check that no new export or readiness
+  matrix appears with flags off; smoke-test AM Pocket startup and no
+  new scheduler actions. If the host is not serving the intended
+  revision, report that separately. Roll back the code release if
+  necessary; no data/schema cleanup belongs to this release.
+
+## Single-case supervised checks (not performed in this release)
+
+| portal | exact scope to authorize | success evidence | stop |
+| --- | --- | --- | --- |
+| IVA | one represented taxpayer, month, sequence and already-filed F.2051 transaction; consent for download separate from viewing | same taxpayer/period/sequence and transaction in F.2051 and accepted receipt; separately tie a VEP or payment to its own evidence | preparing or resubmitting a declaration, wrong sequence, ambiguous receipt |
+| SIFERE/CM03 | one already-filed monthly declaration, represented taxpayer, month, sequence and transaction; select explicit jurisdictions; download separately approved | filed CM03 and matching official receipt, jurisdiction breakdown reconciled, separate status of any payments; a receipt is not import acceptance | missing jurisdiction, missing corresponding receipt, any write/import action |
+| CCMA | already-authorized case only, exact CUIT and Monotributo monthly period, existing VEP; approved delegated session | visible month and components, explicit imputation or not verified; compare existing voucher independently, no downloads in this scope | missing session, scope mismatch, unrelated month or request to create a VEP |
+
+Use the operator's verified role through the normal portal interface;
+operator handles login/MFA. Keep documents only in approved private
+storage with exact source and retrieval time; audit only states and
+hashes. Do not handle a draft until independently authorized; no
+presentation, new VEP, reimputation, payments, shared links or sends.

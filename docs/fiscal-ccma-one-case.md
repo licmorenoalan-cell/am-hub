@@ -126,6 +126,7 @@ or draft access can be granted by this format.
 **Release order:** review #78 and #79 before the stacked manual export
 in #86; review the fiscal diff against the then-current main. Keep
 `AMHUB_FISCAL_CCMA_MANUAL_EXPORT`, `AMHUB_FISCAL_CCMA_TICKET_PREVIEW`,
+`AMHUB_FISCAL_ROUTE_READINESS_PREVIEW`,
 `AMHUB_FISCAL_PERIOD_PREVIEW`, `AMHUB_FISCAL_STATUS_LEDGER`,
 `AMHUB_FISCAL_STATUS_PUBLISH`, `AMHUB_FISCAL_READ_PREFLIGHT` and
 `AMHUB_FISCAL_ZOHO_WORKER` unset. Do not run fixture SQL/migrations

@@ -151,6 +151,15 @@ def render(st):
         st.json(result)
         return
     if st.checkbox("Comparar cobertura fiscal por obligación"):
+        if os.getenv("AMHUB_FISCAL_ROUTE_READINESS_PREVIEW") != "1":
+            from am_hub_fiscal_route_acceptance import preview
+            from am_hub_fiscal_route_delivery import SCENARIOS, preview_delivery
+
+            st.caption("Tarjetas ficticias y evidencia simulada. Un resultado favorable no acredita acceso ni operaciones reales.")
+            st.dataframe(preview(), hide_index=True)
+            scenario = st.selectbox("Ensayar entrega en las siete rutas", SCENARIOS)
+            st.dataframe(preview_delivery(scenario)["rutas"], hide_index=True)
+            return
         from am_hub_fiscal_document_readiness import document_readiness
         from am_hub_fiscal_route_delivery import SCENARIOS
         st.caption("Solo simulación. La fecha proviene del catálogo para el período de prueba; ningún resultado acredita presentación, pago ni envío real.")

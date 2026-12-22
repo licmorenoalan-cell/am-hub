@@ -32,6 +32,7 @@ def run(browser, folder, enabled, screenshot):
     env = {name: os.environ[name] for name in ("PATH","LANG","TMPDIR") if name in os.environ}
     env.update(HOME=str(home), AM_HUB_DATA_DIR=str(base), STREAMLIT_BROWSER_GATHER_USAGE_STATS="false")
     if enabled:
+        env["AMHUB_FISCAL_ROUTE_READINESS_PREVIEW"] = "1"
         env["AMHUB_FISCAL_CCMA_MANUAL_EXPORT"] = "1"
         env["AMHUB_FISCAL_PERIOD_PREVIEW"] = "1"
         env["AMHUB_FISCAL_CCMA_TICKET_PREVIEW"] = "1"
@@ -112,10 +113,18 @@ def run(browser, folder, enabled, screenshot):
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 if screenshot:
                     page.screenshot(path=screenshot)
+                toggle.click()
             else:
                 expect(toggle).to_have_count(0)
                 expect(ticket).to_have_count(0)
                 expect(manual).to_have_count(0)
+            main.get_by_text("Comparar cobertura fiscal por obligación",exact=True).click()
+            matrix_export = main.get_by_role("button",name="Descargar matriz de prueba")
+            if enabled:
+                expect(matrix_export).to_be_visible()
+            else:
+                expect(matrix_export).to_have_count(0)
+                expect(main.get_by_text("Tarjetas ficticias y evidencia simulada.",exact=False)).to_be_visible()
             expect(page.get_by_test_id("stException")).to_have_count(0)
             print(f"desktop {'ON' if enabled else 'OFF'} verified")
         except Exception:
