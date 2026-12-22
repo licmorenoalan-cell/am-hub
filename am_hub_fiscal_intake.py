@@ -137,7 +137,7 @@ class FolderIntake:
         self.folder = Path(folder)
         expected = tuple(expected)
         self.expected = {item.candidate.key: item for item in expected}
-        self.docs, self.manifest = {}, {}
+        self.docs, self.manifest, self.payments = {}, {}, {}
         self.browser = browser
         if len(self.expected) != len(expected):
             raise ValueError("Inventario de prueba duplicado.")
@@ -152,7 +152,8 @@ class FolderIntake:
                 if len(raw) > 128000:
                     raise ValueError()
                 record = read_unique_json(raw)
-                if not isinstance(record, dict) or record.get("schema") != "AM-HUB-FISCAL-FIXTURE-1":
+                if not isinstance(record, dict) or record.get("schema") not in (
+                        "AM-HUB-FISCAL-FIXTURE-1","AM-HUB-PAYMENT-FIXTURE-1"):
                     raise ValueError()
                 digest = sha256(raw).hexdigest()
                 matches = [item for item in expected if
@@ -161,7 +162,10 @@ class FolderIntake:
                 if len(matches) != 1:
                     raise ValueError()
                 key = matches[0].candidate.key
-                self.docs.setdefault(key, {})[digest] = record
+                target = self.payments if record["schema"] == "AM-HUB-PAYMENT-FIXTURE-1" else self.docs
+                canonical = json.dumps(record, sort_keys=True, separators=(",", ":"))
+                target.setdefault(key, {})[sha256(canonical.encode()).hexdigest() if target is self.payments
+                                            else digest] = record
             except (SuspendedInput, ValueError, TypeError, OSError):
                 self.exceptions.append("Exportación sin correspondencia única o formato de prueba válido.")
 
@@ -180,6 +184,12 @@ class FolderIntake:
         digest, record = next(iter(versions.items()))
         try:
             evidence, summary = inspection(expected, record, day, digest)
+            independent = self.payments.get(key, {})
+            if len(independent)>1:
+                raise SuspendedInput("Constancias de pago contradictorias; verificar imputación.")
+            if independent:
+                pay_hash, payment=next(iter(independent.items()))
+                evidence += (payment_proof(candidate,payment,day,pay_hash),)
         except (KeyError, ValueError, TypeError, ArithmeticError):
             raise SuspendedInput("Layout o totales sin verificar; no hay expediente emitible.") from None
         self.manifest[key] = dict(summary, fuente="Archivo de prueba", hash_archivo=digest,
@@ -202,9 +212,35 @@ def prepare_folder(folder, expected, db, *, clock, browser=None):
     report["expedientes"] = [
         {"id": row["id"], "preparacion": row.get("preparacion"),
          "vep": row.get("referencia_vep") or None,
-         "pago": "Acreditado en fixture" if row["estado"] == "Pago acreditado" else "No acreditado"}
+         "pago": {"Pago acreditado":"Acreditado en fixture",
+                  "Débito en curso":"Débito en curso; no acreditado"}.get(row["estado"],"No acreditado")}
         for row in report["obligaciones"] if row["estado"] != "Suspendido"
     ]
     report["entrada_excepciones"] = adapter.exceptions
     report["seti"] = seti_gate()
     return report
+
+
+def payment_proof(candidate, doc, day, digest):
+    """Normalized synthetic statement only; neither VEP nor acuse is a payment."""
+    expected={"schema","cuit","periodo","formato","fecha_corte","referencia",
+              "tipo_fuente","estado","cargo","importe_imputado","saldo"}
+    if (set(doc)!=expected or not all(isinstance(v,str) for v in doc.values())
+            or doc["tipo_fuente"]!="cuenta_corriente_fixture"
+            or not re.fullmatch(r"DEMO-PAGO-[A-Z0-9-]+",doc["referencia"])):
+        raise SuspendedInput("No se verificó una constancia independiente de imputación.")
+    checked=date.fromisoformat(doc["fecha_corte"])
+    if checked!=day:
+        raise SuspendedInput("La imputación no corresponde al corte de prueba.")
+    charge=amount(doc["cargo"])
+    paid=amount(doc["importe_imputado"],allow_zero=True)
+    net=amount(doc["saldo"],allow_zero=True)
+    if candidate.assessed!=charge or candidate.balance!=net or candidate.credit!=0:
+        raise SuspendedInput("Cargo o saldo de pago no concilian con el expediente.")
+    if doc["estado"]=="imputado" and paid==charge and net==0:
+        return Proof(candidate.key,"payment","fixture:"+doc["referencia"]+":"+digest,paid,checked,
+                     status="accredited")
+    if doc["estado"]=="debito_en_curso" and paid==0 and net==charge:
+        return Proof(candidate.key,"payment","fixture:"+doc["referencia"]+":"+digest,charge,checked,
+                     status="debit_pending")
+    raise SuspendedInput("Pago parcial, en conflicto o sin imputación suficiente; revisión humana.")

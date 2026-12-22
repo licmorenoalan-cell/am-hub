@@ -23,6 +23,22 @@
 
 **GO de solo lectura:** completar las cinco puertas para una única ficha y obligación, confirmar el resultado con el responsable y obtener autorización específica antes de activar. **Presentación, emisión de VEP, pago y comunicaciones automáticas permanecen deshabilitados**; requieren otra validación y autorización.
 
+### Estado de conciliación de pagos
+
+La carpeta de prueba admite una constancia independiente `AM-HUB-PAYMENT-FIXTURE-1` además del expediente base. Se vincula por identidad ficticia, período y formato; exige el mismo corte y concilia el cargo revisado, la imputación y el saldo neto. El débito en curso no se toma como pago. No acepta VEP, acuse ni comprobante parcial como constancia de imputación total. Copias idénticas no cuentan dos veces; si hay versiones contradictorias se suspende. El ensayo programable usa el diario local y no modifica tarjetas. Este sobre JSON **no es un formato oficial ni acepta CUIT reales**.
+
+| Régimen | Evidencia real cotejada localmente | Únicamente probado en simulación | Para habilitar lectura real |
+| --- | --- | --- | --- |
+| IVA F.2051 | DDJJ y acuse; preflight de tarjeta exacta | Importación de insumos, decisión y borrador | Autorización del Portal IVA y exportación del mismo período; [Cuentas Tributarias](https://arca.gob.ar/cuentasTributarias/funcionamiento/) para cargo e imputación, VEP aparte |
+| IIBB Convenio | Dos CM03 históricos con totales jurisdiccionales conciliados | Secuencias y XML de actividades | [SIFERE Consultas](https://www.ca.gob.ar/descargas/faqs/sifere/evento_85_estados_ddjj_y_deudas.pdf) por titular, período y jurisdicción; no usar un listado sin identificación ni saldo nacional en lugar del local |
+| IIBB ARBA | R-606M y acuse histórico | Vinculación por tarjeta y estado de presentación | DDJJ, acuse y cuenta corriente de ARBA del mismo período; verificar por separado pago e imputación |
+| IIBB AGIP | Sin par real conciliado | Vinculación por tarjeta y estado de presentación | DDJJ e-SICOL y acuse aceptado; saldo/pago del anticipo exacto |
+| Autónomos | Sin par completo autorizado en este piloto | Aporte, VEP existente/ausente y borrador interno | [CCMA](https://serviciosweb.arca.gob.ar/genericos/guiasPasoPaso/VerGuia.aspx?id=100), capital e intereses por período, imputación y VEP en consulta separada |
+| Monotributo | Sin par local completo para diciembre | Tres componentes, pago imputado, débito, VEP vigente/vencido y reinicios | [CCMA](https://monotributo.arca.gob.ar/Public/Ayuda/Sitio/Pagos.aspx), cuota exacta, componentes y VEP aparte; no usar comprobante de deuda de otro mes |
+| Anticipos Ganancias PH | Inventario y catálogo, no pago conciliado | Identidad, fecha y bloqueo sin lector | Cuentas Tributarias: año fiscal, número de anticipo, cargo al corte, imputación y volante separado |
+
+Ni la conciliación documental histórica ni los resultados sintéticos habilitan el portal. Elegir una obligación exacta, validar el permiso, verificar cada pieza contra la fuente autorizada y obtener aprobación antes de instalar el programador. No se confirmó aquí un canal oficial de escritura disponible para AM Consultora.
+
 ### Qué orquesta el worker de IVA
 
 `am_hub_fiscal_iva_runner.tick` relee la tarjeta y ficha antes de contactar al lector. Requiere ID explícito, CUIT exacto, período, fecha del catálogo, permiso vigente y revisión fijada a la evidencia. Si el aviso ya consta enviado, termina sin crear borrador. Sin estado de entrega verificado, detiene. El lector `PortalRead` no recibe credenciales y no puede presentar ni emitir. La vista de piloto conecta el recorrido completo con fuentes ficticias; para producción aún se necesitan proveedor autorizado de permisos, lector real, verificación independiente de Enviados/Borradores, y registro del scheduler en un entorno privado.

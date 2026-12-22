@@ -109,3 +109,43 @@ def test_capture_sanitizes_values_and_does_not_assert_vep_absence(tmp_path):
     row = report["obligaciones"][0]
     assert row["preparacion"]["estado"] == "Preparado"
     assert row["estado"] == "Evidencia incompleta" and not row["borrador"]
+
+
+@pytest.mark.parametrize("scenario,state", [
+    ("imputado","Pago acreditado"), ("debito_en_curso","Débito en curso"),
+    ("vep","Suspendido"), ("parcial","Suspendido"), ("corte_anterior","Suspendido"),
+    ("periodo_ajeno","Sin saldo"), ("titular_ajeno","Sin saldo"), ("conflicto","Suspendido"),
+])
+def test_independent_payment_file_never_promotes_vep_or_wrong_obligation(tmp_path, scenario, state):
+    from dataclasses import replace
+    from decimal import Decimal
+
+    item, doc = demo()[2]
+    is_debit=scenario=="debito_en_curso"
+    balance=Decimal(1500 if is_debit else 0)
+    item=replace(item,candidate=replace(item.candidate,balance=balance,assessed=Decimal(1500)),
+                 portal_lookup=False)
+    if not is_debit:
+        doc.update(componentes=dict(impositivo="0",previsional="0",obra_social="0"),total="0")
+    pay=dict(schema="AM-HUB-PAYMENT-FIXTURE-1",cuit=item.cuit,periodo=item.candidate.key.period,
+             formato=item.format,fecha_corte="2026-12-21",referencia="DEMO-PAGO-A",
+             tipo_fuente="cuenta_corriente_fixture",estado="imputado",cargo="1500",
+             importe_imputado="1500",saldo="0")
+    pay.update({
+        "debito_en_curso":dict(estado="debito_en_curso",importe_imputado="0",saldo="1500"),
+        "vep":dict(tipo_fuente="VEP"),"parcial":dict(importe_imputado="500"),
+        "corte_anterior":dict(fecha_corte="2026-12-20"),
+        "periodo_ajeno":dict(periodo="2026-11"),"titular_ajeno":dict(cuit="00000000009"),
+    }.get(scenario,{}))
+    inbox=tmp_path/"in"
+    inbox.mkdir()
+    place(inbox,doc)
+    place(inbox,pay,"pago.json")
+    (inbox/"copia.json").write_text(json.dumps(pay,sort_keys=True,indent=2),encoding="utf-8")
+    if scenario=="conflicto":
+        place(inbox,dict(pay,importe_imputado="123"),"alternativa.json")
+    db=tmp_path/"fiscal-fixture-pay.sqlite3"
+    report=prepare_folder(inbox,(item,),db,clock=clock)
+    row=report["obligaciones"][0]
+    assert row["estado"]==state and not row["borrador"] and not row["referencia_vep"]
+    assert prepare_folder(inbox,(item,),db,clock=clock)["nuevos_eventos"]==0
