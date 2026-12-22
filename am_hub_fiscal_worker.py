@@ -16,6 +16,7 @@ from am_hub_fiscal_pilot import Candidate, demo_cases, dry_run
 FIRST_ROUTE = frozenset(("AUTONOMOS", "MONOTRIBUTO"))
 ROUTES = FIRST_ROUTE | frozenset(("IVA", "IIBB"))
 MODE = "SOLO_FIXTURES_AM_HUB_V1"
+CARD_MODE = "SOLO_FIXTURES_CARD_VALIDATION_V1"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pilot_mode (tag TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS checkpoint (slot INTEGER PRIMARY KEY CHECK(slot=1), observed_at TEXT NOT NULL);
@@ -34,6 +35,14 @@ CREATE TABLE IF NOT EXISTS suspension (
 );
 CREATE TABLE IF NOT EXISTS local_output (
     obligation TEXT PRIMARY KEY, revision TEXT NOT NULL, payload TEXT NOT NULL
+);
+"""
+VALIDATION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS validation_scope (
+    slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS validation_scope_event (
+    seq INTEGER PRIMARY KEY, observed_at TEXT NOT NULL, payload TEXT NOT NULL
 );
 """
 
@@ -82,9 +91,12 @@ def _store(db, row, now):
     return True
 
 
-def tick(path, adapter: EvidenceAdapter, *, clock, lead_days=3, max_attempts=3, routes=FIRST_ROUTE):
+def tick(path, adapter: EvidenceAdapter, *, clock, lead_days=3, max_attempts=3, routes=FIRST_ROUTE,
+         _card_validation=False, _validation_diagnostics=None):
     """One atomic tick, serialized between processes sharing the fixture DB."""
-    if not 0 <= lead_days <= 30 or max_attempts < 1 or not routes <= ROUTES:
+    allowed_routes = ROUTES | {"GANANCIAS"} if _card_validation else ROUTES
+    mode = CARD_MODE if _card_validation else MODE
+    if not 0 <= lead_days <= 30 or max_attempts < 1 or not routes <= allowed_routes:
         raise ValueError("Política de prueba inválida.")
     now = clock()
     if now.utcoffset() is None:
@@ -103,16 +115,25 @@ def tick(path, adapter: EvidenceAdapter, *, clock, lead_days=3, max_attempts=3, 
         try:
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if tables and ("pilot_mode" not in tables or
-                           db.execute("SELECT tag FROM pilot_mode").fetchall() != [(MODE,)]):
+                           db.execute("SELECT tag FROM pilot_mode").fetchall() != [(mode,)]):
                 raise ValueError("La base no está identificada como un diario fiscal de prueba.")
-            for statement in SCHEMA.split(";"):
+            for statement in (SCHEMA + (VALIDATION_SCHEMA if _card_validation else "")).split(";"):
                 if statement.strip():
                     db.execute(statement)
-            db.execute("INSERT OR IGNORE INTO pilot_mode VALUES (?)", (MODE,))
+            db.execute("INSERT OR IGNORE INTO pilot_mode VALUES (?)", (mode,))
             checkpoint = db.execute("SELECT observed_at FROM checkpoint WHERE slot=1").fetchone()
             if checkpoint and now < datetime.fromisoformat(checkpoint[0]):
                 raise ValueError("Corte anterior al último tick; usá otro diario para reproducir el histórico.")
             changes = 0
+            scope_changed = False
+            if _card_validation:
+                scope_payload = _json(_validation_diagnostics or {})
+                current_scope = db.execute("SELECT payload FROM validation_scope WHERE slot=1").fetchone()
+                scope_changed = current_scope != (scope_payload,)
+                if scope_changed:
+                    db.execute("INSERT OR REPLACE INTO validation_scope VALUES (1,?)", (scope_payload,))
+                    db.execute("INSERT INTO validation_scope_event(observed_at,payload) VALUES (?,?)",
+                               (now.isoformat(), scope_payload))
             results = []
             for key, group in sorted(by_key.items()):
                 row = dry_run(group, day)["obligaciones"][0]
@@ -157,7 +178,7 @@ def tick(path, adapter: EvidenceAdapter, *, clock, lead_days=3, max_attempts=3, 
                                 describe = getattr(adapter, "prepared_summary", None)
                                 if describe:
                                     row["preparacion"] = describe(key)
-                                if (not overdue and key.tax in FIRST_ROUTE and
+                                if (not _card_validation and not overdue and key.tax in FIRST_ROUTE and
                                     row["estado"] in ("Revisión interna", "VEP oficial reutilizable")):
                                     row["borrador"] = dry_run(
                                         prepared, day, ((ident, row["version"]),)
@@ -181,8 +202,11 @@ def tick(path, adapter: EvidenceAdapter, *, clock, lead_days=3, max_attempts=3, 
         except BaseException:
             db.rollback()
             raise
-    return {"modo": MODE, "fecha": day, "nuevos_eventos": changes, "obligaciones": results,
-            "escrituras_productivas": 0}
+    result = {"modo": mode, "fecha": day, "nuevos_eventos": changes, "obligaciones": results,
+              "escrituras_productivas": 0}
+    if _card_validation:
+        result["cambio_alcance_validacion"] = scope_changed
+    return result
 
 
 def main():

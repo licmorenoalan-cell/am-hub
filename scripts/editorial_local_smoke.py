@@ -210,6 +210,8 @@ def main():
                         goto(admin, "Liquidaciones")
                         admin.get_by_text("Piloto fiscal · simulación", exact=True).click()
                         expect(admin.get_by_text(re.compile("12 obligaciones únicas"))).to_be_visible()
+                        admin.get_by_text("Ver cobertura de tarjetas recurrentes (prueba)", exact=True).click()
+                        expect(admin.get_by_text(re.compile("El diario y el disparo por horario se prueban fuera del portal"))).to_be_visible()
                         combo = admin.get_by_role("combobox", name=re.compile("Obligación para revisión interna"))
                         combo.click()
                         combo.fill("Titular-A")

@@ -106,3 +106,26 @@ Un respaldo local F.2051 permitió comprobar en memoria los rótulos de período
 `python -m scripts.fiscal_intake_smoke --work-dir <carpeta-local-de-prueba> --load-layouts`: Autónomos (aporte conciliado + constancia separada del portal local de que no hay volante) llega a un borrador interno sin identificador de VEP; Monotributo (tres componentes + QR ficticio ya documentado) no duplica ni marca pago. Repetir valida el mismo diario sin agregar eventos. La vista local sigue en **Liquidaciones → Piloto fiscal · simulación** y no acepta documentación real.
 
 Para el próximo contraste se necesita: un extracto CCMA sanitizado que identifique régimen, período, componentes (capital e intereses separados), corte, deuda y estado de pago, más una consulta separada de existencia/estado del VEP; y un archivo de carga CM03/F.2051 sanitizado acompañado de su control de totales y evidencia de aceptación autorizada. Aun con esas muestras, el permiso para consultar o emitir realmente debe verificarse por separado.
+
+### Programación por tarjeta: validación aislada, no operación productiva
+
+`am_hub_fiscal_card_schedule.py` exige alcance por ID de ficha y de tarjeta. La tabla de clientes actual no tiene ID propio: el preview de registros existentes ancla primero el ID de ficha, exige cuenta exacta, única y activa y compara el CUIT de la ficha con el CUIT previamente autorizado. El CUIT no se devuelve ni se escribe en el diario. No unir alias ni seguir automáticamente altas, renovaciones de tarjetas, cambios de nombre o cambios de CUIT: primero se revalida el alcance. Solo tarjetas abiertas recurrentes con serie y metadata fiscal explícita entran; se excluyen duplicados, preventivas, períodos sin fecha verificada y fichas contradictorias. El catálogo suministra la fecha legal, no la fecha de la tarjeta. **Anticipos:** únicamente Ganancias persona humana con número/período reglamentario derivable de la metadata y fecha en el catálogo; no anticipos genéricos ni sociedades por inferencia.
+
+En **Liquidaciones → Piloto fiscal → Ver cobertura de tarjetas recurrentes (prueba)** se ve el mapeo ficticio y los bloqueos. Ejecución local no interactiva:
+
+```sh
+python -m am_hub_fiscal_card_schedule --config /ruta/privada/scope.json \
+  --db /ruta/privada/fiscal-fixture-card-DEMO-CUENTA.sqlite3 --slot HH:MM
+```
+
+La entrada tiene la forma que devuelve `demo_config()`: lista de IDs autorizados, ficha, proyección de tarjetas y booleano `enabled` (apagado por defecto en el ejemplo). El disparo de prueba espera al horario ART y termina; también admite `--at` con zona horaria. El diario SQLite privado se limita a un cliente ficticio, bloquea bases de otros modos, conserva estado actual, transiciones y bloqueos del alcance; un segundo disparo con la misma decisión no duplica eventos. Apagar el alcance retira las obligaciones del inventario actual. No toma capturas oficiales, no guarda datos reales ni programa un servicio persistente de producción. El estado «Evidencia incompleta» es correcto para una tarjeta sin extracto; completar el calendario no aprueba un borrador ni un trámite.
+
+| Ruta | Verificado offline | Pendiente antes de habilitar lectura real |
+| --- | --- | --- |
+| ARCA IVA Simple | Proyección de tarjeta, catálogo, F.2051 y diseños de CSV documentados | Archivo oficial pertinente del mismo período y acuse separado, permisos de importación/consulta |
+| ARCA CCMA | Proyección, replay de componentes y estado de VEP por separado | Extracto autorizado del mismo período y constancia separada del estado de pago y del volante, canal permitido |
+| ARCA anticipos PH | Clave mes/anticipo y fecha del catálogo oficial | Importe en Cuentas Tributarias, corte, pago/VEP y permiso de lectura |
+| COMARB | Proyección CM03 y XML de actividades, destino en preflight | Conciliación jurisdiccional y archivo/acuse aceptados del mismo anticipo |
+| AGIP / ARBA | Proyección separada y calendario local donde existe fila verificada | Exportación/acuse local del mismo período y permiso de lectura; no hay conector operativo |
+
+Una vez comprobadas esas entradas en paralelo al trabajo manual, hacen falta un alcance por ficha, IDs de tarjeta y período, el canal de lectura admitido, y una decisión de alojamiento para instalar el worker con un diario separado, monitoreo, revocación y reversión. Ni el piloto ni un alta de lectura autorizan emitir VEP, presentar, pagar o enviar correos.

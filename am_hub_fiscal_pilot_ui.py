@@ -12,6 +12,17 @@ def render(st):
         return
     st.subheader(LABEL)
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
+    if st.checkbox("Ver cobertura de tarjetas recurrentes (prueba)"):
+        from am_hub_fiscal_card_schedule import demo_config, plan
+        config = demo_config()
+        planned, blocked = plan(config["client_id"], config["profile_id"], config["card_ids"],
+                                config["clients"], config["profiles"], config["cards"], _fixture=True)
+        st.caption("No activa automatizaciones. El diario y el disparo por horario se prueban fuera del portal.")
+        st.dataframe([{"Tarjeta": row["card"], "Impuesto": row["key"].tax, "Período": row["key"].period,
+                       "Jurisdicción": row["key"].jurisdiction, "Fecha del catálogo": row["due"].isoformat(),
+                       "Ruta prevista": row["channel"]} for row in planned], hide_index=True)
+        for reason in sorted(set(blocked.values())):
+            st.warning(reason)
     rows = dry_run(demo_cases(), DEMO_DAY)["obligaciones"]
     cols = {
         "holder": "Titular ficticio", "tax": "Impuesto", "jurisdiction": "Jurisdicción",
