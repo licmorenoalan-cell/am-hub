@@ -1,0 +1,17 @@
+# Piloto privado: preparación → revisión interna → visto bueno del cliente
+
+Por defecto desactivado. Configurar únicamente en el despliegue autorizado:
+
+- `AM_HUB_INTERNAL_REVIEW_CLIENT`: nombre canónico **exacto** de la cuenta piloto tal como figura en AM Hub.
+- `AM_HUB_INTERNAL_REVIEW_REVIEWER`: usuario canónico del administrador que opera la cuenta (no el nombre visible).
+- `AM_HUB_INTERNAL_REVIEW_EDITOR`: usuario canónico del miembro operativo asignado a esa cuenta.
+
+Con cuenta definida y usuarios ausentes las acciones restringidas fallan de forma segura. El host vuelve a validar rol, sesión y acceso a la cuenta por acción. Desactivar requiere eliminar la variable de cuenta: no elimina datos ni convierte aprobaciones client-facing existentes. El piloto no otorga acceso a otros clientes. No hay migración de base ni llamadas a Meta, Canva, correo o WhatsApp.
+
+1. El administrador abre o crea la pieza una sola vez en Marketing digital → Calendario y guarda el briefing privado en el detalle. El briefing vive en el mismo ID de pieza y no crea otra tarjeta.
+2. La editora abre esa pieza, carga su copy salvo historias, y un archivo JPG, PNG o MP4 de esa versión. Usa **Enviar a revisión interna**.
+3. El administrador ve **En revisión interna**, pide cambios internos o marca **Aprobar internamente**. Luego decide **Compartir para revisión**. La segunda acción es la única que hace visible la pieza al cliente. También se controla el envío en lote.
+4. El cliente autoriza o pide cambios desde su portal habitual. Los estados públicos y el historial anterior no cambian. Solo la autorización real del portal habilita publicar o programar para las versiones de este circuito. La aprobación externa o el cierre interno no sustituyen ese visto bueno. El archivo exacto autorizado queda como referencia publicable, no una copia Canva editable.
+5. Cambiar exclusivamente fecha/hora conserva la versión y sus decisiones; modificar contenido o re-adjuntar el archivo crea una versión nueva privada. El briefing se conserva y se vuelve a solicitar revisión interna para el nuevo contenido. Si se corrige el briefing mientras un borrador estaba en revisión, se vuelve a pedir aprobación interna.
+
+Criterios de aceptación del piloto: desde una cuenta operativa autorizada verificar que no existen acciones de compartir/programar/publicar para esa cuenta; revisar en una sesión de administración que las acciones aparecen solo en la fase correcta; revisar desde el portal del cliente que la misma pieza no aparece antes de compartir y que no se exponen las notas internas. Probar con una cuenta ficticia de la misma configuración antes de activar para la cuenta real. No toca piezas ni agenda durante la activación.

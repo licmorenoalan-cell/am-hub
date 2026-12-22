@@ -11199,6 +11199,24 @@ def editorial_repo(cliente, *, client_view=False):
                         st.session_state.get("role") == role and cliente in clientes_visibles_para_usuario() and
                         editorial_para_cliente(cliente))
         repo.calendar_admin_check = calendar_admin_check
+
+        from os import getenv
+        pilot_client = getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
+        if pilot_client and cliente == pilot_client:
+            from am_hub_editorial_internal_review import Policy
+            def editorial_actor_check(stage):
+                current = load_users().get(username)
+                stage_roles = ("admin", "admin_general") if stage == "review" else ("equipo",)
+                return bool(not client_view and current and role in stage_roles and current.get("role") == role
+                            and st.session_state.get("username") == username
+                            and st.session_state.get("role") == role
+                            and cliente in clientes_visibles_para_usuario() and editorial_para_cliente(cliente))
+            repo.internal_review_policy = Policy(
+                getenv("AM_HUB_INTERNAL_REVIEW_REVIEWER", "").strip(),
+                getenv("AM_HUB_INTERNAL_REVIEW_EDITOR", "").strip(),
+                editorial_actor_check,
+            )
+
         from am_hub_tracking_mail import configure_tracking_mail
         try:
             configure_tracking_mail(repo, load_users, lambda: st.secrets.get("review_mail", {}))
