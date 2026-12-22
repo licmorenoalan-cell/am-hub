@@ -143,7 +143,7 @@ def materialize_fixture(directory, result):
         return "materializado_en_prueba"
 
 
-def preview_monthly_fixtures(directory, *, catalog=None, day=date(2026,12,21)):
+def preview_monthly_fixtures(directory, *, catalog=None, day=date(2026,12,21), recovered_fixture=False):
     """Exercise real card shape, not real cards, without a storage connector."""
     route, period, series = ("MONOTRIBUTO","MENSUAL","NACIONAL"), "2026-12", "DEMO-MENSUAL"
     calendar = load_calendar() if catalog is None else catalog
@@ -174,7 +174,7 @@ def preview_monthly_fixtures(directory, *, catalog=None, day=date(2026,12,21)):
         voucher = Proof(key,"vep",f"DEMO-VEP-{number}",Decimal("42"),day,expiry,
                         network=network,medium=medium,status="active")
         copies = [VoucherCopy(key,voucher.ref,"pdf")]
-        if number == 3:
+        if number == 3 or (number == 2 and recovered_fixture):
             copies.append(VoucherCopy(key,voucher.ref,"qr_oficial"))
         candidate = Candidate(key,legal,Decimal("42"),(voucher,),network=network,medium=medium)
         output.append(dict(caso=seed,periodo=period,anterior=previous,plan=result["estado"],

@@ -5,6 +5,8 @@ from datetime import date
 from decimal import Decimal
 from dataclasses import replace
 import json
+import subprocess
+import sys
 
 from am_hub_fiscal_period_materialization import (reconcile_period, materialize_fixture, preview_monthly_fixtures,
                                                   voucher_preview, VoucherCopy)
@@ -129,6 +131,11 @@ render(st)
     assert missing["anterior"]["envio"] == "Enviado"
     assert missing["seguimiento"]["qr"] == "Pendiente de recuperar"
     assert missing["seguimiento"]["envio"] == "No realizado"
+    next(item for item in preview.checkbox if item.label == "Simular recuperación del QR del mismo VEP").check().run()
+    found = json.loads(preview.json[0].value)
+    assert found["seguimiento"]["qr"] == "Disponible"
+    assert found["seguimiento"]["borrador"] == "Listo para revisión ficticia"
+    assert not found["seguimiento"]["reemitir_vep"]
 
 
 def test_preview_ledger_replay_and_three_distinct_vouchers(tmp_path):
@@ -141,3 +148,17 @@ def test_preview_ledger_replay_and_three_distinct_vouchers(tmp_path):
     assert [r["seguimiento"]["qr"] for r in report["casos"]] == [
         "No aplica","Pendiente de recuperar","Disponible"]
     assert all(report[k] == 0 for k in ("escrituras_am_hub","veps_emitidos","borradores_zoho","envios"))
+
+
+def test_two_periods_across_fresh_processes_recover_qr_without_reissue(tmp_path):
+    tmp_path.chmod(0o700)
+    command = [sys.executable,"-m","scripts.fiscal_local_review","--fixture-dir",str(tmp_path.resolve())]
+    first = json.loads(subprocess.check_output(command,timeout=10))
+    resumed = json.loads(subprocess.check_output(command+["--fixture-qr-recovered"],timeout=10))
+    a,b = first["casos"][1],resumed["casos"][1]
+    assert a["anterior"] == b["anterior"] and b["anterior"]["pago"] == "No verificado"
+    assert a["primera_corrida"] == "materializado_en_prueba" and b["primera_corrida"] == "ya_materializado"
+    assert a["seguimiento"]["qr"] == "Pendiente de recuperar" and b["seguimiento"]["qr"] == "Disponible"
+    assert b["seguimiento"]["estado_vep"] == a["seguimiento"]["estado_vep"]
+    assert b["seguimiento"]["borrador"] == "Listo para revisión ficticia"
+    assert not resumed["veps_emitidos"] and not resumed["borradores_zoho"] and not resumed["envios"]

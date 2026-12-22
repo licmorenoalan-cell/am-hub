@@ -91,6 +91,26 @@ en Zoho la credencial renovable. No borrar ni modificar otros ítems.
 
 ## Reproducir sin tocar cuentas ni Llavero
 
+### Arranque manual en la Mac
+
+El comando de preparación local `python -m scripts.fiscal_local_review
+--fixture-dir <directorio-0700>` usa el mismo diario al cerrar y volver a
+abrir el proceso. Con `--fixture-qr-recovered`, prueba recuperar únicamente
+el QR del VEP ficticio ya registrado. No carga el Llavero, no llama la API
+y no instala LaunchAgent/daemon.
+
+Para el siguiente ensayo **solo de renovación**, el operador ejecutaría
+directamente el binario nativo exacto con `--check-renewal`, previa
+verificación de firma, hash y ubicación de solo lectura. Python/Terminal
+no necesitan leer entradas. Primero verificar que el build ficticio
+produce `keychain_unavailable` sin acceso. La lectura del secreto OAuth y
+credencial renovable requiere acceso **solo para ese binario**, a **esas
+dos entradas**, y aprobación puntual de Alan. En esta Mac no se verificó
+todavía esa ACL con un binario firmado. Si macOS exige interacción, no
+otorgar «Permitir siempre» a herramientas genéricas. El escritor real,
+timer y conexión al inventario siguen apagados. No se renovó Zoho en
+esta prueba.
+
 ```sh
 swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,FixtureBinding,FixtureCheck}.swift -lsqlite3 -o "$directorio_de_prueba/fixture"
 "$directorio_de_prueba/fixture"

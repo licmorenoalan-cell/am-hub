@@ -19,12 +19,14 @@ def render(st):
         from am_hub_fiscal_period_materialization import preview_monthly_fixtures
 
         st.caption("La prueba usa tres cuentas ficticias y un diario temporal. No carga tarjetas ni documentos reales.")
+        recovered = st.checkbox("Simular recuperación del QR del mismo VEP")
         with TemporaryDirectory(prefix="amhub-period-fixture-") as tmp:
-            report = preview_monthly_fixtures(Path(tmp).resolve())
+            report = preview_monthly_fixtures(Path(tmp).resolve(), recovered_fixture=recovered)
         rows = report["casos"]
+        plan_labels = {"planificado": "Nueva en prueba", "periodo_existente": "Ya existe"}
         st.dataframe([{
-            "Caso": row["caso"], "Período": row["periodo"], "Tarjeta": row["plan"],
-            "Segunda corrida": row["segunda_corrida"], "VEP": row["seguimiento"]["estado_vep"],
+            "Caso": row["caso"], "Período": row["periodo"],
+            "Tarjeta": plan_labels.get(row["plan"], "Revisar"),
             "Vencimiento legal": row["seguimiento"]["vencimiento_legal"],
             "Expiración VEP": row["seguimiento"]["expiracion_vep"],
             "QR": row["seguimiento"]["qr"], "Borrador ficticio": row["seguimiento"]["borrador"],
@@ -32,6 +34,8 @@ def render(st):
         selected = st.selectbox("Ver evidencia anterior y siguiente paso", range(len(rows)),
                                 format_func=lambda i: rows[i]["caso"])
         row = rows[selected]
+        st.caption(f'VEP: {row["seguimiento"]["estado_vep"]} · '
+                   f'Segunda corrida: {"sin duplicados" if row["segunda_corrida"] in {"ya_materializado","periodo_existente"} else "revisar"}')
         st.info(row["seguimiento"]["proximo_paso"])
         st.json({**row, "seguimiento": {k: str(v) if hasattr(v,"isoformat") else v
                                        for k,v in row["seguimiento"].items()}})
