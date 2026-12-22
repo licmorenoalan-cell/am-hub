@@ -2,9 +2,12 @@
 from datetime import date
 from am_hub_editorial import Conflict, now
 from am_hub_editorial_weekly import can_manage_calendar
+from am_hub_editorial_internal_review import requires_portal_approval
 
 
 def eligible(piece):
+    if requires_portal_approval(piece):
+        return False
     return bool(piece.get('shared') and piece.get('state') == 'Enviado'
                 and piece.get('channel') == 'Instagram' and piece.get('format') == 'Feed')
 
