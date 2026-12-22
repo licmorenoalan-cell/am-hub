@@ -45,6 +45,7 @@ class Candidate:
     network: str = ""
     medium: str = ""
     credit: Decimal = Decimal("0")
+    assessed: Decimal | None = None  # Optional verified original charge, distinct from net balance.
 
 
 def decision(candidate, day):
@@ -69,10 +70,20 @@ def decision(candidate, day):
     if any((p.amount, p.credit) != (candidate.balance, candidate.credit) for p in filings):
         return outcome("Bloqueado", "El importe del acuse difiere del cálculo; conciliar antes de continuar.")
     payments = {p for p in verified if p.kind == "payment" and p.status == "accredited"}
+    debits = {p for p in verified if p.kind == "payment" and p.status == "debit_pending" and p.checked == day}
     if payments:
-        if len(payments) == 1 and next(iter(payments)).amount == candidate.balance:
+        paid_against = candidate.assessed if candidate.assessed is not None else candidate.balance
+        if (not debits and len(payments) == 1 and paid_against is not None
+                and (candidate.assessed is None or candidate.balance == 0)
+                and paid_against > 0 and next(iter(payments)).amount == paid_against):
             return outcome("Pago acreditado", "Constancia acreditada; no corresponde generar ni pedir otro pago.")
         return outcome("Bloqueado", "Pago parcial, importe distinto o constancias en conflicto.")
+    if debits:
+        debit_against = candidate.assessed if candidate.balance == 0 else candidate.balance
+        if (len(debits) != 1 or debit_against is None or debit_against <= 0
+                or next(iter(debits)).amount != debit_against):
+            return outcome("Bloqueado", "El débito informado no coincide con el cargo de la obligación.")
+        return outcome("Débito en curso", "No está acreditado; volver a consultar antes de preparar otro pago.")
     if any(p.kind == "payment" for p in proof):
         return outcome("Evidencia incompleta", "Hay un pago informado sin acreditación verificada.")
     if candidate.balance == 0:

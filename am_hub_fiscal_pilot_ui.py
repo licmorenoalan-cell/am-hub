@@ -23,7 +23,13 @@ def render(st):
                        "Ruta prevista": row["channel"]} for row in planned], hide_index=True)
         for reason in sorted(set(blocked.values())):
             st.warning(reason)
-    rows = dry_run(demo_cases(), DEMO_DAY)["obligaciones"]
+    if st.checkbox("Ensayar Monotributo diciembre 2026"):
+        from am_hub_fiscal_mono_acceptance import cases
+        inventory = cases()
+        st.caption("Contraste ficticio de CCMA, pago y VEP por separado. Las excepciones quedan para revisión interna.")
+    else:
+        inventory = demo_cases()
+    rows = dry_run(inventory, DEMO_DAY)["obligaciones"]
     cols = {
         "holder": "Titular ficticio", "tax": "Impuesto", "jurisdiction": "Jurisdicción",
         "period": "Período", "vencimiento_legal": "Vencimiento simulado",
@@ -39,7 +45,7 @@ def render(st):
     version = next((r["version"] for r in rows if r["id"] == choice), None)
     reviewed = bool(choice and st.checkbox("Simular revisión de esta obligación",
                                            key=f"fiscal_pilot_review_{choice}_{version}"))
-    report = dry_run(demo_cases(), DEMO_DAY, reviewed=((choice, version),) if reviewed else ())
+    report = dry_run(inventory, DEMO_DAY, reviewed=((choice, version),) if reviewed else ())
     if reviewed:
         draft = next(r["borrador"] for r in report["obligaciones"] if r["id"] == choice)
         st.markdown("**Borrador interno de prueba**")

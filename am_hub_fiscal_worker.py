@@ -196,8 +196,11 @@ def tick(path, adapter: EvidenceAdapter, *, clock, lead_days=3, max_attempts=3, 
                                     )["obligaciones"][0]["borrador"]
                                     row["borrador"]["asunto"] = row["borrador"]["asunto"].replace(
                                         "[SIMULACIÓN INTERNA]", "[PREPARACIÓN AUTOMÁTICA FICTICIA]")
-                if row["estado"] in {"Bloqueado", "Evidencia incompleta", "Escalado", "Suspendido", "VEP vencido"} or overdue:
+                if row["estado"] in {"Bloqueado", "Evidencia incompleta", "Escalado", "Suspendido", "VEP vencido",
+                                     "Débito en curso", "VEP en tránsito"} or overdue:
                     row["requiere_revision"] = True
+                    row["alerta_interna"] = {"estado": row["estado"], "motivo": row["causa"],
+                                              "publicada": False, "canal": "Solo diario local"}
                 changes += _store(db, row, now)
                 results.append(row)
             seen = {row["id"] for row in results}
@@ -206,6 +209,7 @@ def tick(path, adapter: EvidenceAdapter, *, clock, lead_days=3, max_attempts=3, 
                 if old["id"] not in seen and old["tax"] in routes:
                     old.update(estado="Fuera del inventario", requiere_revision=True, borrador=None,
                                causa="La obligación ya no llegó del insumo; no conserva salida operativa.")
+                    old.pop("alerta_interna", None)
                     changes += _store(db, old, now)
                     results.append(old)
             db.execute("INSERT OR REPLACE INTO checkpoint VALUES (1,?)", (now.isoformat(),))
