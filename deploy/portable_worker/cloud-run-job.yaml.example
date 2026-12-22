@@ -1,0 +1,22 @@
+# Inert review template. No actual project, credentials, schedules or apply hook.
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: amhub-fiscal-fixture
+spec:
+  template:
+    spec:
+      taskCount: 1
+      parallelism: 1
+      template:
+        spec:
+          maxRetries: 0
+          timeoutSeconds: "120"
+          serviceAccountName: REPLACE_WITH_DEDICATED_FIXTURE_IDENTITY
+          containers:
+            - image: REPLACE_WITH_REVIEWED_LINUX_AMD64_IMAGE_DIGEST
+              args: ["--self-check"]
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 512Mi
