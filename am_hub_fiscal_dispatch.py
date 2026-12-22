@@ -122,6 +122,24 @@ class Queue:
                 return "waiting_for_schedule"
             return "ready_for_offline_review"
 
+    def record_fixture_wake(self, scope, proof, fields, *, agenda_revision):
+        """Only an offline review marker. Must never be consumed as approval."""
+        if (not scope.profile_id.startswith("DEMO-") or not scope.cuit.startswith("00")
+                or scope.email != "fixture@example.com"):
+            raise ValueError("Solo se admite planificación ficticia.")
+        ident, pin = self._id(scope), self._binding(scope, proof, fields)
+        with closing(sqlite3.connect(self.path)) as c, c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT binding,state FROM job WHERE id=?", (ident,)).fetchone()
+            if (row != (pin,"scheduled") or type(agenda_revision) is not int
+                    or self._agenda_revision(c, ident) != agenda_revision):
+                return "reconcile_only"
+            c.execute("CREATE TABLE IF NOT EXISTS fixture_wake(job TEXT, agenda INTEGER,"
+                      "binding TEXT, PRIMARY KEY(job,agenda,binding))")
+            changed = c.execute("INSERT OR IGNORE INTO fixture_wake VALUES (?,?,?)",
+                                (ident,agenda_revision,pin)).rowcount
+            return "offline_review_recorded" if changed else "offline_review_already_recorded"
+
     def tick(self, scope, proof, fields, mailbox, now, *, approved=None, existing_id=None,
              absence_reviewed=False, agenda_revision=1):
         # The caller must obtain a current approval for this exact obligation

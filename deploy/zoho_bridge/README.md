@@ -146,7 +146,7 @@ timer y conexión al inventario siguen apagados. No se renovó Zoho en
 esta prueba.
 
 ```sh
-swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,FixtureBinding,FixtureCheck}.swift -lsqlite3 -o "$directorio_de_prueba/fixture"
+swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,DraftApproval,FixtureBinding,FixtureCheck}.swift -lsqlite3 -o "$directorio_de_prueba/fixture"
 "$directorio_de_prueba/fixture"
 ```
 

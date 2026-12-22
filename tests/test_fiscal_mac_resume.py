@@ -67,4 +67,10 @@ def test_resume_fixture_through_fresh_local_processes(tmp_path):
     assert launch("resume", early) == "waiting_for_schedule"
     assert launch("resume", "2026-12-22T15:00:00-03:00") == "ready_for_offline_review"
     assert launch("resume", "2026-12-24T15:00:00-03:00") == "legal_deadline_missed"
+    assert launch("wake", early) == "waiting_for_schedule"
+    assert launch("wake", "2026-12-22T15:00:00-03:00") == "offline_review_recorded"
+    assert launch("wake", "2026-12-22T15:01:00-03:00") == "offline_review_already_recorded"
+    with sqlite3.connect(tmp_path / "dispatch.sqlite3") as db:
+        assert db.execute("SELECT count(*) FROM fixture_wake").fetchone() == (1,)
+        assert db.execute("SELECT state FROM job").fetchone() == ("scheduled",)
     assert not (tmp_path / "fiscal-draft-journal.sqlite3").exists()

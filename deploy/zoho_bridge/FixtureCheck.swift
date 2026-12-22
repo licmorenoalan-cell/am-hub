@@ -86,6 +86,28 @@ import CryptoKit
         catch DraftFailure.approval {}
 
         let job = try grant(original)
+        let pinned = try payload(original)
+        func approval(revoked: Bool = false, expires: Date? = nil) -> DraftApproval {
+            DraftApproval(obligation:job.obligation,revision:job.revision,payloadHash:SHA256.hash(data:pinned),
+                          agendaRevision:2,scheduledAt:now,validUntil:expires ?? now.addingTimeInterval(120),
+                          revoked:revoked)
+        }
+        for (bytes, intent, agenda, clock) in [
+            (try payload(changed),approval(),2,now),
+            (pinned,approval(revoked:true),2,now),
+            (pinned,approval(),1,now),
+            (pinned,approval(),2,now.addingTimeInterval(-1)),
+            (pinned,approval(expires:now.addingTimeInterval(30)),2,now)
+        ] {
+            do {
+                _ = try issueDraftEnvelope(bytes,approval:intent,agendaRevision:agenda,now:clock,key:key)
+                fatalError("unauthorized wake-up signed")
+            } catch DraftFailure.approval {}
+        }
+        let signed = try issueDraftEnvelope(pinned,approval:approval(),agendaRevision:2,now:now,key:key)
+        let approvedJob = try DraftJob.validated(signed,now:now,publicKey:key.publicKey.rawRepresentation)
+        precondition(approvedJob.contentSeal == job.contentSeal)
+        print("6 scheduled approval cases passed")
         for scenario in ["valid","uncertain","wrong_pdf","wrong_readback_recipient"] {
             let dir = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
                 .appendingPathComponent(UUID().uuidString)
