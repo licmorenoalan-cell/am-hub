@@ -23,6 +23,8 @@ struct FixtureApprovalBackend {
         try exec("BEGIN IMMEDIATE")
         do {
             try exec("CREATE TABLE IF NOT EXISTS fixture_approval (id TEXT PRIMARY KEY, manifest TEXT NOT NULL)")
+            try exec("CREATE TABLE IF NOT EXISTS fixture_dispatch_claim (id TEXT PRIMARY KEY,"
+                     + " revision TEXT NOT NULL, agenda INTEGER NOT NULL, status TEXT NOT NULL)")
             let value = try action(db)
             try exec("COMMIT")
             return value
@@ -107,6 +109,38 @@ struct FixtureApprovalBackend {
         let decision = try DraftJob.validated(current,now:now,publicKey:key.publicKey.rawRepresentation)
         guard decision.contentSeal == job.contentSeal, decision.expiresAt == job.expiresAt else {
             throw DraftFailure.approval
+        }
+    }
+
+    /// Claim issuance and current approval in one transaction. A returned
+    /// envelope is not replayable as a new dispatch on restart.
+    func claim(_ obligation: String, revision: String, agenda: Int, now: Date,
+               key: Curve25519.Signing.PrivateKey) throws -> Data? {
+        try transaction { db in
+            let row = try read(db,obligation)
+            guard row.revision == revision, row.agenda == agenda, !row.revoked,
+                  now >= row.scheduled, now < row.until else { throw DraftFailure.approval }
+            let existing = try query(db,"SELECT revision,agenda FROM fixture_dispatch_claim WHERE id=?",
+                                     [obligation]) { stmt -> Bool in
+                switch sqlite3_step(stmt) {
+                case SQLITE_DONE: return false
+                case SQLITE_ROW:
+                    guard let prior = sqlite3_column_text(stmt,0), String(cString:prior) == revision,
+                          sqlite3_column_int64(stmt,1) == Int64(agenda) else { throw DraftFailure.conflict }
+                    return true
+                default: throw DraftFailure.journal
+                }
+            }
+            if existing { return nil }
+            let approval = DraftApproval(obligation:row.obligation,revision:row.revision,
+                payloadHash:SHA256.hash(data:row.payload),agendaRevision:row.agenda,
+                scheduledAt:row.scheduled,validUntil:row.until,revoked:row.revoked)
+            let envelope = try issueDraftEnvelope(row.payload,approval:approval,agendaRevision:agenda,now:now,key:key)
+            try query(db,"INSERT INTO fixture_dispatch_claim VALUES (?,?,?,'claimed')",
+                      [obligation,revision,String(agenda)]) {
+                guard sqlite3_step($0) == SQLITE_DONE else { throw DraftFailure.journal }
+            }
+            return envelope
         }
     }
 }

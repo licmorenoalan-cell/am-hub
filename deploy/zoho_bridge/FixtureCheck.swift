@@ -108,6 +108,39 @@ import CryptoKit
         let approvedJob = try DraftJob.validated(signed,now:now,publicKey:key.publicKey.rawRepresentation)
         precondition(approvedJob.contentSeal == job.contentSeal)
         print("6 scheduled approval cases passed")
+        let claimDir = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:claimDir,withIntermediateDirectories:false,
+                                                attributes:[.posixPermissions:0o700])
+        defer { try? FileManager.default.removeItem(at:claimDir) }
+        let claimDB = claimDir.appendingPathComponent("approval.sqlite").path
+        try FixtureApprovalBackend(path:claimDB).seed(pinned,job:job,agenda:2,scheduled:now,
+                                                       until:now.addingTimeInterval(120))
+        let count = try await withThrowingTaskGroup(of: Bool.self) { group in
+            let keyBytes = key.rawRepresentation
+            let obligation = job.obligation, revision = job.revision
+            for _ in 0..<2 {
+                group.addTask {
+                    let localKey = try Curve25519.Signing.PrivateKey(rawRepresentation:keyBytes)
+                    return try FixtureApprovalBackend(path:claimDB).claim(obligation,revision:revision,
+                                                                      agenda:2,now:now,key:localKey) != nil
+                }
+            }
+            var winners = 0
+            for try await accepted in group { if accepted { winners += 1 } }
+            return winners
+        }
+        precondition(count == 1)
+        let restarted = try FixtureApprovalBackend(path:claimDB).claim(job.obligation,
+            revision:job.revision,agenda:2,now:now,key:key)
+        precondition(restarted == nil)
+        try FixtureApprovalBackend(path:claimDB).revoke(job.obligation)
+        do {
+            _ = try FixtureApprovalBackend(path:claimDB).claim(job.obligation,revision:job.revision,
+                                                               agenda:2,now:now,key:key)
+            fatalError("revoked claim accepted")
+        } catch DraftFailure.approval {}
+        print("3 transactional claim cases passed")
         for scenario in ["valid","uncertain","wrong_pdf","wrong_readback_recipient"] {
             let dir = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
                 .appendingPathComponent(UUID().uuidString)
