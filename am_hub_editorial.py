@@ -398,9 +398,7 @@ class Editorial:
                 for i, rev, d in rows]
 
     def save_shoot(self, expected, fields, ident=None):
-        from am_hub_editorial_internal_review import can_edit_piece
-        if not can_edit_piece(self):
-            raise PermissionError("No tenés permiso para editar piezas de esta cuenta.")
+        self._staff()
         ident = ident or uuid4().hex
         share_location = bool(fields.get("location_shared"))
         fields = {k: str(fields.get(k, "")).strip() for k in (

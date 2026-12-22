@@ -50,3 +50,38 @@ def test_customer_markup_never_reveals_extra_version_label():
                  state="Aprobado", approved=True, number=3)
     assert board_piece_html(piece)[0] == board_piece_html(piece, show_version=True)[0]
     assert "v3 · versión autorizada" in board_piece_html(piece, staff=True, show_version=True)[0]
+
+
+def test_shoot_detail_and_write_keep_the_preexisting_staff_boundary_under_pilot():
+    script = """
+import streamlit as st
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from am_hub_editorial import Access, Editorial, META
+from am_hub_editorial_internal_review import Policy
+from am_hub_editorial_workspace_requests import shoot_card
+@st.cache_resource
+def fixture():
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    META.create_all(engine)
+    staff = Editorial(engine, Access("another-team","staff",("P",)), "P")
+    staff.internal_review_policy = Policy("alan","lali",lambda *_: True)
+    client = Editorial(engine, Access("client","cliente",("P",)), "P")
+    fields = dict(title="Jornada QA", start="2027-01-08T10:00", end="2027-01-08T11:00",
+                  mode="Presencial", state="Propuesta", owner="Equipo")
+    try:
+        client.save_shoot(0, fields)
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("Customer must not edit the shoot")
+    staff.save_shoot(0, fields)
+    return staff
+staff = fixture()
+ident, rev, data = staff.shoots()[0]
+shoot_card(staff,"fixture",lambda:[],ident,rev,data,opened=True)
+"""
+    st.cache_resource.clear()
+    app = AppTest.from_string(script).run(timeout=15)
+    assert not app.exception and shown(app, "Editar")
+    st.cache_resource.clear()

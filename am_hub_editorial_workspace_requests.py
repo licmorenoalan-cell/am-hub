@@ -1691,7 +1691,7 @@ def shoot_card(repo, scope, materials, ident, rev, s, *, opened=False, panel_key
             open_panel(panel_key, "Ver jornada", ("shoot", ident))
             return
         edit_key = "edit_shoot_"+scope+ident+str(rev)
-        if staff and can_edit_piece(repo) and st.session_state.get(edit_key):
+        if staff and st.session_state.get(edit_key):
             back_panel(edit_key, "Cancelar edición")
             shoot_editor(repo, scope, materials(), ident, rev, s, done=lambda: st.session_state.pop(edit_key, None))
             return
