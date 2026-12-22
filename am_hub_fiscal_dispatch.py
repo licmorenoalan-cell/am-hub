@@ -91,6 +91,37 @@ class Queue:
         return c.execute("SELECT COALESCE(MAX(revision),1) FROM agenda_revision WHERE job=?",
                          (ident,)).fetchone()[0]
 
+    def resume_fixture_plan(self, scope, proof, fields, now, *, verified_due, approval_until,
+                            approved, agenda_revision):
+        """Inspect the existing journal after a Mac restart; never dispatch."""
+        if (not scope.profile_id.startswith("DEMO-") or not scope.cuit.startswith("00")
+                or scope.email != "fixture@example.com"):
+            raise ValueError("Solo se admite planificación ficticia.")
+        if now.utcoffset() is None or approval_until.utcoffset() is None:
+            raise ValueError("Horario sin zona.")
+        ident, pin = self._id(scope), self._binding(scope, proof, fields)
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as c:
+            c.execute("BEGIN")
+            row = c.execute("SELECT binding,at,state FROM job WHERE id=?", (ident,)).fetchone()
+            if not row or row[0] != pin or approved != pin:
+                return "scope_unverified"
+            if type(agenda_revision) is not int or self._agenda_revision(c, ident) != agenda_revision:
+                return "schedule_superseded"
+            if row[2] != "scheduled":
+                return "reconcile_only"
+            local_now = now.astimezone(ART)
+            if verified_due is None or verified_due != proof.due:
+                return "official_deadline_unverified"
+            if local_now >= approval_until:
+                return "approval_expired"
+            if local_now.date() > verified_due:
+                return "legal_deadline_missed"
+            if proof.vep_expires and local_now.date() >= proof.vep_expires:
+                return "voucher_expiry_requires_review"
+            if local_now < datetime.fromisoformat(row[1]):
+                return "waiting_for_schedule"
+            return "ready_for_offline_review"
+
     def tick(self, scope, proof, fields, mailbox, now, *, approved=None, existing_id=None,
              absence_reviewed=False, agenda_revision=1):
         # The caller must obtain a current approval for this exact obligation

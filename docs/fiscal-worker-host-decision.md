@@ -1,5 +1,52 @@
 # Dónde ejecutar el worker fiscal sin depender de la Mac
 
+> Decisión vigente: **sin gasto adicional**. No activar Cloud Run,
+> Cloudflare Paid, nuevos proyectos ni recursos de nube. El camino
+> actual es el ejecutor de la Mac con revisión local de pendientes.
+> La comparación a continuación queda solo como antecedente.
+
+## Operación local sin contratar
+
+AM Hub sigue siendo el tablero. Una futura entrega local puede leer un
+expediente explícitamente aprobado y pasarlo al ejecutor de la Mac solo
+cuando el alcance esté habilitado; no requiere cambiar de hosting ni
+copiar las credenciales. El diario existente de SQLite conserva estado
+y revisión de agenda en directorio privado local no sincronizado.
+El planificador de reanudación pasa a solo revisión si venció la
+aprobación, no hay fecha oficial exacta, venció el VEP o ya hubo un
+intento. Apagada, suspendida o sin red, la Mac no ejecuta nada; al
+volver, el planificador puede clasificar pendientes, no dar por
+ejecutadas las horas perdidas. No hay timer instalado.
+
+Próximo paso sin contratar, aún con datos ficticios: validar manualmente
+el retorno desde suspensión y, solo si se autoriza, configurar una
+identidad local que ejecute el planificador privado al iniciar sesión y
+en intervalos mientras la Mac esté despierta. En un primer corte, el
+ejecutor prepara archivos locales y deja borrador interno para revisión.
+No abrir ACL a Terminal/Python. La creación desatendida en Zoho sigue
+bloqueada hasta validar la identidad del proceso con el Llavero ya
+existente; una alternativa supervisada no se considera desatendida.
+El inventario productivo sigue separado y no depende de instalar #77
+sin autorización.
+
+GitHub: se confirmó repositorio público y runners estándar de CI;
+su cómputo para repositorios públicos es gratuito, pero no se verificó
+el plan ni los consumos/presupuestos de la cuenta. No ejecutar tareas
+fiscales reales en ese repo, ni usar almacenamiento medido o runners
+pagos. No se cambiaron presupuestos ni se lanzan reintentos bajo una
+configuración de costo incierto. [Facturación](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+· [presupuestos](https://docs.github.com/en/billing/concepts/budgets-and-alerts).
+
+Supabase y Cloudflare: no se verificó el consumo o plan particular
+mediante una vista de facturación autorizada en esta revisión.
+En Supabase Free la pausa por inactividad no da disponibilidad
+garantizada. Cloudflare Free puede servir para pruebas públicas o
+ficticias pequeñas, pero 10 ms CPU/Worker y 10 min/día de Browser Run
+no resuelven el ejecutor actual. No se trasladarán clientes, credenciales
+ni el diario fiscal a estos entornos. [Pausa de Supabase](https://supabase.com/kb/faqs/platform/free-project-pausing)
+· [Workers](https://developers.cloudflare.com/workers/platform/limits/)
+· [Browser Run](https://developers.cloudflare.com/browser-run/limits/).
+
 ## Estado comprobado
 
 AM Hub usa Streamlit Community Cloud y PostgreSQL de Supabase. El repositorio
