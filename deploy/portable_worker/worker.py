@@ -1,6 +1,7 @@
 """Portable OCI fixture. The unconfigured image cannot reach Zoho or any DB."""
 from hashlib import sha256
 from datetime import datetime, timezone
+import base64
 from http.client import HTTPConnection
 import json
 import os
@@ -16,6 +17,13 @@ PAYLOAD = dict(mode="draft", fromAddress="operator@example.com", toAddress="oper
                subject="Synthetic draft only", pdf_sha256=sha256(b"%PDF-demo").hexdigest())
 REVISION = sha256(json.dumps(PAYLOAD,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 SLOT = datetime(2026,12,22,12,tzinfo=timezone.utc)
+DEMO_DUE = datetime(2026,12,21,15,tzinfo=timezone.utc)
+FULL_KEY = sha256(b"DEMO-CCMA-MONOTRIBUTO-2026-12").hexdigest()
+FULL_ORDER = {"subject":"Monotributo 12/2026 · fixture","fromAddress":"operator@example.com",
+              "toAddress":"operator@example.com","period":"2026-12","voucher":"VE-FIXTURE-02",
+              "due":DEMO_DUE.date().isoformat(),"mode":"draft",
+              "pdf_sha256":"cd1d6c65809cda2a326190bf34cef5755c5569c7eafbbce3e3b4054147f3a971"}
+FULL_REV = sha256(json.dumps(FULL_ORDER,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
 
 def seed_fixture():
@@ -23,6 +31,8 @@ def seed_fixture():
     with connect() as db, db.cursor() as cur:
         cur.execute("INSERT INTO fixture_order VALUES (%s,%s,1,%s,%s,false,%s)",
                     (OBLIGATION,REVISION,SLOT.replace(hour=11),SLOT.replace(hour=13),Jsonb(PAYLOAD)))
+        cur.execute("INSERT INTO fixture_order VALUES (%s,%s,1,%s,%s,false,%s)",
+                    (FULL_KEY,FULL_REV,DEMO_DUE,DEMO_DUE.replace(hour=17),Jsonb(FULL_ORDER)))
 
 
 def connect():
@@ -30,8 +40,8 @@ def connect():
     return psycopg.connect(**DB)
 
 
-def http(method, path, payload=None):
-    remote = HTTPConnection("fixture-mail", 8080, timeout=35)
+def http(method, path, payload=None, *, host="fixture-mail"):
+    remote = HTTPConnection(host, 8080, timeout=35)
     try:
         remote.request(method, path, None if payload is None else json.dumps(payload),
                        {"Content-Type": "application/json"})
@@ -77,12 +87,52 @@ def check_fixture_revocation():
     raise RuntimeError("revoked_order_was_accepted")
 
 
+def run_full_fixture(clock):
+    if clock < DEMO_DUE:
+        return "fixture_waiting_for_due_event"
+
+    def save(approved):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        evidence = http("GET","/voucher/" + approved["voucher"],host="fixture-portal")
+        if (evidence["voucher"]!=approved["voucher"] or evidence["period"]!=approved["period"]
+                or evidence["due"]!=approved["due"] or evidence["payer"]!="DEMO-CCMA"
+                or evidence["tax"]!="MONOTRIBUTO" or evidence["status"]!="pending"
+                or evidence["expiry"] <= clock.date().isoformat()):
+            raise ValueError("fixture_evidence_mismatch")
+        pdf = base64.b64decode(evidence["pdf"],validate=True)
+        digest = sha256(pdf).hexdigest()
+        if not pdf.startswith(b"%PDF-") or digest != evidence["sha256"] or digest != approved["pdf_sha256"]:
+            raise ValueError("fixture_document_mismatch")
+        with TemporaryDirectory(prefix="fiscal-fixture-") as directory:
+            path = Path(directory)/"existing-voucher.pdf"
+            with path.open("xb") as file:
+                os.fchmod(file.fileno(),0o600)
+                file.write(pdf)
+            payload = dict(approved,pdf=base64.b64encode(path.read_bytes()).decode(),pdf_sha256=digest)
+            ident = http("POST","/draft",payload,host="fixture-full-mail")["id"]
+        return ident
+
+    def verify(ident):
+        draft = http("GET","/draft/" + ident,host="fixture-full-mail")
+        if (draft["id"] != ident or draft["folder"]!="Drafts" or draft["toAddress"]!=FULL_ORDER["toAddress"]
+                or draft["voucher"]!=FULL_ORDER["voucher"] or draft["period"]!=FULL_ORDER["period"]
+                or draft["subject"]!=FULL_ORDER["subject"] or draft["mode"]!="draft"
+                or draft["pdf_sha256"]!=FULL_ORDER["pdf_sha256"]
+                or sha256(base64.b64decode(draft["pdf"],validate=True)).hexdigest()!=FULL_ORDER["pdf_sha256"]
+                or draft["payment"]!="unverified"):
+            raise ValueError("fixture_draft_readback_unverified")
+
+    return execute(connect,FULL_KEY,FULL_REV,save,verify,authorized_at=clock,agenda=1)
+
+
 def main():
     if sys.argv[1:] == ["--self-check"]:
         print("worker_disabled")
         return 0
     if (sys.argv[1:] not in (["--lost-response-fixture"],["--seed-fixture-order"],
-                            ["--check-fixture-rollback"],["--check-fixture-revocation"])
+                            ["--check-fixture-rollback"],["--check-fixture-revocation"],
+                            ["--full-fixture"],["--full-fixture-before-due"])
             or os.getenv("AMHUB_PORTABLE_FIXTURE") != "1"):
         print("worker_disabled")
         return 0
@@ -93,6 +143,9 @@ def main():
             check_fixture_rollback()
         elif sys.argv[1:] == ["--check-fixture-revocation"]:
             check_fixture_revocation()
+        elif sys.argv[1:] in (["--full-fixture"],["--full-fixture-before-due"]):
+            clock = DEMO_DUE.replace(hour=14) if sys.argv[1:] == ["--full-fixture-before-due"] else DEMO_DUE
+            print(run_full_fixture(clock))
         else:
             print(run_fixture())
         return 0

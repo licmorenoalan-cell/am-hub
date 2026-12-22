@@ -10,7 +10,8 @@ run_id="amhub-fixture-$$-${RANDOM}"
 network="$run_id-net"
 image="$run_id:local"
 tmp=$(mktemp -d)
-containers=("$run_id-db" "$run_id-mail" "$run_id-one" "$run_id-two" "$run_id-restart")
+containers=("$run_id-db" "$run_id-mail" "$run_id-one" "$run_id-two" "$run_id-restart"
+            "$run_id-portal" "$run_id-full-mail")
 cleanup() {
   docker rm -f -v "${containers[@]}" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
@@ -91,3 +92,32 @@ docker run --rm --network "$network" --read-only --cap-drop ALL \
 [[ $(docker exec "$run_id-db" psql -U worker_fixture -d worker_fixture -tAq \
   -c "SELECT state || ':' || (message_id IS NULL)::text FROM draft_claim") == uncertain:true ]]
 echo "Container checks passed: two concurrent tasks, PostgreSQL restart and cold replay; one accepted POST; one durable uncertain state."
+
+for role in portal mail; do
+  name="$run_id-$role"
+  if [[ $role == mail ]]; then name="$run_id-full-mail"; fi
+  docker run -d --name "$name" --network "$network" --network-alias "fixture-${name#"$run_id-"}" \
+    --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint python \
+    -v "$PWD/deploy/portable_worker/full_fixture_server.py:/fixture_full.py:ro" "$image" /fixture_full.py "$role" >/dev/null
+done
+full_status() {
+  docker exec "$1" python -c \
+    'import http.client,json; c=http.client.HTTPConnection("127.0.0.1",8080,timeout=1); c.request("GET","/status"); j=json.load(c.getresponse()); print("{}:{}".format(j["reads"],j["saves"]))'
+}
+for attempt in {1..20}; do
+  if [[ $(full_status "$run_id-portal" 2>/dev/null || true) == 0:0 && $(full_status "$run_id-full-mail" 2>/dev/null || true) == 0:0 ]]; then break; fi
+  if [[ $attempt == 20 ]]; then echo "Full synthetic services not ready" >&2; exit 1; fi
+  sleep 1
+done
+full_worker() {
+  docker run --rm --network "$network" --read-only --tmpfs /tmp:rw,noexec,nosuid,size=4m \
+    --cap-drop ALL --security-opt no-new-privileges -e AMHUB_PORTABLE_FIXTURE=1 "$image" "$1"
+}
+[[ $(full_worker --full-fixture-before-due) == fixture_waiting_for_due_event ]]
+[[ $(full_status "$run_id-portal") == 0:0 && $(full_status "$run_id-full-mail") == 0:0 ]]
+[[ $(full_worker --full-fixture) == draft_verified ]]
+[[ $(full_worker --full-fixture) == draft_verified ]]
+[[ $(full_status "$run_id-portal") == 1:0 && $(full_status "$run_id-full-mail") == 2:1 ]]
+[[ $(docker exec "$run_id-db" psql -U worker_fixture -d worker_fixture -tAq \
+  -c "SELECT state || ':' || message_id FROM draft_claim WHERE message_id='700'") == created:700 ]]
+echo "Full fixture passed: due gate, approved claim, one existing VEP read, PDF hash, one draft, two readbacks, no reissue."
