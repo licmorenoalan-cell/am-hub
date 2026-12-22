@@ -19,7 +19,7 @@ def field(pattern, text):
     return matches[0]
 
 
-def compare(ddjj, acknowledgement):
+def compare(ddjj, acknowledgement, *, expected_cuit=None, expected_period=None):
     """The receipt links the filed return by transaction, not by its monetary totals."""
     ddjj, ack = normalized(ddjj), normalized(acknowledgement)
     checks = {"titular": False, "periodo": False, "formulario": False, "transaccion": False,
@@ -29,22 +29,47 @@ def compare(ddjj, acknowledgement):
         return {"presentacion": "No acreditada", "pago": "No evaluado", "controles": checks}
     try:
         identity = r"(\d{2}-\d{8}-\d|\d{11})"
-        checks["titular"] = validate_cuit(field(r"^\s*cuit[ \t]+[^\n]+\n\s*" + identity + r"(?=[ \t]{2,}|$)", ddjj)) == validate_cuit(
-            field(r"^\s*cuit\s*:\s*" + identity + r"\s*$", ack))
-        period, sequence = field(r"^\s*periodo[ \t]+secuencia\s*\n[^\n]*?(?<!\d)(\d{6})[ \t]+"
-                                 r"(original|rectificativa\s+\d+)\s*$", ddjj)
-        checks["periodo"] = period == field(r"^\s*periodo\s*:\s*(\d{4}-\d{2})\s*$", ack).replace("-", "")
+        holder = validate_cuit(field(r"^\s*cuit[ \t]+[^\n]+\n\s*" + identity + r"(?=[ \t]{2,}|$)", ddjj))
+        checks["titular"] = holder == validate_cuit(field(r"^\s*cuit\s*:\s*" + identity + r"\s*$", ack))
+        if expected_cuit is not None:
+            checks["titular"] &= holder == validate_cuit(expected_cuit)
+        period, sequence = field(r"^[ \t]*periodo[ \t]+secuencia[ \t]*\n[^\n]*?(?<!\d)(\d{6})[ \t]+"
+                                 r"(original|rectificativa\s+\d+)[ \t]*$", ddjj)
+        checks["periodo"] = period == field(r"(?:^[ \t]*|[ \t]{2,})periodo[ \t]*:[ \t]*(\d{4}-\d{2})[ \t]*$", ack).replace("-", "")
+        if expected_period is not None:
+            checks["periodo"] &= bool(re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", expected_period)
+                                       and period == expected_period.replace("-", ""))
         date_ddjj, transaction = field(r"^[^\n]*?\bfecha (?:de )?presentacion[ \t]+(?:nro|n[°º])\.?\s*(?:de )?transaccion"
                                        r"\s*\n\s*(\d{2}/\d{2}/\d{4})\s+(\d{8,16})\s*$", ddjj)
         checks["transaccion"] = transaction == field(r"^\s*nro\.?\s*(?:de )?transaccion\s*:\s*(\d{8,16})\s*$", ack)
         ack_date = field(r"^\s*fecha (?:de )?presentacion\s*:\s*(\d{4}-\d{2}-\d{2})(?:[ \t]+(?:hora\s*:\s*)?\d{2}:\d{2}:\d{2})?\s*$", ack)
         checks["fecha"] = datetime.strptime(date_ddjj, "%d/%m/%Y").date() == date.fromisoformat(ack_date)
-        checks["formulario"] = (bool(re.search(r"\biva simple\b", ddjj)) and
+        checks["formulario"] = (bool(re.search(r"\biva simple\b|\bf\.\s*2051\b", ddjj)) and
                                  bool(re.search(r"\bformulario\s*:\s*2051\b", ack)))
         checks["acuse_de_recibo"] = (bool(re.search(r"\bacuse de recibo\b", ack)) and
                                      not bool(re.search(r"\brechaz\w*\b", ack)))
         checks["secuencia_vinculada"] = bool(sequence and checks["transaccion"] and checks["fecha"])
         money = r"\$\s*([0-9.]+,\d{2})\s*$"
+        # Some accepted F2051 prints repeat the technical balance on two panels.
+        if re.search(r"^\s*saldo de impuesto a favor de arca\s*" + money, ddjj, re.M):
+            form_hash = re.findall(r"\bf\.\s*2051\s+v\.\s*\d+\s+([0-9a-f]{32})\b", ddjj)
+            ack_hash = re.findall(r"verificador de integridad[^\n]*\n\s*\[?([0-9a-f]{32})\]?", ack)
+            checks["huella_declarada_coincide"] = len(form_hash) == 1 and form_hash == ack_hash
+            def cash(label):
+                return Decimal(field(r"^\s*" + label + r"\s*" + money, ddjj).replace(".", "").replace(",", "."))
+            final_amount = cash("saldo de impuesto a favor de arca")
+            technical = {Decimal(n.replace(".", "").replace(",", ".")) for n in
+                         re.findall(r"^\s*saldo tecnico a favor de arca\s*" + money, ddjj, re.M)}
+            calculation = cash("total del debito fiscal del periodo") - cash("total del credito fiscal del periodo") - cash(
+                "saldo tecnico a favor del contribuyente del periodo anterior")
+            checks["saldos_en_ddjj"] = (technical == {calculation} and
+                calculation - cash("saldo a favor de libre disponibilidad del periodo anterior neto de usos")
+                - cash("total de retenciones, percepciones y pagos a cuenta neto de restituciones") == final_amount)
+            verified = all(value for name,value in checks.items() if name != "saldos_en_acuse")
+            return {"presentacion": "Acreditada" if verified else "No acreditada",
+                    "pago": "Por verificar" if verified else "No evaluado", "controles": checks,
+                    "resultado_ddjj": "Saldo a pagar informado" if verified and final_amount > 0 else "Revisión de totales",
+                    "re_presentar": False, "accion": "Omitir presentación duplicada" if verified else "Revisión humana"}
         totals = [field(prefix + money, ddjj) for prefix in (
             r"^\s*saldo tecnico a favor de arca\s*",
             r"^\s*saldo de libre disponibilidad a favor del contribuyente del periodo\s*",
@@ -61,7 +86,7 @@ def compare(ddjj, acknowledgement):
         return {"presentacion": "No acreditada", "pago": "No evaluado", "controles": checks}
 
 
-def inspect_local(ddjj_path, ack_path):
+def inspect_local(ddjj_path, ack_path, **scope):
     from pypdf import PdfReader
 
     def read(path):
@@ -73,7 +98,7 @@ def inspect_local(ddjj_path, ack_path):
             raise ValueError("Cantidad de páginas fuera de alcance.")
         return "\n".join(page.extract_text(extraction_mode="layout") or "" for page in pdf.pages)
 
-    return compare(read(ddjj_path), read(ack_path))
+    return compare(read(ddjj_path), read(ack_path), **scope)
 
 
 def main():
