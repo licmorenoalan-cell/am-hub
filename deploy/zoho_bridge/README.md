@@ -89,6 +89,40 @@ Para revertir: deshabilitar el proceso y cualquier timer futuro, quitar
 solo el binario de las dos ACL específicas y, si se autoriza, revocar
 en Zoho la credencial renovable. No borrar ni modificar otros ítems.
 
+## Resultado del Llavero aislado, sin certificado ni costo
+
+`bash deploy/zoho_bridge/test-keychain-acl.sh` crea y elimina un Llavero
+de archivo descartable y dos entradas sintéticas. Probó, desde un proceso
+nuevo sin stdin y con entorno mínimo, que la ACL acepta un binario
+específico con firma ad hoc. Rechaza otra identidad, la entrada vecina,
+el mismo binario con Llavero bloqueado y el binario vuelto a firmar con
+otra identidad. No toca la ACL ni los secretos reales. No es una prueba
+de un daemon, ni demuestra custodia al arranque con el Llavero bloqueado.
+
+Alternativa local sin certificado comercial: si Alan acepta una
+autorización por **build exacto**, preparar el puente revisado con
+firma ad hoc y proteger la ruta y configuración contra escritura
+del usuario de ejecución; registrar SHA-256, CDHash y ruta. Antes de
+conceder acceso real, comprobar que el ACL identifica ese artefacto
+con las pruebas positivas y negativas, y aprobar **solo lectura de
+las dos entradas OAuth de Zoho** para ese binario. Con OAuth vigente,
+necesita la credencial renovable **y** el secreto del cliente; autorizar
+solo el refresh token no permite renovar con la app actual. No ampliar
+la lista de confianza de ninguna otra entrada. Cada actualización del
+binario requiere nueva revisión y, si corresponde, nueva autorización
+por build. Esto no sustituye la firma organizacional estable, ni prueba
+aislamiento frente a un administrador del sistema.
+
+Sin Alan presente: solo después de esa prueba real podrá funcionar
+mientras la Mac esté despierta, con sesión iniciada y Llavero
+desbloqueado. Si el Llavero se bloquea o falta permiso, conservar el
+pendiente; no almacenar una clave de desbloqueo ni modificar la
+política del sistema. Aún falta el firmante privado de órdenes, el
+diario/control de alcance autorizado y, por separado, el mecanismo
+de arranque. El catálogo y la vista previa sin conectores son los
+únicos candidatos a despliegue con banderas apagadas tras revisión;
+no habilitan el ejecutor, borradores ni operaciones fiscales.
+
 ## Reproducir sin tocar cuentas ni Llavero
 
 ### Arranque manual en la Mac
