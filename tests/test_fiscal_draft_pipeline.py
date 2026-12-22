@@ -232,3 +232,49 @@ def test_zoho_readback_checks_calendar_href_not_just_link_label():
         client=ZohoDraftClient(config,Session(replies+[Response({"data":{"content":bad}})]))
         with pytest.raises(ZohoDraftError,match="enlaces de calendario"):
             client.verify_draft("456",fields,[pdf])
+
+
+def test_payable_queue_to_zoho_http_contract_and_restart(setup):
+    args, config, day, _, _ = setup
+    db, scope, proof, fields, docs = args
+    at = datetime.combine(day, datetime.min.time(), ART)
+    docs = dict(docs, vep=b"%PDF-synthetic-VEP")
+    proof = replace(proof, due=day+timedelta(days=1), balance="23,04", vep_amount="23,04",
+                    vep_number="999123456", vep_expires=day+timedelta(days=2), reviewed_at=at,
+                    unpaid_verified_on=day,
+                    reviewed_hashes=tuple(sorted((k, sha256(v).hexdigest()) for k, v in docs.items())))
+    fields = dict(fields, monto="23,04", resultado="A pagar")
+    notice, _ = notice_from_evidence(scope, proof, fields, docs, day)
+    attachments = [(f"{k.upper()} IVA {scope.period}.pdf", docs[k]) for k in sorted(docs)]
+    attachments += calendar_attachments(notice)
+    create = [
+        Response({"access_token": "fixture"}),
+        Response({"data": [dict(name="Contable", content="Depto. Contable")]}),
+        *[Response({"data": dict(attachmentName=name, attachmentPath="fixture", storeName="fixture")})
+          for name, _ in attachments],
+        Response({"data": {"messageId": "456"}}),
+    ]
+    read = [
+        Response({"access_token": "fixture"}),
+        Response({"data": [dict(folderType="Drafts", folderId="33")]}),
+        Response({"data": dict(folderId="33", messageId="456", subject=notice_subject(notice),
+                               toAddress=scope.email, fromAddress=config.from_address)}),
+        Response({"data": {"attachments": [dict(attachmentName=name, attachmentId=str(i))
+                                           for i, (name, _) in enumerate(attachments, 1)]}}),
+        *[Download(payload) for _, payload in attachments],
+        Response({"data": {"content": body_html(notice) + "<br>Depto. Contable"}}),
+    ]
+    session = Session(create + read * 2)
+    box = ZohoDraftClient(config, session)
+    queue = Queue(db.parent.resolve())
+    queue.stage(scope, proof, fields, docs, at)
+    approval = queue._binding(scope, proof, fields)
+    assert queue.tick(scope, proof, fields, box, at-timedelta(seconds=1), approved=approval) == "Programado"
+    assert not session.calls
+    for store in (queue, Queue(db.parent.resolve())):
+        assert store.tick(scope, proof, fields, box, at, approved=approval,
+                          absence_reviewed=True) == "Borrador verificado · no enviado"
+    requests = [kw["json"] for (method, url), kw in session.calls if method=="POST" and url.endswith("/messages")]
+    assert len(requests)==1 and requests[0]["mode"]=="draft" and len(requests[0]["attachments"])==4
+    assert "999123456" in requests[0]["content"]
+    assert "dates=20261222%2F20261223" in requests[0]["content"]
