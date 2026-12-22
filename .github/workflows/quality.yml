@@ -44,3 +44,27 @@ jobs:
         run: python -m pytest tests -ra
       - name: Verificar dependencias
         run: python -m pip check
+
+  zoho-native-fixtures:
+    runs-on: macos-15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Ensayar puente nativo de Zoho sin credenciales
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_build=$(mktemp -d)
+          swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,FixtureBinding,FixtureCheck}.swift -lsqlite3 -o "$fixture_build/fixture"
+          "$fixture_build/fixture"
+          swiftc deploy/zoho_bridge/{Bridge,Draft,FixtureBinding}.swift -lsqlite3 -o "$fixture_build/bridge"
+          set +e
+          result=$("$fixture_build/bridge" --process-approved-draft)
+          status=$?
+          set -e
+          test "$status" -eq 1
+          test "$result" = draft_disabled
