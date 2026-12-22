@@ -27,7 +27,7 @@ def read_pdf(path, *, layout=False):
     return (page.extract_text(extraction_mode="layout") if layout else page.extract_text()) or ""
 
 
-def arba(detail, receipt):
+def arba(detail, receipt, *, expected_cuit=None, expected_period=None, expected_transaction=None):
     """First-page R-606M only, original sequence. Do not search amounts anywhere."""
     d, r = normalized(detail), normalized(receipt)
     if not all(x in r for x in ("formulario", "declaracion jurada", "nro. de comprobante",
@@ -46,6 +46,10 @@ def arba(detail, receipt):
     if ((validate_cuit(ident), trans, month, year) != (validate_cuit(d_ident), d_trans, d_month, d_year)
             or datetime.strptime(filed, "%d/%m/%Y") != datetime.strptime(d_filed, "%d/%m/%Y")):
         raise ValueError("Comprobante y DDJJ no coinciden en identidad, período, transacción o fecha.")
+    if ((expected_cuit is not None and validate_cuit(ident) != validate_cuit(expected_cuit))
+            or (expected_period is not None and f"{year}-{month}" != expected_period)
+            or (expected_transaction is not None and trans != expected_transaction)):
+        raise ValueError("El comprobante no corresponde al expediente autorizado.")
     # In this template the last seven monetary-only rows are a fixed footer.
     # The first is «Saldo de la DJ», next «Total a pagar» and historical bases.
     footer = field(r"(?m)^" + (MONEY + r"\n") * 6 + MONEY + r"\s*\Z", d)
@@ -54,15 +58,20 @@ def arba(detail, receipt):
             "Acuse separado")
 
 
-def cm03(detail):
+def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transaction=None, expected_sequence=None):
     """CM03 with printed transaction and jurisdictional totals on the same page."""
     d = normalized(detail)
     if "jurisdicciones incluidas" not in d or "convenio multilateral" not in d:
         raise ValueError("Falta la DDJJ CM03 con detalle jurisdiccional.")
-    validate_cuit(field(r"(?m)^\s*cuit\s*:\s*(" + CUIT + r")\b", d))
-    field(r"(?m)^\s*anticipo\s*:\s*(\d{6})\s*$", d)
-    field(r"(?m)^\s*secuencia\s*:\s*(original|rectificativa\s+\d+)\s*$", d)
+    cuit = validate_cuit(field(r"(?m)^\s*cuit\s*:\s*(" + CUIT + r")\b", d))
+    period = field(r"(?m)^\s*anticipo\s*:\s*(\d{6})\s*$", d)
+    sequence = field(r"(?m)^\s*secuencia\s*:\s*(original|rectificativa\s+\d+)\s*$", d)
     trans = field(r"(?m)\bddjj presentada[^\n]*\btransaccion\s*:\s*(\d{9,12})\b", d)
+    if ((expected_cuit is not None and cuit != validate_cuit(expected_cuit))
+            or (expected_period is not None and period != expected_period.replace("-", ""))
+            or (expected_transaction is not None and trans != expected_transaction)
+            or (expected_sequence is not None and sequence != expected_sequence)):
+        raise ValueError("La DDJJ no corresponde al expediente autorizado.")
     total = money(field(r"(?m)^\s*total a pagar\s*:\s*" + MONEY + r"\s*$", d))
     rows = re.findall(r"(?m)^[ \t]*([a-z][a-z .-]*?)[ \t]+" + (MONEY + r"[ \t]+") * 5 + MONEY + r"[ \t]*$", d)
     # Final aggregate row is also printed; require it and the detail to agree.

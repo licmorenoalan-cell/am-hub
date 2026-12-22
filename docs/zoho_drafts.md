@@ -12,6 +12,44 @@ Fallback: .eml export is not a Zoho draft import guarantee. Copy text and attach
 
 ## IVA worker handoff (not enabled in production)
 
+The private adapter `am_hub_zoho_worker.private_worker_mailbox` is disabled unless
+`AMHUB_FISCAL_ZOHO_WORKER=1`. It does not use the existing manual UI or SMTP
+credentials. A private backend must supply an independently approved grant
+pinned to the primary sender, account ID, one recipient, message fields and
+attachment bytes. Before uploading or reading a draft it verifies the account
+returned by Zoho. The queue's journal claims the obligation before requests;
+after an uncertain POST, reconcile by exact draft ID, never recreate. No
+production scheduler is connected to the adapter.
+
+Minimal cumulative OAuth consent for this flow: `ZohoMail.accounts.READ`
+([account discovery](https://www.zoho.com/mail/help/api/get-all-users-accounts.html)
+and [signature](https://www.zoho.com/mail/help/api/signature-api.html));
+`ZohoMail.folders.READ` (locate Drafts); `ZohoMail.messages.READ`
+(read the exact message and [attachment bytes](https://www.zoho.com/mail/help/api/get-attachment-content.html));
+`ZohoMail.messages.CREATE` ([upload attachment](https://www.zoho.com/mail/help/api/post-upload-attachments.html)
+and [save draft](https://www.zoho.com/mail/help/api/post-save-draft-template.html)).
+No ALL, organization, SMTP, update or delete scope. CREATE permits sending at
+the provider; this adapter only permits the draft form of the POST. Keep
+credentials confined to the private backend and grant no mailbox permissions
+until Alan explicitly approves each scope needed for the test.
+
+Order: complete the already approved accounts.READ metadata check, then
+register the private backend callback separately and present exact additional
+scopes for approval on Zoho's consent screen. With approval, create one
+uniquely titled draft to Alan's own approved address using one synthetic
+PDF, not a customer. Reopen by exact ID, verify account, recipients, content
+and bytes; inspect Sent for the unique subject without reading other messages.
+Replay the same claim and require zero additional message POSTs. If the PDF
+doesn't survive save/readback, do not enable production or retry blindly.
+
+The local queue versions the scheduled execution time separately from approved
+content and legal deadline. A time-only change records the old time, new time
+and change timestamp, preserving reviewed PDFs and approval. A dispatcher must
+carry the current agenda revision; a stale revision is rejected before mailbox
+access. After dispatch is claimed, moving the job is blocked and any uncertain
+result must be reconciled via the existing draft journal. No scheduler is
+installed by this change.
+
 `am_hub_fiscal_draft_pipeline.run` takes an explicitly approved profile/CUIT/period/mailbox/recipient and reviewed evidence for an already accepted IVA filing. It requires the accepted transaction, final balance, deadline and hashes of the exact DDJJ and receipt PDFs. A positive balance also requires independently verified unpaid status on the processing date, the official number and matching amount and future expiry of the existing VEP, plus the review timestamp for a reproducible calendar attachment. The worksheet renders Impuesto / Importe / N.º de VEP / Vencimiento / Calendario; there is no payment link or VEP number for a no-balance row. Readback verifies the actual calendar link targets, not just the labels. It does not calculate a tax return, file it, issue a VEP or infer that a payment is due.
 
 The private SQLite journal persists the claim before making network calls. Retry reads by known ID and never automatically creates a second draft after an ambiguous response. For a historical case, use a confirmed existing ID for readback; inspect Drafts and Sent before approving any new creation. A missing ID is unresolved, not proof of absence. The real Zoho readback requires account access plus `ZohoMail.folders.READ` and `ZohoMail.messages.READ`; it checks Drafts membership, sender, recipient, subject, visible body, attachment filenames and attachment bytes against reviewed source PDFs. No live worker is wired. The admin **Liquidaciones → Piloto fiscal → Ensayar entrega de IVA a borrador** uses only a local fake mailbox; choose zero, taxpayer credit or balance payable. The last case tests a distinct legal deadline and VEP expiration (calendar uses the earlier date). Separate tests exercise the actual Zoho HTTP adapter with mocked responses.

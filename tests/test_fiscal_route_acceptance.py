@@ -38,8 +38,9 @@ def test_route_scope_evidence_and_no_side_effects(route):
     assert examine(candidate, day, grants=(grant,), receipts=receipts, proofs=(paid,))["resultado"] == "Pago acreditado"
 
 
-def test_admin_smoke_has_all_routes():
+def test_admin_smoke_has_all_routes(monkeypatch):
     from streamlit.testing.v1 import AppTest
+    monkeypatch.setenv("AMHUB_FISCAL_ROUTE_READINESS_PREVIEW", "1")
     app = AppTest.from_string("""
 import streamlit as st
 from am_hub_fiscal_pilot_ui import render
@@ -49,5 +50,8 @@ render(st)
     next(box for box in app.checkbox if box.label == "Comparar cobertura fiscal por obligación").check().run()
     assert not app.exception and len(app.dataframe[0].value) == len(CONTRACTS) == 7
     app.selectbox[0].select("A pagar").run()
-    assert not app.exception and app.dataframe[1].value["borradores"].sum() == 7
+    assert not app.exception
+    rows = app.dataframe[0].value
+    assert (rows["Borrador de prueba"] == "Verificado en buzón ficticio").sum() == 7
+    assert (rows["Pago real"] == "No comprobado").all()
     assert {(row["impuesto"], row["jurisdiccion"]) for row in preview()} == set(CONTRACTS)

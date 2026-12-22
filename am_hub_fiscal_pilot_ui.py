@@ -1,17 +1,109 @@
 """Administrator-only report using built-in synthetic cases."""
 import json
+import os
 
 from am_hub_fiscal_pilot import DEMO_DAY, demo_cases, dry_run
 
 LABEL = "Piloto fiscal · simulación"
 
 
+def _manual_ccma_export(st):
+    from time import time
+
+    from am_hub_fiscal_ccma_export import new_request
+
+    with st.expander("Preparar alcance para consulta CCMA supervisada"):
+        st.caption("No autoriza ni consulta ARCA. Cotejá los IDs y el CUIT con la ficha y el VEP existente antes de firmar fuera de AM Hub.")
+        with st.form("ccma_manual_scope"):
+            client = st.text_input("ID exacto del cliente")
+            profile = st.text_input("ID exacto del perfil")
+            cuit = st.text_input("CUIT representado (11 dígitos)")
+            period = st.text_input("Período (AAAA-MM)")
+            reference = st.text_input("Número del VEP ya existente")
+            reviewed = st.checkbox("Cotejé que corresponde a una cuota mensual del titular representado")
+            prepare = st.form_submit_button("Preparar solicitud sin firmar")
+        if prepare:
+            st.session_state.pop("ccma_manual_export", None)
+            if not reviewed:
+                st.warning("Confirmá el alcance exacto antes de exportar.")
+            else:
+                try:
+                    st.session_state["ccma_manual_export"] = new_request(
+                        client=client.strip(), profile=profile.strip(), cuit=cuit.strip(), period=period.strip(),
+                        reference=reference.strip(), now=int(time()))
+                except ValueError:
+                    st.error("Revisá los identificadores, CUIT, período y número de VEP.")
+        request = st.session_state.get("ccma_manual_export")
+        if request:
+            from am_hub_fiscal_ccma_export import validate
+
+            try:
+                validate(request, now=int(time()))
+            except ValueError:
+                st.session_state.pop("ccma_manual_export", None)
+                st.warning("La solicitud venció. Revisá el alcance otra vez.")
+            else:
+                st.caption("Estos son los datos del archivo preparado, aunque luego edites los campos. Vence a los 15 minutos.")
+                st.json(json.loads(request))
+                st.download_button("Descargar solicitud sin firmar", request, "ccma-alcance.json", "application/json")
+
+
 def render(st):
     if st.session_state.get("role") != "admin_general":
+        st.session_state.pop("ccma_manual_export", None)
         st.error("Piloto reservado a administración general.")
         return
     st.subheader(LABEL)
+    if os.getenv("AMHUB_FISCAL_CCMA_MANUAL_EXPORT") == "1":
+        _manual_ccma_export(st)
+    else:
+        st.session_state.pop("ccma_manual_export", None)
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
+    if os.getenv("AMHUB_FISCAL_CASE_PREVIEW") == "1":
+        from am_hub_fiscal_case_view import preview
+
+        with st.expander("Expediente fiscal por tarjeta · prueba"):
+            st.caption("Solo datos ficticios. Este expediente no ejecuta acciones.")
+            options = st.multiselect("Evidencia disponible", ["Cuota mensual", "VEP existente",
+                                     "Pago externo", "Imputación observada", "Aviso enviado"])
+            st.json(preview(*[label in options for label in ("Cuota mensual", "VEP existente",
+                            "Pago externo", "Imputación observada", "Aviso enviado")]))
+    if os.getenv("AMHUB_FISCAL_CCMA_TICKET_PREVIEW") == "1":
+        from am_hub_fiscal_ccma_ticket import review_request
+
+        with st.expander("Orden de consulta CCMA · prueba"):
+            st.caption("Alcance ficticio: un titular, diciembre 2026 y un VEP existente. Solo consultar saldo; sin descarga ni borrador.")
+            st.json(review_request())
+            if st.checkbox("Revisé el alcance de esta orden de prueba"):
+                st.download_button("Exportar solicitud de prueba", json.dumps(review_request(), sort_keys=True),
+                                   file_name="ccma-solicitud-fixture.json", mime="application/json")
+    if os.getenv("AMHUB_FISCAL_PERIOD_PREVIEW") == "1" and st.checkbox("Simular próxima cuota y seguimiento de VEP"):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from am_hub_fiscal_period_materialization import preview_monthly_fixtures
+
+        st.caption("La prueba usa tres cuentas ficticias y un diario temporal. No carga tarjetas ni documentos reales.")
+        recovered = st.checkbox("Simular recuperación del QR del mismo VEP")
+        with TemporaryDirectory(prefix="amhub-period-fixture-") as tmp:
+            report = preview_monthly_fixtures(Path(tmp).resolve(), recovered_fixture=recovered)
+        rows = report["casos"]
+        plan_labels = {"planificado": "Nueva en prueba", "periodo_existente": "Ya existe"}
+        st.dataframe([{
+            "Caso": row["caso"], "Período": row["periodo"],
+            "Tarjeta": plan_labels.get(row["plan"], "Revisar"),
+            "Vencimiento legal": row["seguimiento"]["vencimiento_legal"],
+            "Expiración VEP": row["seguimiento"]["expiracion_vep"],
+            "QR": row["seguimiento"]["qr"], "Borrador ficticio": row["seguimiento"]["borrador"],
+        } for row in rows], hide_index=True)
+        selected = st.selectbox("Ver evidencia anterior y siguiente paso", range(len(rows)),
+                                format_func=lambda i: rows[i]["caso"])
+        row = rows[selected]
+        st.caption(f'VEP: {row["seguimiento"]["estado_vep"]} · '
+                   f'Segunda corrida: {"sin duplicados" if row["segunda_corrida"] in {"ya_materializado","periodo_existente"} else "revisar"}')
+        st.info(row["seguimiento"]["proximo_paso"])
+        st.json({**row, "seguimiento": {k: str(v) if hasattr(v,"isoformat") else v
+                                       for k,v in row["seguimiento"].items()}})
+        return
     if st.button("Ensayar pausa y reanudación del navegador"):
         from os import getenv
         from am_hub_fiscal_browser_worker import fixture_smoke
@@ -68,12 +160,30 @@ def render(st):
         st.json(result)
         return
     if st.checkbox("Comparar cobertura fiscal por obligación"):
-        from am_hub_fiscal_route_acceptance import preview
-        from am_hub_fiscal_route_delivery import SCENARIOS, preview_delivery
-        st.caption("Tarjetas ficticias y evidencia simulada. Un resultado favorable no acredita acceso ni operaciones reales.")
-        st.dataframe(preview(), hide_index=True)
+        if os.getenv("AMHUB_FISCAL_ROUTE_READINESS_PREVIEW") != "1":
+            from am_hub_fiscal_route_acceptance import preview
+            from am_hub_fiscal_route_delivery import SCENARIOS, preview_delivery
+
+            st.caption("Tarjetas ficticias y evidencia simulada. Un resultado favorable no acredita acceso ni operaciones reales.")
+            st.dataframe(preview(), hide_index=True)
+            scenario = st.selectbox("Ensayar entrega en las siete rutas", SCENARIOS)
+            st.dataframe(preview_delivery(scenario)["rutas"], hide_index=True)
+            return
+        from am_hub_fiscal_document_readiness import document_readiness
+        from am_hub_fiscal_route_delivery import SCENARIOS
+        st.caption("Solo simulación. La fecha proviene del catálogo para el período de prueba; ningún resultado acredita presentación, pago ni envío real.")
         scenario = st.selectbox("Ensayar entrega en las siete rutas", SCENARIOS)
-        st.dataframe(preview_delivery(scenario)["rutas"], hide_index=True)
+        report = document_readiness(scenario=scenario)
+        rows = report["rutas"]
+        st.dataframe([{"Impuesto": row["impuesto"], "Jurisdicción": row["jurisdiccion"],
+                       "Período": row["periodo"], "Vencimiento de catálogo": row["vencimiento_oficial"] or row["bloqueo_fecha"],
+                       "Presentación real": row["presentacion_real"], "Pago real": row["pago_real"],
+                       "Borrador de prueba": row["borrador_simulado"]} for row in rows], hide_index=True)
+        selected = st.selectbox("Ver documentos y bloqueos de una ruta", range(len(rows)),
+                                format_func=lambda i: f'{rows[i]["impuesto"]} · {rows[i]["jurisdiccion"]}')
+        st.json(rows[selected])
+        st.download_button("Descargar matriz de prueba", json.dumps(report, ensure_ascii=False, indent=2),
+                           file_name="piloto-fiscal-documentos-simulados.json", mime="application/json")
         return
     if st.checkbox("Ver cobertura de tarjetas recurrentes (prueba)"):
         from am_hub_fiscal_card_schedule import demo_config, plan

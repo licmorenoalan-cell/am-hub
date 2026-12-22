@@ -278,3 +278,98 @@ def test_payable_queue_to_zoho_http_contract_and_restart(setup):
     assert len(requests)==1 and requests[0]["mode"]=="draft" and len(requests[0]["attachments"])==4
     assert "999123456" in requests[0]["content"]
     assert "dates=20261222%2F20261223" in requests[0]["content"]
+
+
+def test_reschedule_16_to_18_keeps_approval_and_fences_old_job(setup):
+    import sqlite3
+    args, config, day, create, read = setup
+    db, scope, proof, fields, docs = args
+    at16 = datetime(day.year, day.month, day.day, 16, tzinfo=ART)
+    at18 = at16 + timedelta(hours=2)
+    now = at16 - timedelta(hours=1)
+    queue = Queue(db.parent.resolve())
+    key = queue.stage(scope, proof, fields, docs, at16)
+    pin = queue._binding(scope, proof, fields)
+    with pytest.raises(ValueError):
+        queue.reschedule(scope, replace(proof, due=proof.due+timedelta(days=1)), fields,
+                         at18, expected_revision=1, now=now)
+    assert queue.reschedule(scope, proof, fields, at18, expected_revision=1, now=now) == 2
+    assert queue.reschedule(scope, proof, fields, at18, expected_revision=2, now=now) == 2
+    with sqlite3.connect(queue.path) as conn:
+        assert conn.execute("SELECT binding,at FROM job WHERE id=?", (key,)).fetchone() == (pin,at18.isoformat())
+        assert conn.execute("SELECT revision,previous_at,scheduled_at,changed_at FROM agenda_revision").fetchall() == [
+            (2,at16.isoformat(),at18.isoformat(),now.isoformat())]
+    session = Session(create + read * 2)
+    mailbox = ZohoDraftClient(config, session)
+    def tick(time, revision):
+        return Queue(db.parent.resolve()).tick(scope, proof, fields, mailbox, time,
+                                                approved=pin, agenda_revision=revision, absence_reviewed=True)
+    assert tick(at16,1) == "Bloqueado: revisión de agenda reemplazada"
+    assert tick(at18,1) == "Bloqueado: revisión de agenda reemplazada"
+    assert tick(at18-timedelta(seconds=1),2) == "Programado"
+    assert not session.calls
+    assert tick(at18,2) == tick(at18+timedelta(seconds=1),2) == "Borrador verificado · no enviado"
+    posts = [kw["json"] for (method,url),kw in session.calls if method=="POST" and url.endswith("/messages")]
+    assert len(posts)==1 and posts[0]["mode"]=="draft"
+    with pytest.raises(ValueError):
+        queue.reschedule(scope, proof, fields, at18+timedelta(hours=1), expected_revision=2, now=at18)
+
+
+def test_private_zoho_worker_checks_grant_and_binds_account_before_write(setup, monkeypatch):
+    from am_hub_zoho_worker import DraftGrant, private_worker_mailbox
+    args, config, day, create, read = setup
+    db, scope, proof, fields, docs = args
+    notice,_ = notice_from_evidence(scope,proof,fields,docs,day)
+    pdfs = [(f"{k.upper()} IVA {scope.period}.pdf",docs[k]) for k in sorted(docs)]
+    grant = DraftGrant.reviewed(config.account_id,config.from_address,scope.email,notice,pdfs)
+    monkeypatch.delenv("AMHUB_FISCAL_ZOHO_WORKER",raising=False)
+    with pytest.raises(ZohoDraftError,match="desactivado"):
+        private_worker_mailbox(config,grant,session=Session([]))
+    monkeypatch.setenv("AMHUB_FISCAL_ZOHO_WORKER","1")
+    incorrect = Session([create[0],Response({"data":[dict(accountId=config.account_id,
+        primaryEmailAddress="other@example.com",mailboxStatus="enabled")]})])
+    client = private_worker_mailbox(config,grant,session=incorrect)
+    with pytest.raises(ZohoDraftError,match="revisión"):
+        client.create_draft(dict(notice,email="other@example.com"),pdfs)
+    with pytest.raises(ZohoDraftError,match="revisión"):
+        client.create_draft(notice,pdfs[:-1])
+    assert not incorrect.calls
+    with pytest.raises(ZohoDraftError,match="remitente principal"):
+        client.create_draft(notice,pdfs)
+    assert len(incorrect.calls)==2
+    account = Response({"data":[dict(accountId=config.account_id,
+        primaryEmailAddress=config.from_address,mailboxStatus="enabled")]})
+    session = Session([create[0],account,*create[1:]]+[read[0],account,*read[1:]]*2)
+    client = private_worker_mailbox(config,grant,session=session)
+    for _ in range(2):
+        assert run(*args,client,day,absence_reviewed=True,allow_submit=True)=="Borrador verificado · no enviado"
+    posts = [kw["json"] for (method,url),kw in session.calls if method=="POST" and url.endswith("/messages")]
+    assert len(posts)==1 and posts[0]["toAddress"]==scope.email and posts[0]["mode"]=="draft"
+
+
+def test_private_zoho_worker_rejects_out_of_scope_transport_before_http(setup, monkeypatch):
+    from am_hub_zoho_worker import DraftGrant, private_worker_mailbox
+    args, config, _, _, _ = setup
+    scope = args[1]
+    monkeypatch.setenv("AMHUB_FISCAL_ZOHO_WORKER", "1")
+    session = Session([])
+    grant = DraftGrant.reviewed(config.account_id, config.from_address, scope.email, {}, ())
+    box = private_worker_mailbox(config, grant, session=session)
+    account = config.mail_url + "/api/accounts/" + config.account_id
+    draft = dict(mode="draft", fromAddress=config.from_address, toAddress=scope.email,
+                 subject="Fixture", content="", mailFormat="html", attachments=[])
+    for method, url, kwargs in [
+        ("GET", "https://example.com/api/accounts", {}),
+        ("GET", account + "/messages/search", {}),
+        ("GET", config.mail_url + "/api/accounts/456/folders/33/messages/1/details", {}),
+        ("POST", account + "/messages", {"json": dict(draft, mode="send")}),
+        ("POST", account + "/messages", {"json": dict(draft, toAddress="other@example.com")}),
+        ("POST", account + "/messages", {"json": dict(draft, bccAddress="other@example.com")}),
+        ("POST", account + "/messages", {"json": draft, "params": {"mode": "send"}}),
+        ("POST", account + "/messages/1", {"json": draft}),
+    ]:
+        with pytest.raises(ZohoDraftError, match="fuera del alcance"):
+            box._request(method, url, **kwargs)
+    with pytest.raises(ZohoDraftError, match="Descarga fuera"):
+        box._verify_attachment(account + "/messages/1/attachments/2", {}, b"fixture")
+    assert not session.calls

@@ -1,0 +1,21 @@
+name: Fiscal portable fixtures
+on:
+  pull_request:
+    paths:
+      - am_hub_fiscal_portable_journal.py
+      - deploy/portable_worker/**
+      - am_hub_fiscal_pilot_ui.py
+      - scripts/fiscal_period_desktop_smoke.py
+      - .github/workflows/fiscal-portable-fixtures.yml
+permissions:
+  contents: read
+jobs:
+  isolated-containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compete for one obligation with a lost draft response
+        run: bash deploy/portable_worker/test-containers.sh

@@ -1,0 +1,7 @@
+**
+!am_hub_fiscal_portable_journal.py
+!deploy/
+!deploy/portable_worker/
+!deploy/portable_worker/Dockerfile
+!deploy/portable_worker/requirements.txt
+!deploy/portable_worker/worker.py
