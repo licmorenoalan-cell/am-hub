@@ -483,7 +483,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
             if pilot:
                 open_panel(panel_key, "Cargar varias piezas", "batch_piece")
         with st.popover("Filtros" if not any(selection.values()) else "Filtros · activos"):
-            calendar_filters(scope, selection, staff, repo)
+            calendar_filters(scope, selection, staff, repo, pieces)
     display = [p for p in pieces if (mode == "Todas" or lo.isoformat() <= p["scheduled"][:10] <= hi.isoformat())
                and (not selection["net"] or p["channel"] in selection["net"])
                and (not selection["format"] or p["format"] in selection["format"])
@@ -676,10 +676,13 @@ def approval_board(pieces, panel_key):
                 open_panel(panel_key, "Revisar pieza", ("piece", p["id"]), help=p["title"])
 
 
-def calendar_filters(scope, selection, staff, repo):
-    from am_hub_editorial_internal_review import CHANGES, READY, REQUESTED, policy_for
+def calendar_filters(scope, selection, staff, repo, pieces):
+    from am_hub_editorial_internal_review import CHANGES, READY, REQUESTED, can_edit_piece, policy_for
     state = st.session_state
-    options = STATES + (REQUESTED, CHANGES, READY) if policy_for(repo) else STATES
+    has_internal = staff and (policy_for(repo) or any(
+        p.get("_internal_workflow") and can_edit_piece(repo, p) for p in pieces
+    ))
+    options = STATES + (REQUESTED, CHANGES, READY) if has_internal else STATES
     with st.form("editorial_filters_" + scope):
         nets = st.multiselect("Canal", CHANNELS, default=selection["net"])
         forms = st.multiselect("Formato", FORMATS, default=selection["format"])
