@@ -118,10 +118,14 @@ full_worker() {
     --cap-drop ALL --security-opt no-new-privileges -e AMHUB_PORTABLE_FIXTURE=1 "$image" "$1"
 }
 [[ $(full_worker --full-fixture-before-due) == fixture_waiting_for_due_event ]]
+[[ $(full_worker --full-fixture-wrong-agenda) == fixture_order_not_authorized ]]
 [[ $(full_status "$run_id-portal") == 0:0 && $(full_status "$run_id-full-mail") == 0:0 ]]
 [[ $(full_worker --full-fixture) == draft_verified ]]
 [[ $(full_worker --full-fixture) == draft_verified ]]
+[[ $(full_worker --full-fixture-wrong-agenda) == fixture_order_not_authorized ]]
 [[ $(full_status "$run_id-portal") == 1:0 && $(full_status "$run_id-full-mail") == 2:1 ]]
 [[ $(docker exec "$run_id-db" psql -U worker_fixture -d worker_fixture -tAq \
   -c "SELECT state || ':' || message_id FROM draft_claim WHERE message_id='700'") == created:700 ]]
+[[ $(docker exec "$run_id-db" psql -U worker_fixture -d worker_fixture -tAq \
+  -c "SELECT count(*) FROM fiscal_approval_fixture.claim a JOIN draft_claim d USING (obligation, revision) WHERE d.message_id='700'") == 1 ]]
 echo "Full fixture passed: due gate, approved claim, one existing VEP read, PDF hash, one draft, two readbacks, no reissue."

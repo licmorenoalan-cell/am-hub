@@ -1,6 +1,6 @@
 """Portable OCI fixture. The unconfigured image cannot reach Zoho or any DB."""
 from hashlib import sha256
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import base64
 from http.client import HTTPConnection
 import json
@@ -31,8 +31,10 @@ def seed_fixture():
     with connect() as db, db.cursor() as cur:
         cur.execute("INSERT INTO fixture_order VALUES (%s,%s,1,%s,%s,false,%s)",
                     (OBLIGATION,REVISION,SLOT.replace(hour=11),SLOT.replace(hour=13),Jsonb(PAYLOAD)))
-        cur.execute("INSERT INTO fixture_order VALUES (%s,%s,1,%s,%s,false,%s)",
-                    (FULL_KEY,FULL_REV,DEMO_DUE,DEMO_DUE.replace(hour=17),Jsonb(FULL_ORDER)))
+        cur.execute("SET LOCAL ROLE fixture_fiscal_operator")
+        now = datetime.now(timezone.utc)
+        cur.execute("SELECT fiscal_approval_fixture.approve(%s,%s,1,%s,%s,%s)",
+                    (FULL_KEY,FULL_REV,now-timedelta(minutes=1),now+timedelta(minutes=15),Jsonb(FULL_ORDER)))
 
 
 def connect():
@@ -87,13 +89,15 @@ def check_fixture_revocation():
     raise RuntimeError("revoked_order_was_accepted")
 
 
-def run_full_fixture(clock):
+def run_full_fixture(clock, agenda=1):
     if clock < DEMO_DUE:
         return "fixture_waiting_for_due_event"
 
     def save(approved):
         from pathlib import Path
         from tempfile import TemporaryDirectory
+        if approved != FULL_ORDER:
+            raise ValueError("fixture_writer_scope_mismatch")
         evidence = http("GET","/voucher/" + approved["voucher"],host="fixture-portal")
         if (evidence["voucher"]!=approved["voucher"] or evidence["period"]!=approved["period"]
                 or evidence["due"]!=approved["due"] or evidence["payer"]!="DEMO-CCMA"
@@ -123,7 +127,12 @@ def run_full_fixture(clock):
                 or draft["payment"]!="unverified"):
             raise ValueError("fixture_draft_readback_unverified")
 
-    return execute(connect,FULL_KEY,FULL_REV,save,verify,authorized_at=clock,agenda=1)
+    try:
+        return execute(connect,FULL_KEY,FULL_REV,save,verify,agenda=agenda,fixture_registry=True)
+    except DraftConflict as error:
+        if str(error) != "draft_order_not_authorized":
+            raise
+        return "fixture_order_not_authorized"
 
 
 def main():
@@ -132,7 +141,7 @@ def main():
         return 0
     if (sys.argv[1:] not in (["--lost-response-fixture"],["--seed-fixture-order"],
                             ["--check-fixture-rollback"],["--check-fixture-revocation"],
-                            ["--full-fixture"],["--full-fixture-before-due"])
+                            ["--full-fixture"],["--full-fixture-before-due"],["--full-fixture-wrong-agenda"])
             or os.getenv("AMHUB_PORTABLE_FIXTURE") != "1"):
         print("worker_disabled")
         return 0
@@ -143,9 +152,9 @@ def main():
             check_fixture_rollback()
         elif sys.argv[1:] == ["--check-fixture-revocation"]:
             check_fixture_revocation()
-        elif sys.argv[1:] in (["--full-fixture"],["--full-fixture-before-due"]):
+        elif sys.argv[1:] in (["--full-fixture"],["--full-fixture-before-due"],["--full-fixture-wrong-agenda"]):
             clock = DEMO_DUE.replace(hour=14) if sys.argv[1:] == ["--full-fixture-before-due"] else DEMO_DUE
-            print(run_full_fixture(clock))
+            print(run_full_fixture(clock, agenda=2 if sys.argv[1:] == ["--full-fixture-wrong-agenda"] else 1))
         else:
             print(run_fixture())
         return 0

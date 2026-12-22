@@ -43,10 +43,17 @@ under one lock, uses the database clock, denies wrong revision,
 wrong agenda, expiration and revocation, and returns no manifest
 on repeats. Revoke does not undo an external POST already attempted.
 The fixture registry does not bind real users or sign: an authenticated
-backend must validate country/client scope, the exact destination and
+backend must validate jurisdiction/client scope, the exact destination and
 PDF hashes before handing a short-lived signed envelope to the
 separately consented draft-only binary. Its permission isn't inherited
 from the installed renewal-only verifier.
+
+The isolated full worker claims the exact operator approval and writes
+its pending draft marker in the same transaction. Without that claim
+it has no path to the simulated CCMA read or draft POST; a same-agenda
+retry can only reconcile the returned draft ID, not issue another POST.
+The disposable login can switch test roles and own the fixture journal;
+it is not a proposed production credential.
 
 The local, supervised single-case read does not require #77 or its
 TEMP decision. Unattended access to the actual AM Hub inventory
