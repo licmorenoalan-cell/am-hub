@@ -83,5 +83,5 @@ shoot_card(staff,"fixture",lambda:[],ident,rev,data,opened=True)
 """
     st.cache_resource.clear()
     app = AppTest.from_string(script).run(timeout=15)
-    assert not app.exception and shown(app, "Editar")
+    assert not app.exception and shown(app, "Editar jornada")
     st.cache_resource.clear()
