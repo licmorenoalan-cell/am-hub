@@ -5,11 +5,12 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
+from uuid import UUID
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from am_hub_fiscal_card_schedule import preview_existing_scope
 from am_hub_fiscal_dispatch import ART
 
 
@@ -18,46 +19,42 @@ def _outcome(code, message, *, attention=False, **details):
     return {"codigo": code, "estado": message, "requiere_revision": attention, **details}
 
 
-def read_inventory(engine, *, account, profile_id, card_id):
-    args = dict(account=account, profile=profile_id, card=card_id)
+def read_approval(engine, *, client_id, period, obligation, revision):
+    args = dict(client_id=client_id, period=period, obligation=obligation, revision=revision)
     with engine.connect() as c:
         c.execute(text("SET TRANSACTION READ ONLY"))
-        def rows(query):
-            return tuple(dict(r) for r in c.execute(text(query), args).mappings())
-        return (
-            rows("SELECT cliente,estado FROM clientes WHERE cliente=:account"),
-            rows("""SELECT id,cliente,cuit FROM fiscal_clientes WHERE cliente=:account OR id=:profile
-                OR replace(trim(cuit),'-','') IN (SELECT replace(trim(cuit),'-','')
-                    FROM fiscal_clientes WHERE id=:profile AND cliente=:account)"""),
-            rows("""SELECT id,cliente,estado,serie_id,recurrente,id_externo FROM tareas
-                WHERE id=:card AND cliente=:account"""),
-        )
+        return c.execute(text("""
+            SELECT revision, due_date, expires_at FROM amhub_fiscal_private.lookup_inventory(
+                :client_id, :period, :obligation, CAST(:revision AS uuid))
+        """), args).mappings().one_or_none()
 
 
 def preflight(engine, job, now):
-    expected = {"account","profile_id","card_id","cuit","period","scheduled","expires"}
-    if not isinstance(job,dict) or set(job)!=expected or not all(isinstance(v,str) and v for v in job.values()):
+    expected = {"client_id","period","obligation","revision","scheduled","expires"}
+    if (not isinstance(job,dict) or set(job)!=expected
+            or not all(isinstance(v,str) and 0<len(v)<=128 for v in job.values())
+            or not re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", job["period"])):
         return _outcome("invalid_scope", "Bloqueado: alcance incompleto", attention=True)
     try:
         scheduled,expires = (datetime.fromisoformat(job[k]) for k in ("scheduled","expires"))
+        revision = str(UUID(job["revision"]))
     except ValueError:
         return _outcome("invalid_window", "Bloqueado: horario o permiso inválidos", attention=True)
     if any(v.utcoffset() is None for v in (now,scheduled,expires)) or expires<scheduled:
         return _outcome("invalid_window", "Bloqueado: horario o permiso inválidos", attention=True)
-    if now>expires:
+    if now>=expires:
         return _outcome("expired", "Bloqueado: permiso vencido", attention=True)
     if now<scheduled:
         return _outcome("scheduled", "Programado")
     try:
-        records=read_inventory(engine,account=job["account"],profile_id=job["profile_id"],card_id=job["card_id"])
-        rows,_=preview_existing_scope(job["profile_id"],job["account"],job["cuit"],[job["card_id"]],*records)
+        row=read_approval(engine,client_id=job["client_id"],period=job["period"],
+                          obligation=job["obligation"],revision=revision)
     except (ValueError,SQLAlchemyError):
         return _outcome("inventory_unverified", "Bloqueado: inventario o identidad no verificables", attention=True)
-    if len(rows)!=1 or (rows[0]["key"].tax,rows[0]["key"].jurisdiction,rows[0]["key"].period)!=(
-            "IVA","NACIONAL",job["period"]):
-        return _outcome("ineligible_card", "Bloqueado: tarjeta no elegible para el período aprobado", attention=True)
-    return _outcome("reader_missing", "Tarjeta y fecha conciliadas; falta lector fiscal autorizado",
-                    attention=True, vencimiento=rows[0]["due"].isoformat())
+    if row is None or str(row["revision"])!=revision or row["expires_at"]<=now:
+        return _outcome("approval_unavailable", "Bloqueado: aprobación exacta no disponible", attention=True)
+    return _outcome("reader_missing", "Alcance y fecha aprobados; falta lector fiscal autorizado",
+                    attention=True, vencimiento=row["due_date"].isoformat())
 
 
 def main():
