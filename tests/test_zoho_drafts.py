@@ -38,6 +38,15 @@ class DraftTests(unittest.TestCase):
         s=Session([self.replies()[0],Response({'data':[]})])
         with self.assertRaises(ZohoDraftError): ZohoDraftClient(self.config,s).create_draft(self.fields,self.files)
         self.assertEqual(len(s.calls),2)
+    def test_api_transport_blocks_send_and_template_even_if_called_directly(self):
+        s=Session([])
+        client=ZohoDraftClient(self.config,s)
+        base='https://mail.zoho.com/api/accounts/123/messages'
+        for endpoint,payload in ((base,{}),(base,{'mode':'send'}),(base,{'mode':'template'}),
+                                 (base+'/456/send',{'mode':'draft'})):
+            with self.assertRaises(ZohoDraftError):
+                client._request('POST',endpoint,json=payload)
+        self.assertFalse(s.calls)
     def test_token_error_sanitized(self):
         s=Session([Response({'error':'secret'},401)])
         with self.assertRaises(ZohoDraftError) as e: ZohoDraftClient(self.config,s).create_draft(self.fields,self.files)

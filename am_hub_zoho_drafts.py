@@ -57,6 +57,11 @@ class ZohoDraftClient:
 
     def _request(self,method,url,**kwargs):
         # Never retry POST: a timeout can mean the draft already exists.
+        messages = self.config.mail_url+'/api/accounts/'+self.config.account_id+'/messages'
+        if method not in ('GET','POST') or (method == 'POST' and not (
+                url in (self.config.accounts_url+'/oauth/v2/token', messages+'/attachments')
+                or (url == messages and (kwargs.get('json') or {}).get('mode') == 'draft'))):
+            raise ZohoDraftError('Operación fuera del alcance de borradores de Zoho.')
         try:
             response=self.session.request(method,url,timeout=(10,45),allow_redirects=False,**kwargs)
             if not 200 <= response.status_code < 300:
