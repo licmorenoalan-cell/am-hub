@@ -12,6 +12,15 @@ def render(st):
         return
     st.subheader(LABEL)
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
+    if st.button("Ensayar pausa y reanudación del navegador"):
+        from os import getenv
+        from am_hub_fiscal_browser_worker import fixture_smoke
+        st.caption("Portal local, perfiles ficticios y diario privado temporal. No pide credenciales.")
+        try:
+            st.json(fixture_smoke(getenv("AMHUB_FIXTURE_CHROME")))
+        except Exception:
+            st.warning("Ensayo no disponible: verificá que Playwright y Chromium estén instalados en el entorno de prueba.")
+        return
     if st.checkbox("Ensayar entrega de IVA a borrador"):
         from am_hub_fiscal_draft_pipeline import sandbox_preview
         from am_hub_payment_notice import body_html

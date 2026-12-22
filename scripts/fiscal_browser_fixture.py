@@ -17,7 +17,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from am_hub_fiscal_pilot import Proof
 from am_hub_fiscal_source_contract import Channel
-from am_hub_fiscal_worker import SuspendedInput
+from am_hub_fiscal_worker import RetryableInput, SuspendedInput
+
+
+class FixtureLoginRequired(SuspendedInput):
+    pass
 
 
 @contextmanager
@@ -39,13 +43,17 @@ def fixture_portal(candidate, screen="ok", *, provision="recorded"):
             pass
 
         def do_GET(self):
+            state = screen() if callable(screen) else screen
             url = urlsplit(self.path)
             requests.append(url.path)
-            if screen in {"login", "mfa"}:
-                marker = "signin" if screen == "login" else "second-factor"
+            if state in {"login", "mfa"}:
+                marker = "signin" if state == "login" else "second-factor"
                 body = f'<form data-fixture="{marker}"><label>Acceso ficticio</label></form>'.encode()
-            elif screen == "changed":
+            elif state == "changed":
                 body = b'<main data-fixture="unexpected-v2">Vista distinta</main>'
+            elif state == "outage":
+                self.send_error(503)
+                return
             elif url.path == "/evidence":
                 marker = SimpleCookie(self.headers.get("Cookie", ""))
                 if "fixture_session" not in marker or marker["fixture_session"].value != "demo":
@@ -68,20 +76,24 @@ def fixture_portal(candidate, screen="ok", *, provision="recorded"):
                     self.send_error(404)
                     return
                 from html import escape
-                body = (f'<main data-fixture="lookup-v1"><a data-fixture="download" '
+                holder = "DEMO-OTRO" if state == "wrong_holder" else record["holder"]
+                attributes = " ".join(f'data-{k}="{escape(v, quote=True)}"' for k,v in
+                                      dict(holder=holder, period=record["period"], tax=record["tax"],
+                                           jurisdiction=record["jurisdiction"]).items())
+                body = (f'<main data-fixture="lookup-v1" {attributes}><a data-fixture="download" '
                         f'href="/evidence?{escape(url.query, quote=True)}">Descargar evidencia ficticia</a></main>').encode()
             else:
                 self.send_error(404)
                 return
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.set_cookie_fixture()
+            self.set_cookie_fixture(state)
             self.end_headers()
             self.wfile.write(body)
 
-        def set_cookie_fixture(self):
+        def set_cookie_fixture(self, state):
             # Only a locally issued, valueless fixture session marker.
-            if screen == "ok":
+            if state == "ok":
                 self.send_header("Set-Cookie", "fixture_session=demo; HttpOnly; SameSite=Strict; Path=/")
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
@@ -104,12 +116,14 @@ class FixtureBrowser:
         self.origin = f"http://127.0.0.1:{server.server_port}"
         self.chrome = chrome
 
-    def read(self, key, day):
+    def read(self, key, day, *, profile_dir=None):
+        from contextlib import nullcontext
         from playwright.sync_api import Error, sync_playwright
 
         fields = dict(holder=key.holder, period=key.period, tax=key.tax, jurisdiction=key.jurisdiction)
         query = urlencode(fields)
-        with TemporaryDirectory(prefix="fiscal-test-profile-") as profile, sync_playwright() as pw:
+        directory = TemporaryDirectory(prefix="fiscal-test-profile-") if profile_dir is None else nullcontext(profile_dir)
+        with directory as profile, sync_playwright() as pw:
             ctx = pw.chromium.launch_persistent_context(
                 profile, executable_path=self.chrome, headless=True, accept_downloads=True,
                 service_workers="block",
@@ -122,12 +136,16 @@ class FixtureBrowser:
                 page = ctx.pages[0]
                 response = page.goto(self.origin + "/lookup?" + query, timeout=6000)
                 if page.locator('[data-fixture="signin"],[data-fixture="second-factor"]').count():
-                    raise SuspendedInput("Login o segundo factor pendiente; no se ingresaron credenciales.")
+                    raise FixtureLoginRequired("Login o segundo factor pendiente; no se ingresaron credenciales.")
+                if response and response.status >= 500:
+                    raise RetryableInput("Servicio ficticio temporalmente no disponible.")
                 lookup = page.locator('main[data-fixture="lookup-v1"]')
                 link = lookup.locator('a[data-fixture="download"]')
                 if (not response or not response.ok or lookup.count() != 1 or link.count() != 1 or
                     link.get_attribute("href") != "/evidence?" + query):
                     raise SuspendedInput("Pantalla o contrato de descarga distintos a la prueba; revisar.")
+                if any(lookup.get_attribute("data-" + name) != value for name, value in fields.items()):
+                    raise SuspendedInput("Identidad visible no coincide; no se descargó evidencia.")
                 with page.expect_download(timeout=6000) as pending:
                     link.click(timeout=6000)
                 item = pending.value
@@ -152,7 +170,9 @@ class FixtureBrowser:
                 return (Proof(key, "vep", ref,
                               amount, day, date.fromisoformat(data["expires"]), medium="QR",
                               status="recorded"),)
-            except (Error, ValueError, KeyError, TypeError, ArithmeticError, OSError):
+            except Error:
+                raise RetryableInput("Navegador o transporte ficticio interrumpido.") from None
+            except (ValueError, KeyError, TypeError, ArithmeticError, OSError):
                 raise SuspendedInput("No se pudo verificar la descarga del portal ficticio.") from None
             finally:
                 ctx.close()
