@@ -67,6 +67,8 @@ def decision(candidate, day):
     filings = {p for p in verified if p.kind == "filed"}
     if candidate.requires_filing and not filings:
         return outcome("Evidencia incompleta", "Falta acuse de presentación para esta obligación.")
+    if len(filings) > 1:
+        return outcome("Bloqueado", "Hay más de un acuse sin una secuencia de presentación conciliada.")
     if any((p.amount, p.credit) != (candidate.balance, candidate.credit) for p in filings):
         return outcome("Bloqueado", "El importe del acuse difiere del cálculo; conciliar antes de continuar.")
     payments = {p for p in verified if p.kind == "payment" and p.status == "accredited"}

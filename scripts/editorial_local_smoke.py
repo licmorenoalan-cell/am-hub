@@ -235,6 +235,14 @@ def main():
                         assert {"Pago acreditado", "Débito en curso", "VEP oficial reutilizable", "VEP vencido",
                                 "Sin saldo", "Bloqueado", "Evidencia incompleta"} <= states
                         assert mono["escrituras"] == 0
+                        admin.get_by_text("Ensayar DDJJ de IVA e Ingresos Brutos", exact=True).click()
+                        expect(admin.get_by_text("Ensayo de presentaciones:", exact=False)).to_be_visible()
+                        with admin.expect_download() as ddjj_pending:
+                            action(admin, "Descargar auditoría DDJJ de prueba")
+                        ddjj = json.loads(Path(ddjj_pending.value.path()).read_text())
+                        assert len(ddjj["obligaciones"]) == 11 and ddjj["escrituras"] == 0
+                        assert sum(r["preparacion"]["presentacion"].startswith("DDJJ presentada")
+                                   for r in ddjj["obligaciones"]) == 4
                         client = sign_in("editorial-a", 390)
                         expect(client.get_by_text("Piloto fiscal · simulación", exact=True)).to_have_count(0)
                         browser.close()

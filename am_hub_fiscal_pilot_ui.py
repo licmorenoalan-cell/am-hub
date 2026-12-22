@@ -12,6 +12,18 @@ def render(st):
         return
     st.subheader(LABEL)
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
+    if st.checkbox("Ensayar DDJJ de IVA e Ingresos Brutos"):
+        from am_hub_fiscal_filing_acceptance import preview
+        report = preview(DEMO_DAY)
+        st.caption("Ensayo de presentaciones: el acuse aceptado, el VEP y el pago son evidencias distintas.")
+        st.dataframe([{"Caso": r["holder"], "Jurisdicción": r["jurisdiction"], "Período": r["period"],
+                       "Secuencia": r["preparacion"]["secuencia_consultada"],
+                       "Presentación": r["preparacion"]["presentacion"], "Motivo": r["causa"]}
+                      for r in report["obligaciones"]], hide_index=True)
+        st.download_button("Descargar auditoría DDJJ de prueba",
+                           json.dumps(report, ensure_ascii=False, default=str, indent=2),
+                           file_name="piloto-fiscal-ddjj.json", mime="application/json")
+        return
     if st.checkbox("Ver cobertura de tarjetas recurrentes (prueba)"):
         from am_hub_fiscal_card_schedule import demo_config, plan
         config = demo_config()
