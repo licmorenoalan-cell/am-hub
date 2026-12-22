@@ -90,3 +90,61 @@ tickets, move authorization to a private asymmetric issuer with a pinned
 public key, verified actor scope and explicit revocation. Integrate
 the independently approved writer only after reconciling the existing
 notice and approving a separate draft job.
+
+## Manual supervised export (real scope, offline trust boundary)
+
+The separate `AMHUB_FISCAL_CCMA_MANUAL_EXPORT` switch is **off by
+default**. The administrator can prepare a one-case JSON in the
+same Liquidaciones entry point. The form doesn't read the roster,
+know the correct taxpayer, or grant any permission: match the two
+IDs, represented taxpayer, month and existing VEP against the
+authorized file before downloading. The request is held only in the
+Streamlit session; download to private storage, not Git or CI.
+
+On the dedicated Mac an authorized operator reviews the bytes and
+signs locally with an existing, separately approved Ed25519 key.
+The application never handles that private key. The public fingerprint
+must arrive independently of the request (from the operator's approved
+inventory), not embedded in the request or taken from a stranger.
+
+```sh
+/usr/bin/ssh-keygen -Y sign -f /private/approved-key -n am-hub-ccma-supervised-read-v1 /private/ccma-alcance.json
+python -m scripts.fiscal_ccma_verify --request /private/ccma-alcance.json \
+  --signature /private/ccma-alcance.json.sig --public-key /private/approved-key.pub \
+  --fingerprint 'SHA256:<fingerprint-from-approved-inventory>'
+```
+
+This pins and verifies exact bytes, namespace and a 15-minute window.
+It is a supervised review aid, not a durable revocation or automation
+protocol. If cancelled, do not use the order; automatic handling
+requires an authoritative live claim/revocation check. Reconfirm the
+delegated browser session and visible taxpayer and period before
+reading. Stop if no session, no exact scope match, or the original
+operator approval was revoked. No download, VEP issuance, payment,
+or draft access can be granted by this format.
+
+**Release order:** review #78 and #79 before the stacked manual export
+in #86; review the fiscal diff against the then-current main. Keep
+`AMHUB_FISCAL_CCMA_MANUAL_EXPORT`, `AMHUB_FISCAL_CCMA_TICKET_PREVIEW`,
+`AMHUB_FISCAL_PERIOD_PREVIEW`, `AMHUB_FISCAL_STATUS_LEDGER`,
+`AMHUB_FISCAL_STATUS_PUBLISH`, `AMHUB_FISCAL_READ_PREFLIGHT` and
+`AMHUB_FISCAL_ZOHO_WORKER` unset. Do not run fixture SQL/migrations
+or install a timer. Check AM Hub and AM Pocket entry points before
+and after; roll back code independently if needed. Enabling the
+export only lets an admin download a request. Enrolling a signer,
+authenticating the delegated CCMA session, or authorizing a writer
+remain separate. The installed renewal-only binary is not a writer.
+
+**Writer gate:** reuse the native draft protocol in
+[the Zoho bridge](../deploy/zoho_bridge/README.md), not this supervised
+read ticket. The signer must pin the independent draft approval to
+the exact fiscal obligation and revision, mailbox, one destination,
+the final rendered content and each PDF hash. Never issue it for a
+case with an existing notice without a separately reviewed reason.
+The shipped fixture binding has no usable credential references or
+approval key and returns `draft_disabled`. Prior to any real trial:
+review the private binding, prepare and record the exact binary hash
+and signature, test its isolated ACL, then request approval for
+that build alone to read only its two OAuth entries and for a single
+synthetic draft in the operator's own mailbox. Do not broaden the
+renewal binary's authorization or grant general access to Keychain.

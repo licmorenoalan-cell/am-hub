@@ -7,11 +7,57 @@ from am_hub_fiscal_pilot import DEMO_DAY, demo_cases, dry_run
 LABEL = "Piloto fiscal · simulación"
 
 
+def _manual_ccma_export(st):
+    from time import time
+
+    from am_hub_fiscal_ccma_export import new_request
+
+    with st.expander("Preparar alcance para consulta CCMA supervisada"):
+        st.caption("No autoriza ni consulta ARCA. Cotejá los IDs y el CUIT con la ficha y el VEP existente antes de firmar fuera de AM Hub.")
+        with st.form("ccma_manual_scope"):
+            client = st.text_input("ID exacto del cliente")
+            profile = st.text_input("ID exacto del perfil")
+            cuit = st.text_input("CUIT representado (11 dígitos)")
+            period = st.text_input("Período (AAAA-MM)")
+            reference = st.text_input("Número del VEP ya existente")
+            reviewed = st.checkbox("Cotejé que corresponde a una cuota mensual del titular representado")
+            prepare = st.form_submit_button("Preparar solicitud sin firmar")
+        if prepare:
+            st.session_state.pop("ccma_manual_export", None)
+            if not reviewed:
+                st.warning("Confirmá el alcance exacto antes de exportar.")
+            else:
+                try:
+                    st.session_state["ccma_manual_export"] = new_request(
+                        client=client.strip(), profile=profile.strip(), cuit=cuit.strip(), period=period.strip(),
+                        reference=reference.strip(), now=int(time()))
+                except ValueError:
+                    st.error("Revisá los identificadores, CUIT, período y número de VEP.")
+        request = st.session_state.get("ccma_manual_export")
+        if request:
+            from am_hub_fiscal_ccma_export import validate
+
+            try:
+                validate(request, now=int(time()))
+            except ValueError:
+                st.session_state.pop("ccma_manual_export", None)
+                st.warning("La solicitud venció. Revisá el alcance otra vez.")
+            else:
+                st.caption("Estos son los datos del archivo preparado, aunque luego edites los campos. Vence a los 15 minutos.")
+                st.json(json.loads(request))
+                st.download_button("Descargar solicitud sin firmar", request, "ccma-alcance.json", "application/json")
+
+
 def render(st):
     if st.session_state.get("role") != "admin_general":
+        st.session_state.pop("ccma_manual_export", None)
         st.error("Piloto reservado a administración general.")
         return
     st.subheader(LABEL)
+    if os.getenv("AMHUB_FISCAL_CCMA_MANUAL_EXPORT") == "1":
+        _manual_ccma_export(st)
+    else:
+        st.session_state.pop("ccma_manual_export", None)
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
     if os.getenv("AMHUB_FISCAL_CCMA_TICKET_PREVIEW") == "1":
         from am_hub_fiscal_ccma_ticket import review_request

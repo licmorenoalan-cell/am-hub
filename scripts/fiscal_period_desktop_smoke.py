@@ -32,6 +32,7 @@ def run(browser, folder, enabled, screenshot):
     env = {name: os.environ[name] for name in ("PATH","LANG","TMPDIR") if name in os.environ}
     env.update(HOME=str(home), AM_HUB_DATA_DIR=str(base), STREAMLIT_BROWSER_GATHER_USAGE_STATS="false")
     if enabled:
+        env["AMHUB_FISCAL_CCMA_MANUAL_EXPORT"] = "1"
         env["AMHUB_FISCAL_PERIOD_PREVIEW"] = "1"
         env["AMHUB_FISCAL_CCMA_TICKET_PREVIEW"] = "1"
     with (base / "server.log").open("w+") as log:
@@ -72,7 +73,24 @@ def run(browser, folder, enabled, screenshot):
             expect(main.get_by_text("Datos ficticios.",exact=False)).to_be_visible()
             toggle = main.get_by_text(TOGGLE,exact=True)
             ticket = main.get_by_text("Orden de consulta CCMA · prueba",exact=True)
+            manual = main.get_by_text("Preparar alcance para consulta CCMA supervisada",exact=True)
             if enabled:
+                manual.click()
+                manual_export = main.get_by_role("button", name="Descargar solicitud sin firmar")
+                expect(manual_export).to_have_count(0)
+                for label,value in [
+                    ("ID exacto del cliente","TEST-C"),("ID exacto del perfil","TEST-P"),
+                    ("CUIT representado (11 dígitos)","99999999995"),("Período (AAAA-MM)","2026-12"),
+                    ("Número del VEP ya existente","123"),
+                ]:
+                    main.get_by_label(label,exact=True).fill(value)
+                main.get_by_text("Cotejé que corresponde a una cuota mensual del titular representado",exact=True).click()
+                main.get_by_role("button",name="Preparar solicitud sin firmar").click()
+                with page.expect_download() as downloaded:
+                    manual_export.click()
+                request = json.loads(Path(downloaded.value.path()).read_bytes())
+                assert request["access"] == "balance_only_no_download" and "signature" not in request
+                manual.click()
                 ticket.click()
                 export = main.get_by_role("button", name="Exportar solicitud de prueba")
                 expect(export).to_have_count(0)
@@ -97,6 +115,7 @@ def run(browser, folder, enabled, screenshot):
             else:
                 expect(toggle).to_have_count(0)
                 expect(ticket).to_have_count(0)
+                expect(manual).to_have_count(0)
             expect(page.get_by_test_id("stException")).to_have_count(0)
             print(f"desktop {'ON' if enabled else 'OFF'} verified")
         except Exception:
