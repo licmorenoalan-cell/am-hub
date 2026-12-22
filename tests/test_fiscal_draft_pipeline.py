@@ -4,8 +4,8 @@ from hashlib import sha256
 
 import pytest
 
-from am_hub_fiscal_draft_pipeline import Scope, Evidence, run
-from am_hub_payment_notice import body_html, notice_subject
+from am_hub_fiscal_draft_pipeline import Scope, Evidence, notice_from_evidence, run
+from am_hub_payment_notice import body, body_html, calendar_outputs, notice_subject
 from am_hub_zoho_drafts import ZohoConfig, ZohoDraftClient
 from test_zoho_drafts import Response, Session
 from am_hub_fiscal_dispatch import ART, Queue
@@ -28,12 +28,29 @@ class Download:
         yield self.payload
 
 
-def test_integrated_card_scheduler_and_no_restart_duplicate():
+@pytest.mark.parametrize("case,attachments", [("Sin saldo",2),("Saldo a favor",2),("A pagar",3)])
+def test_integrated_card_scheduler_and_no_restart_duplicate(case, attachments):
     from am_hub_fiscal_draft_pipeline import sandbox_preview
-    result=sandbox_preview()
+    result=sandbox_preview(case)
     assert result["antes_del_horario"]=="Programado"
     assert result["primera_corrida"]==result["segunda_corrida"]=="Borrador verificado · no enviado"
     assert result["borradores_ficticios_creados"]==1 and result["escrituras_externas"]==0
+    assert result["adjuntos_ficticios"]==attachments and result["aviso"]["resultado"]==case
+
+
+def test_admin_pilot_entrypoint_can_switch_from_credit_to_payable():
+    from streamlit.testing.v1 import AppTest
+    app = AppTest.from_string("""
+import streamlit as st
+from am_hub_fiscal_pilot_ui import render
+st.session_state.role = "admin_general"
+render(st)
+""").run()
+    app.checkbox[0].check().run()
+    for case in ("Saldo a favor", "A pagar"):
+        app.selectbox[0].select(case).run()
+        assert not app.exception
+        assert case in app.json[0].value and "Borrador verificado" in app.json[0].value
 
 
 @pytest.fixture
@@ -152,3 +169,36 @@ def test_queue_restarts_with_private_artifacts_but_only_for_current_scope(setup)
         assert Queue(db.parent.resolve()).tick(scope,proof,fields,mailbox,at,approved=pin,
             absence_reviewed=True).startswith("Borrador verificado")
     assert sum(m=="POST" and u.endswith("/messages") for (m,u),_ in s.calls)==1
+
+
+def test_credit_has_no_vep_and_cannot_be_replaced_by_secondary_obligations(setup):
+    args,config,day,_,_=setup
+    db,scope,proof,fields,docs=args
+    proof=replace(proof, credit="56,01")
+    fields=dict(fields, resultado="Saldo a favor", monto="56,01",
+                avisos=[{"impuesto":"IIBB","resultado":"A pagar"}])
+    notice, _ = notice_from_evidence(scope,proof,fields,docs,day)
+    assert "Saldo a favor: $ 56,01" in body_html(notice)
+    assert "Agendar" not in body(notice) and "IIBB" not in notice_subject(notice)
+    box=ZohoDraftClient(config,Session([]))
+    for wrong in (replace(proof,vep_amount="56,01"),replace(proof,balance="56,01")):
+        with pytest.raises(ValueError):
+            run(db,scope,wrong,fields,docs,box,day,allow_submit=True,absence_reviewed=True)
+    with pytest.raises(ValueError,match="saldo final"):
+        run(db,scope,proof,dict(fields,resultado="Sin saldo",monto="0"),docs,box,day,
+            allow_submit=True,absence_reviewed=True)
+
+
+@pytest.mark.parametrize("legal_offset,expiry_offset", [(1,3),(3,1)])
+def test_notice_distinguishes_legal_and_vep_deadline_and_agendas_earliest(setup, legal_offset, expiry_offset):
+    args,_,day,_,_=setup
+    _,scope,proof,fields,docs=args
+    docs=dict(docs,vep=b"%PDF-ticket")
+    proof=replace(proof,due=day+timedelta(days=legal_offset),balance="23,04",vep_amount="23,04",
+                  vep_expires=day+timedelta(days=expiry_offset),unpaid_verified_on=day,
+                  reviewed_hashes=tuple(sorted((k,sha256(v).hexdigest()) for k,v in docs.items())))
+    notice,_=notice_from_evidence(scope,proof,dict(fields,monto="23,04",resultado="A pagar"),docs,day)
+    for render in (body,body_html):
+        assert f"Vencimiento fiscal: {proof.due:%d/%m/%Y}" in render(notice)
+        assert f"Expiración del VEP: {proof.vep_expires:%d/%m/%Y}" in render(notice)
+    assert (day+timedelta(days=1)).strftime("%Y%m%d") in calendar_outputs(notice)[0]

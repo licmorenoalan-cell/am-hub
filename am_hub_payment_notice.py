@@ -190,6 +190,8 @@ def body(fields):
             continue
         url,_=calendar_outputs(item)
         sections.append(f"{tax_label(item['impuesto'])}\n- Saldo a pagar: $ {item['monto']}\n- Vencimiento: {item['vencimiento']} (Agendar vencimiento: {url})")
+        if item.get('vencimiento_fiscal') and item.get('expiracion_vep'):
+            sections[-1] += f"\n- Vencimiento fiscal: {item['vencimiento_fiscal']}\n- Expiración del VEP: {item['expiracion_vep']}"
     return ('Buenos días!\n\n'+notice_opening(items)+'\n\n'+'\n\n'.join(sections)+
             '\n\nCualquier duda, quedamos a disposición\n\nSaludos!')
 
@@ -208,7 +210,11 @@ def body_html(fields):
         parts.append('<p><strong>'+html.escape(tax_label(item['impuesto']))+'</strong><br>'+
                      '- Saldo a pagar: $ '+html.escape(item['monto'])+'<br>'+
                      '- Vencimiento: '+html.escape(item['vencimiento'])+
-                     ' (<a href="'+html.escape(url,quote=True)+'">Agendar vencimiento</a>)</p>')
+                     ' (<a href="'+html.escape(url,quote=True)+'">Agendar vencimiento</a>)')
+        if item.get('vencimiento_fiscal') and item.get('expiracion_vep'):
+            parts[-1] += ('<br>- Vencimiento fiscal: '+html.escape(item['vencimiento_fiscal'])+
+                          '<br>- Expiración del VEP: '+html.escape(item['expiracion_vep']))
+        parts[-1] += '</p>'
     parts+=['<p>Cualquier duda, quedamos a disposición</p>','<p>Saludos!</p>']
     return ''.join(parts)
 

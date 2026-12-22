@@ -6,12 +6,15 @@ import re
 from xml.etree import ElementTree
 
 from am_hub_fiscal_loadfiles import cm03, iva_exentas, iva_retenciones, verify_cm03
+from am_hub_fiscal_arba_batch import prepare_arba_batch, verify_arba_batch
 
 
 LAYOUTS = {
     "cm03": (cm03, "Actividades por Jurisdicción", "CM03"),
     "iva_apertura": (iva_exentas, "Apertura otros conceptos", "F2051"),
     "iva_retenciones": (iva_retenciones, "Retenciones", "F2051"),
+    "arba_retenciones": (prepare_arba_batch, "Carga por lote · Retenciones", "R-606M"),
+    "arba_percepciones": (prepare_arba_batch, "Carga por lote · Percepciones", "R-606M"),
 }
 
 
@@ -32,6 +35,12 @@ def review(route, inputs, expected, *, destination=None, receipts=()):
     generate, screen, form = LAYOUTS[route]
     data, manifest = generate(inputs,expected)
     context=manifest["contexto"]
+    is_arba = route.startswith("arba_")
+    if is_arba:
+        expected_kind = "R" if route == "arba_retenciones" else "P"
+        if expected.get("tipo") != expected_kind:
+            raise ValueError("El tipo de lote ARBA no coincide con la ruta.")
+        verify_arba_batch(manifest["archivo"], data, inputs, expected)
     report=dict(archivo="Insumo de prueba listo", destino="No cotejado",
                 portal="No consultado", presentacion="No acreditada",
                 pago="No verificado", borrador="No verificado")
@@ -46,8 +55,11 @@ def review(route, inputs, expected, *, destination=None, receipts=()):
                 Decimal(expected["impuesto_sin_ajustes_control"]).quantize(Decimal(".01"))):
             raise ValueError("No coincide el control de base, alícuota y redondeo.")
     if destination is not None:
-        if destination!={**context,"modo":"SOLO_FIXTURES","pantalla":screen,
-                         "sha256":sha256(data).hexdigest()}:
+        target_destination = {**context,"modo":"SOLO_FIXTURES","pantalla":screen,
+                              "sha256":sha256(data).hexdigest()}
+        if is_arba:
+            target_destination["archivo"] = manifest["archivo"]
+        if destination != target_destination:
             raise ValueError("Destino o archivo no coincide con el expediente.")
         report["destino"]="Cotejado en fixture; no se cargó"
     if receipts:

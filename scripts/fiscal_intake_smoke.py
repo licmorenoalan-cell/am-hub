@@ -105,14 +105,11 @@ def main():
             if contents != artifacts[len(audited)][1]:
                 raise ValueError("El generador y el expediente no coinciden.")
             audited.append(dict(ruta=route,**statuses))
-        from am_hub_fiscal_arba_batch import demo_arba_batches, prepare_arba_batch, verify_arba_batch
-        for record, expected in demo_arba_batches():
-            payload, meta = prepare_arba_batch(record, expected)
-            verify_arba_batch(meta["archivo"], payload, record, expected)
+        from am_hub_fiscal_arba_batch import demo_arba_batches
+        for route, (record, expected) in zip(("arba_retenciones", "arba_percepciones"), demo_arba_batches()):
+            payload, meta, statuses = review(route, record, expected)
             artifacts.append((meta["archivo"], payload, meta))
-            audited.append(dict(ruta=meta["layout"], archivo="LISTO_FIXTURE",
-                                portal=meta["aceptacion_portal"], presentacion=meta["presentacion"],
-                                pago="FUERA_DEL_LOTE", borrador="NO_GENERADO"))
+            audited.append(dict(ruta=route, **statuses))
         report["estado_importacion"]=audited
         for name, payload, _ in artifacts:
             path = args.work_dir / name

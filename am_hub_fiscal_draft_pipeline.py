@@ -37,6 +37,40 @@ class Evidence:
     vep_expires: date = None
     vep_amount: str = ""
     unpaid_verified_on: date = None
+    credit: str = "0"
+
+
+def notice_from_evidence(scope, proof, fields, documents, day):
+    # Build a single obligation from the reconciled evidence. Never forward
+    # arbitrary fields (e.g. avisos) to the general multi-tax mail composer.
+    balance = amount(proof.balance, allow_zero=True)
+    credit = amount(proof.credit, allow_zero=True)
+    if balance and credit:
+        raise ValueError("Saldo final contradictorio: separar el saldo técnico del saldo a favor final.")
+    result = "A pagar" if balance else "Saldo a favor" if credit else "Sin saldo"
+    if fields.get("resultado") != result or amount(fields.get("monto", ""), allow_zero=True) != (balance or credit):
+        raise ValueError("El aviso no coincide con el saldo final revisado.")
+    if balance and (proof.unpaid_verified_on != day or proof.due < day or not proof.vep_expires
+                    or proof.vep_expires <= day or amount(proof.vep_amount) != balance):
+        raise ValueError("Falta vigencia, importe o comprobación del VEP y saldo al corte.")
+    if not balance and (proof.vep_expires is not None or proof.vep_amount or proof.unpaid_verified_on is not None):
+        raise ValueError("El expediente sin importe a pagar no debe atribuirse un VEP.")
+    kinds = {"ddjj", "acuse"} | ({"vep"} if balance else set())
+    if set(documents) != kinds or any(not isinstance(v, bytes) or not v.startswith(b"%PDF-")
+                                      or len(v) > MAX_BYTES for v in documents.values()):
+        raise ValueError("Faltan PDFs requeridos o hay un archivo no admitido.")
+    digests = tuple(sorted((k, sha256(v).hexdigest()) for k, v in documents.items()))
+    if len({d for _, d in digests}) != len(kinds) or digests != proof.reviewed_hashes:
+        raise ValueError("Los adjuntos no corresponden a la revisión vigente.")
+    # The calendar must not suggest a date later than either the legal due
+    # date or the independently verified expiry of the payment instrument.
+    notice = validate(dict(cliente=fields.get("cliente", ""), email=scope.email, periodo=scope.period,
+                           impuesto="IVA", resultado=result, monto=fields["monto"],
+                           vencimiento=(min(proof.due, proof.vep_expires) if balance else proof.due).strftime("%d/%m/%Y")))
+    if balance and proof.due != proof.vep_expires:
+        notice.update(vencimiento_fiscal=proof.due.strftime("%d/%m/%Y"),
+                      expiracion_vep=proof.vep_expires.strftime("%d/%m/%Y"))
+    return notice, digests
 
 
 def run(path, scope, proof, fields, documents, mailbox, day, *, existing_id=None,
@@ -48,21 +82,7 @@ def run(path, scope, proof, fields, documents, mailbox, day, *, existing_id=None
             or fields.get("email") != scope.email or "," in scope.email or not re.fullmatch(
                 r"\d{4}-(?:0[1-9]|1[0-2])", scope.period)):
         raise ValueError("Falta acuse conciliado o destinatario único aprobado.")
-    fields = validate(dict(fields, periodo=scope.period, impuesto="IVA",
-                           vencimiento=proof.due.strftime("%d/%m/%Y")))
-    balance = amount(proof.balance, allow_zero=True)
-    if amount(fields["monto"], allow_zero=True) != balance or (fields.get("resultado") == "Sin saldo") != (balance == 0):
-        raise ValueError("El aviso no coincide con el saldo final revisado.")
-    if balance and (proof.unpaid_verified_on != day or proof.due < day or not proof.vep_expires
-                    or proof.vep_expires <= day or amount(proof.vep_amount) != balance):
-        raise ValueError("Falta vigencia, importe o comprobación del VEP y saldo al corte.")
-    kinds = {"ddjj", "acuse"} | ({"vep"} if balance else set())
-    if set(documents) != kinds or any(not isinstance(v,bytes) or not v.startswith(b"%PDF-")
-                                      or len(v)>MAX_BYTES for v in documents.values()):
-        raise ValueError("Faltan PDFs requeridos o hay un archivo no admitido.")
-    digests = tuple(sorted((k, sha256(v).hexdigest()) for k,v in documents.items()))
-    if len({d for _,d in digests}) != len(kinds) or digests != proof.reviewed_hashes:
-        raise ValueError("Los adjuntos no corresponden a la revisión vigente.")
+    fields, digests = notice_from_evidence(scope, proof, fields, documents, day)
     pdfs = [(f"{k.upper()} IVA {scope.period}.pdf", documents[k]) for k in sorted(documents)]
     key = sha256(json.dumps([scope.profile_id,scope.period,"IVA"]).encode()).hexdigest()
     version = sha256(json.dumps([scope.cuit,scope.account_id,fields,proof.transaction,digests,
@@ -103,7 +123,7 @@ def run(path, scope, proof, fields, documents, mailbox, day, *, existing_id=None
         return "Borrador verificado · no enviado"
 
 
-def sandbox_preview():
+def sandbox_preview(result="Sin saldo"):
     """Exercise the same journal and validation stages without any HTTP calls."""
     from types import SimpleNamespace
     from datetime import datetime, timedelta
@@ -127,10 +147,21 @@ def sandbox_preview():
 
     day=date(2026,12,23)
     scope=Scope("DEMO-FICHA","00000000019","2026-11","1","fixture@example.com")
+    if result not in ("Sin saldo", "Saldo a favor", "A pagar"):
+        raise ValueError("Resultado de prueba no admitido.")
+    payable = result == "A pagar"
+    balance = "23,04" if payable else "0"
+    credit = "56,01" if result == "Saldo a favor" else "0"
     documents={"ddjj":b"%PDF-DDJJ-PRUEBA","acuse":b"%PDF-ACUSE-PRUEBA"}
-    proof=Evidence(scope,"9999999990",day,"0",tuple(sorted(
-        (k,sha256(v).hexdigest()) for k,v in documents.items())),True)
-    fields=dict(email=scope.email,cliente="Cuenta ficticia",resultado="Sin saldo",monto="0")
+    if payable:
+        documents["vep"] = b"%PDF-VEP-PRUEBA"
+    proof=Evidence(scope,"9999999990",day,balance,tuple(sorted(
+        (k,sha256(v).hexdigest()) for k,v in documents.items())),True,
+        vep_expires=day+timedelta(days=2) if payable else None,
+        vep_amount=balance if payable else "", unpaid_verified_on=day if payable else None,
+        credit=credit)
+    fields=dict(email=scope.email,cliente="Cuenta ficticia",resultado=result,
+                monto=credit if result == "Saldo a favor" else balance)
     mailbox=LocalMailbox()
     config=demo_config()
     holder="DEMO-FICHA"
@@ -153,4 +184,5 @@ def sandbox_preview():
     return {"primera_corrida":first, "segunda_corrida":second,
             "antes_del_horario":early,
             "borradores_ficticios_creados":mailbox.posts, "adjuntos_ficticios":len(documents),
-            "escrituras_externas":0}
+            "escrituras_externas":0,
+            "aviso": mailbox.saved[0] if mailbox.saved else {}}
