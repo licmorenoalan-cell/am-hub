@@ -36,8 +36,9 @@ def test_missing_or_ambiguous_legal_date_blocks_that_regime_only():
         assert sum(row["borrador_simulado"] != "No creado" for row in result["rutas"]) == 6
 
 
-def test_admin_entrypoint_labels_readiness_and_no_real_mutations():
+def test_admin_entrypoint_labels_readiness_and_no_real_mutations(monkeypatch):
     from streamlit.testing.v1 import AppTest
+    monkeypatch.setenv("AMHUB_FISCAL_ROUTE_READINESS_PREVIEW", "1")
 
     app = AppTest.from_string("""
 import streamlit as st
