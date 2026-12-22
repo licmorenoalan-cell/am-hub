@@ -29,7 +29,20 @@ class ReceiptFixture:
     credit: str
 
 
-def review(route, inputs, expected, *, destination=None, receipts=()):
+@dataclass(frozen=True)
+class LotReceiptFixture:
+    context: dict
+    kind: str
+    filename: str
+    sha256: str
+    state: str
+    reference: str
+    rows: int
+    net: str
+    rejected: int
+
+
+def review(route, inputs, expected, *, destination=None, receipts=(), lot_receipts=()):
     if route not in LAYOUTS:
         raise ValueError("No hay un diseño implementado para esa ruta.")
     generate, screen, form = LAYOUTS[route]
@@ -62,10 +75,29 @@ def review(route, inputs, expected, *, destination=None, receipts=()):
         if destination != target_destination:
             raise ValueError("Destino o archivo no coincide con el expediente.")
         report["destino"]="Cotejado en fixture; no se cargó"
+    if is_arba:
+        report["lote"] = "Aceptación no acreditada"
+        if lot_receipts:
+            lot = lot_receipts[0]
+            if (len(lot_receipts) != 1 or destination is None
+                    or not isinstance(lot, LotReceiptFixture)
+                    or lot.context != context or lot.kind != expected_kind
+                    or lot.filename != manifest["archivo"] or lot.sha256 != manifest["sha256"]
+                    or lot.state != "aceptado"
+                    or not re.fullmatch(r"DEMO-LOTE-[A-Z0-9-]+", lot.reference)
+                    or type(lot.rows) is not int or lot.rows != int(manifest["totales"]["filas"])
+                    or lot.net != manifest["totales"]["neto"]
+                    or type(lot.rejected) is not int or lot.rejected != 0):
+                report["lote"] = "Revisión humana: la aceptación del lote no concilia"
+            else:
+                report["lote"] = "Aceptación conciliada en fixture; sin carga real"
+    elif lot_receipts:
+        raise ValueError("El control de aceptación de lote de esta prueba solo aplica a ARBA.")
     if receipts:
         r=receipts[0]
         target=expected.get("declaracion_fixture")
         if (len(receipts)!=1 or destination is None or not isinstance(target,dict)
+                or not isinstance(r, ReceiptFixture)
                 or r.context!=context or r.form!=form or r.accepted is not True
                 or type(r.sequence) is not int or r.sequence<0 or r.sequence!=target.get("secuencia")
                 or not re.fullmatch(r"DEMO-ACUSE-[A-Z0-9-]+",r.reference)

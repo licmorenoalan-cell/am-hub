@@ -34,6 +34,26 @@ def render(st):
                            json.dumps(report, ensure_ascii=False, default=str, indent=2),
                            file_name="piloto-fiscal-ddjj.json", mime="application/json")
         return
+    if st.checkbox("Verificar aceptación de lote ARBA (prueba)"):
+        from am_hub_fiscal_arba_batch import demo_arba_batches
+        from am_hub_fiscal_import_review import LAYOUTS, LotReceiptFixture, ReceiptFixture, review
+        case = st.selectbox("Evidencia de prueba", ["Solo archivo", "Lote aceptado", "Solo acuse DDJJ",
+                                                    "Lote con rechazo"])
+        record, expected = demo_arba_batches()[1]
+        route = "arba_percepciones"
+        expected = dict(expected, declaracion_fixture=dict(secuencia=0, saldo="0.00", credito="2.50"))
+        _, manifest, _ = review(route, record, expected)
+        context = manifest["contexto"]
+        target = dict(context, modo="SOLO_FIXTURES", pantalla=LAYOUTS[route][1],
+                      sha256=manifest["sha256"], archivo=manifest["archivo"])
+        lot = LotReceiptFixture(context, "P", manifest["archivo"], manifest["sha256"], "aceptado",
+                                "DEMO-LOTE-UI", 2, "10.34", int(case == "Lote con rechazo"))
+        ddjj = ReceiptFixture(context, "R-606M", 0, "DEMO-ACUSE-UI", True, "0.00", "2.50")
+        _, _, result = review(route, record, expected, destination=target,
+                              receipts=(ddjj,) if case == "Solo acuse DDJJ" else (),
+                              lot_receipts=(lot,) if case.startswith("Lote ") else ())
+        st.json(result)
+        return
     if st.checkbox("Ver cobertura de tarjetas recurrentes (prueba)"):
         from am_hub_fiscal_card_schedule import demo_config, plan
         config = demo_config()
