@@ -1,0 +1,118 @@
+import ast
+from contextlib import nullcontext
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from am_hub_team_portal import assigned_team_portal_tasks, team_portal_due_label
+
+
+def card(task_id, **changes):
+    return dict({
+        "id": task_id, "tarea": "Lista de novedades de la próxima semana",
+        "cliente": "Cliente Demo", "unidad": "AM Consultora",
+        "responsable_am": "lali", "estado": "Pendiente",
+        "fecha_limite": "2026-12-23", "prioridad": "Alta",
+        "checklist": [{"hecho": False} for _ in range(5)],
+    }, **changes)
+
+
+def select(rows, **kwargs):
+    return assigned_team_portal_tasks(rows, **dict(
+        role="equipo", client="Cliente Demo", visible_clients=["Cliente Demo", "Otro Cliente"],
+        username="lali", name="Laura Demo", **kwargs,
+    ))
+
+
+def test_selection_only_active_cards_assigned_to_current_team_user_and_client():
+    rows = [
+        card("mine"), card("nickname", responsable_am="  LAURA   Demo "),
+        card("similar", responsable_am="lalita"), card("other-worker", responsable_am="nate"),
+        card("unassigned", responsable_am="Sin asignar"), card("out-of-scope", cliente="Privado"),
+        card("other-assigned-client", cliente="Otro Cliente"), card("other-unit", unidad="BRC Trading"),
+        card("legacy-other-unit", unidad="", proyecto="Comunidad"), card("paused", estado="Pausada"),
+        card("closed", estado="Finalizada"), card("new-unknown-state", estado="Desconocido"),
+    ]
+    assert {r["id"] for r in select(rows)} == {"mine", "nickname"}
+
+
+def test_name_alias_never_matches_other_account_or_ambiguous_name():
+    rows = [card("mine"), card("shared-name", responsable_am="Laura Demo")]
+    for users in (
+        [{"username": "laura demo"}],
+        [{"username": "someone", "name": "LAURA demo"}],
+    ):
+        assert [r["id"] for r in select(rows, users=users)] == ["mine"]
+
+
+def test_priority_then_due_and_blank_dates_last_within_priority():
+    rows = [card("high-no-date", fecha_limite=""), card("med", prioridad="Media", fecha_limite="2026-12-22"),
+            card("high-later", fecha_limite="24/12/2026"), card("high-earlier")]
+    assert [r["id"] for r in select(rows)] == ["high-earlier", "high-later", "high-no-date", "med"]
+    assert team_portal_due_label("2026-12-23T07:00:00") == "23/12/2026"
+    assert team_portal_due_label("no disponible") == "Sin vencimiento definido"
+
+
+def load_panel(namespace):
+    tree = ast.parse((Path(__file__).parents[1] / "app.py").read_text())
+    target = next(e for e in tree.body if isinstance(e, ast.FunctionDef) and
+                  e.name == "render_tareas_propias_portal_equipo")
+    exec(compile(ast.Module(body=[target], type_ignores=[]), "app.py", "exec"), namespace)
+    return namespace[target.name]
+
+
+class FakeStreamlit:
+    def __init__(self, role="equipo", clicked=False):
+        self.session_state = {"role": role, "username": "lali", "name": "Laura Demo"}
+        self.clicked = clicked
+        self.output = []
+        self.rerun_called = False
+
+    def container(self, **kwargs):
+        return nullcontext()
+
+    def text(self, value):
+        self.output.append(value)
+
+    caption = subheader = text
+
+    def button(self, *args, **kwargs):
+        return self.clicked
+
+    def rerun(self):
+        self.rerun_called = True
+
+
+@pytest.mark.parametrize("role,active", [("cliente", "Cliente Demo"), ("admin_general", "Cliente Demo"),
+                                        ("contador", "Cliente Demo"), ("equipo", "Privado")])
+def test_panel_does_not_read_data_or_render_for_other_roles_or_hidden_clients(role, active):
+    st = FakeStreamlit(role)
+    unexpected = lambda *args: pytest.fail("Task storage read outside the role/client scope")
+    fn = load_panel(dict(st=st, clientes_visibles_para_usuario=lambda: ["Cliente Demo"],
+                         cargar_tareas_internas=unexpected))
+    fn(active)
+    assert st.output == []
+
+
+def test_panel_renders_fixture_and_navigates_with_the_same_client():
+    st = FakeStreamlit(clicked=True)
+    reads = []
+    def fixture(client):
+        reads.append(client)
+        return pd.DataFrame([card("mine"), card("not-mine", tarea="Not visible", responsable_am="nate")])
+    fn = load_panel(dict(st=st, clientes_visibles_para_usuario=lambda: ["Cliente Demo"],
+                         cargar_tareas_internas=fixture, USUARIOS_PATH="users.csv",
+                         read_csv=lambda *_: pd.DataFrame([dict(username="lali", name="Laura Demo")]),
+                         assigned_team_portal_tasks=assigned_team_portal_tasks,
+                         parsear_checklist_tarea=lambda value: value,
+                         team_portal_due_label=team_portal_due_label,
+                         menu_por_servicios_cliente_para_equipo=lambda _: ["Portal cliente", "Tareas"]))
+    fn("Cliente Demo")
+    assert reads == ["Cliente Demo"]
+    assert "Tus tareas pendientes" in st.output
+    assert "Pendiente · Vence: 23/12/2026 · Checklist: 0/5" in st.output
+    assert "Not visible" not in st.output
+    assert st.session_state["menu_equipo_destino"] == "Tareas"
+    assert st.session_state["portal_tareas_cliente_destino"] == "Cliente Demo"
+    assert st.rerun_called
