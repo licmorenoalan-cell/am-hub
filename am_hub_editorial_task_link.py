@@ -6,7 +6,8 @@ from uuid import NAMESPACE_URL, uuid5
 from sqlalchemy import text
 
 from am_hub_editorial import Conflict, now
-from am_hub_editorial_internal_review import policy_for
+from am_hub_editorial_internal_review import policy_for, policy_from_snapshot
+from am_hub_editorial_account_review import account_policy
 
 PREFIX = "editorial:piece:v1:"
 CREATIVE = "Creación de creatividad"
@@ -22,8 +23,19 @@ def linked_task_id(client, piece):
     return "TAR-ED-" + uuid5(NAMESPACE_URL, f"amhub:editable:{client}:{piece}").hex
 
 
+def enrollment_policy(repo, conn=None):
+    legacy = policy_for(repo)
+    if legacy:
+        return legacy, None
+    rev, config = account_policy(repo, conn, for_update=conn is not None)
+    if not config.get("enabled"):
+        return None, None
+    snapshot = dict(reviewer=config["reviewer"], editor=config["editor"], revision=rev)
+    return policy_from_snapshot(repo, snapshot), snapshot
+
+
 def can_manage_link(repo):
-    policy = policy_for(repo)
+    policy, _ = enrollment_policy(repo)
     return bool(policy and repo.access.role == "staff" and policy.can_review(repo.access.name))
 
 
@@ -31,7 +43,9 @@ def create_linked_task(repo, ident, expected, *, briefing, due, priority):
     """The host must supply an editor-assignment verifier bound to this account."""
     if not can_manage_link(repo):
         raise PermissionError("Solo la persona aprobadora del piloto puede asignar creatividad.")
-    policy = policy_for(repo)
+    policy, snapshot = enrollment_policy(repo)
+    if not policy:
+        raise PermissionError("La revisión interna no está activa en esta cuenta.")
     editor = str(policy.editor or "").strip()
     can_assign = getattr(repo, "can_assign_creative_editor", None)
     if not editor or not callable(can_assign) or not can_assign(editor):
@@ -59,11 +73,15 @@ def create_linked_task(repo, ident, expected, *, briefing, due, priority):
         if not expected or expected != rev:
             raise Conflict("El borrador cambió. Volvé a abrir la versión vigente.")
         version = doc["versions"][-1]
-        if version["state"] != "Borrador" or version.get("shared") or version.get("internal_review"):
+        if version["state"] != "Borrador" or version.get("shared") or version.get("internal_review") or doc.get("_internal_workflow"):
             raise ValueError("Elegí un borrador no compartido que todavía no ingresó a revisión interna.")
         # Revalidate role and delegation directly before starting the writes.
-        if not can_manage_link(repo) or not can_assign(editor):
+        latest, active_snapshot = enrollment_policy(repo, conn)
+        if (not latest or active_snapshot != snapshot or latest.editor != editor
+                or not latest.can_review(repo.access.name) or not can_assign(editor)):
             raise PermissionError("Cambió la asignación o tu acceso a esta cuenta.")
+        if snapshot:
+            doc["_internal_workflow"] = snapshot
         doc["briefing"] = brief
         doc["history"].append(repo._event(version["number"], "Briefing interno actualizado"))
         repo._save(conn, "piece", ident, rev, doc)

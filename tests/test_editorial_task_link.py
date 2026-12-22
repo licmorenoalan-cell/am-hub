@@ -149,6 +149,7 @@ from am_hub_editorial_internal_review import Policy
 os = type("TestEnv", (), {"getenv": lambda self, *_: "A"})()
 usar_postgres = lambda: True
 clientes_visibles_para_usuario = lambda: ["A"]
+editorial_para_cliente = lambda client: client == "A"
 _limpiar_cache_postgres = lambda: None
 
 @st.cache_resource
@@ -176,10 +177,57 @@ def editorial_repo(_):
     app = AppTest.from_string(script).run(timeout=15)
     app.toggle[0].set_value(True).run()
     assert not app.exception
-    assert "Pieza única" in app.selectbox[0].options[0]
+    assert "Pieza única" in app.selectbox[1].options[0]
     app.text_area[0].set_value("Briefing solo para el equipo")
     next(b for b in app.button if b.label == "Crear tarea de creatividad").click().run()
     assert not app.exception
     assert any("No se compartió con el cliente" in s.value for s in app.success)
     assert any("Cantidad de piezas: 1" == m.value for m in app.markdown)
     cache_resource.clear()
+
+
+def test_enabled_account_only_protects_explicitly_linked_piece_without_expanding_access(accounts):
+    from am_hub_editorial_account_review import set_account_policy
+    from am_hub_editorial_internal_review import request, decide, can_edit_piece
+    alan, lali, jaz, _ = accounts
+    colleague = Editorial(alan.engine, Access("colega", "staff", ("A",)), "A")
+    for repo in (alan, lali, jaz):
+        del repo.internal_review_policy
+        repo.editorial_workflow_actor_check = lambda stage: True
+    alan.calendar_admin_check = lambda: True
+    alan.editorial_account_eligible = lambda stage, who: (stage, who) in {("review", "alan"), ("edit", "lali")}
+    set_account_policy(alan, 0, enabled=True, reviewer="alan", editor="lali", confirmed=True)
+    ordinary = new_draft(colleague)
+    protected = alan.save_piece(
+        planned_piece("Briefing", datetime(2027, 1, 7, 9, tzinfo=TZ), "Instagram", "Feed", "Copy"),
+        media=("fixture.png", "image/png", b"\x89PNG\r\n\x1a\nfixture"),
+    )
+    assign(alan, protected, 1)
+    set_account_policy(alan, 1, enabled=False, confirmed=True)
+    visible = {p["id"]: p for p in colleague.pieces()}
+    assert "_internal_workflow" not in visible[ordinary]
+    assert visible[protected]["_internal_workflow"] == {"restricted": True}
+    assert "briefing" not in visible[protected]
+    assert not can_edit_piece(colleague, visible[protected])
+    with pytest.raises(PermissionError):
+        colleague.save_piece(dict(visible[protected], title="Sin permiso"), protected, 2)
+    with pytest.raises(PermissionError):
+        colleague.transition([(ordinary, 1), (protected, 2)], "Enviado")
+    assert all(p["state"] == "Borrador" for p in colleague.pieces())
+    colleague.transition([(ordinary, 1)], "Enviado")
+    with pytest.raises(PermissionError):
+        alan.transition([(protected, 2)], "Enviado")
+    lali.editorial_workflow_actor_check = lambda stage: False
+    with pytest.raises(PermissionError):
+        request(lali, protected, 2)
+    lali.editorial_workflow_actor_check = lambda stage: True
+    request(lali, protected, 2)
+    decide(alan, protected, 3, approve=True, note="Nota privada")
+    alan.transition([(protected, 4)], "Enviado")
+    public = next(p for p in jaz.pieces() if p["id"] == protected)
+    assert public["review_open"] and "Nota privada" not in repr(public) and "_internal_workflow" not in public
+    jaz.transition([(protected, 5)], "Aprobado")
+    assert next(p for p in jaz.pieces() if p["id"] == protected)["approved"]
+    spare = new_draft(alan)
+    with pytest.raises(PermissionError):
+        assign(alan, spare, 1)

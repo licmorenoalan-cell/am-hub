@@ -11219,6 +11219,22 @@ def editorial_repo(cliente, *, client_view=False):
             )
         repo.can_assign_creative_editor = can_assign_creative_editor
 
+        def account_eligible(stage, actor):
+            identity = load_users().get(actor)
+            if not identity or not editorial_para_cliente(cliente):
+                return False
+            if stage == "review":
+                return identity.get("role") == "admin_general"
+            return stage == "edit" and can_assign_creative_editor(actor)
+
+        def enrolled_actor_check(stage):
+            return bool(not client_view and st.session_state.get("username") == username
+                        and st.session_state.get("role") == role and cliente in clientes_visibles_para_usuario()
+                        and account_eligible(stage, username))
+
+        repo.editorial_account_eligible = account_eligible
+        repo.editorial_workflow_actor_check = enrolled_actor_check
+
         from os import getenv
         pilot_client = getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
         if pilot_client and cliente == pilot_client:
@@ -12680,21 +12696,62 @@ def normalizar_tareas_internas(df):
 def render_crear_tarea_creativa():
     """Separate form in Tareas internas; a common task never enters editorial."""
     from sqlalchemy.exc import SQLAlchemyError
-    from am_hub_editorial_internal_review import policy_for
-    from am_hub_editorial_task_link import can_manage_link, create_linked_task
-    client = os.getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
-    if not client or not usar_postgres() or client not in clientes_visibles_para_usuario():
+    from am_hub_editorial_account_review import account_policy, set_account_policy
+    from am_hub_editorial_task_link import create_linked_task, enrollment_policy
+    if not usar_postgres():
         return
+    pilot = os.getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
+    role = st.session_state.get("role")
+    clients = [c for c in clientes_visibles_para_usuario() if editorial_para_cliente(c)
+               and (role == "admin_general" or c == pilot)]
+    if not clients:
+        return
+    if role == "admin_general":
+        with st.expander("Configurar revisión interna por cliente", expanded=False):
+            if st.toggle("Administrar revisión interna", key="administrar_revision_interna"):
+                options = [c for c in clients if c != pilot]
+                if options:
+                    target = st.selectbox("Cliente de marketing", options, key="cliente_config_revision")
+                    repo = editorial_repo(target)
+                    if repo:
+                        rev, active = account_policy(repo)
+                        users = load_users()
+                        editors = [u for u in users if repo.editorial_account_eligible("edit", u)]
+                        own = st.session_state.get("username")
+                        reviewers = [u for u in users if repo.editorial_account_eligible("review", u)]
+                        with st.form("politica_revision_" + target + "_" + str(rev)):
+                            enabled = st.checkbox("Activar para futuras tareas creativas vinculadas", value=bool(active.get("enabled")))
+                            review = st.selectbox("Aprueba internamente", reviewers, index=reviewers.index(active.get("reviewer")) if active.get("reviewer") in reviewers else (reviewers.index(own) if own in reviewers else None))
+                            editor = st.selectbox("Responsable de producción", editors, index=editors.index(active.get("editor")) if active.get("editor") in editors else None)
+                            st.caption("No cambia las piezas existentes, accesos ni la vista del cliente.")
+                            confirmed = st.checkbox("Confirmo este ajuste para esta cuenta")
+                            if st.form_submit_button("Guardar revisión interna"):
+                                try:
+                                    set_account_policy(repo, rev, enabled=enabled, reviewer=review,
+                                                       editor=editor, confirmed=confirmed)
+                                except (PermissionError, ValueError) as error:
+                                    st.error(str(error))
+                                else:
+                                    st.success("Configuración guardada. Solo aplica al vincular las próximas tareas.")
+                else:
+                    st.caption("No hay otras cuentas de marketing que configurar.")
     with st.expander("Crear tarea de creatividad · vincular borrador", expanded=False):
         if not st.toggle("Preparar una tarea creativa", key="preparar_vinculo_tarea_creativa"):
             return
-        repo = editorial_repo(client)
-        if not repo or not can_manage_link(repo):
-            st.warning("Solo la persona aprobadora del piloto puede asignar creatividad.")
+        repositories = [(client, editorial_repo(client)) for client in clients]
+        allowed = {}
+        for client, candidate in repositories:
+            if candidate:
+                policy, _ = enrollment_policy(candidate)
+                if policy and policy.can_review(candidate.access.name):
+                    allowed[client] = candidate, policy
+        if not allowed:
+            st.warning("No hay cuentas activas para tu rol de aprobación interna.")
             return
-        policy = policy_for(repo)
-        drafts = {p["id"]: p for p in repo.pieces()
-                  if p["state"] == "Borrador" and not p.get("shared") and not p.get("internal_review")}
+        client = st.selectbox("Cliente con revisión activa", tuple(allowed), key="cliente_tarea_creativa")
+        repo, policy = allowed[client]
+        drafts = {p["id"]: p for p in repo.pieces() if p["state"] == "Borrador" and not p.get("shared")
+                  and not p.get("internal_review") and not p.get("_internal_workflow")}
         if not drafts:
             st.info("No hay borradores elegibles. Primero creá un borrador en el calendario sin compartir.")
             return
@@ -12725,7 +12782,7 @@ def mostrar_destino_tarea_creativa(row, role, username):
     client = str(row.get("cliente", "")).strip()
     piece = piece_from_reference(row.get("id_externo"))
     if (
-        not piece or not client or client != os.getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
+        not piece or not client
         or str(row.get("id")) != linked_task_id(client, piece)
         or role not in ("equipo", "admin", "admin_general")
         or (role == "equipo" and str(row.get("responsable_am", "")).strip() != username)
@@ -12734,7 +12791,8 @@ def mostrar_destino_tarea_creativa(row, role, username):
     if not st.button("Abrir pieza vinculada", key=f"abrir_pieza_vinculada_{row['id']}"):
         return
     repo = editorial_repo(client)
-    if not repo or not policy_for(repo) or not can_edit_piece(repo) or not any(p["id"] == piece for p in repo.pieces()):
+    current = next((p for p in repo.pieces() if p["id"] == piece), None) if repo else None
+    if not current or not policy_for(repo, current) or not can_edit_piece(repo, current):
         st.warning("La pieza ya no está disponible para tu perfil.")
         return
     st.session_state["tarea_creativa_destino"] = (client, piece)
