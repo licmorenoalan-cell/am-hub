@@ -70,17 +70,42 @@ def test_postgres_migration_and_private_publisher(monkeypatch):
     engine = create_engine(f"postgresql+psycopg://fiscal_fixture:fiscal_fixture@127.0.0.1:{port}/fiscal_fixture")
     migration = (Path(__file__).resolve().parents[1]/"deploy"/"fiscal_worker_events.sql").read_text()
     with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS fiscal_fixture_task (id TEXT PRIMARY KEY, state TEXT NOT NULL)"))
+        conn.execute(text("INSERT INTO fiscal_fixture_task VALUES ('fixture-task','Pendiente') ON CONFLICT DO NOTHING"))
+        conn.execute(text("CREATE ROLE fiscal_test_publisher NOLOGIN"))
+        conn.execute(text("CREATE ROLE fiscal_test_viewer NOLOGIN"))
         for _ in range(2):
             for command in migration.split(";"):
                 sql = "\n".join(line for line in command.splitlines() if not line.startswith("--")).strip()
                 if sql and sql not in {"BEGIN", "COMMIT"}:
                     conn.execute(text(sql))
+        conn.execute(text("GRANT INSERT ON fiscal_worker_events TO fiscal_test_publisher"))
+        conn.execute(text("GRANT SELECT (event_id) ON fiscal_worker_events TO fiscal_test_publisher"))
+        conn.execute(text("GRANT SELECT ON fiscal_worker_events TO fiscal_test_viewer"))
     now = datetime(2026,12,22,12,tzinfo=timezone.utc)
     event = Event("d"*64, now, "download", "evidencia_descargada", "e"*64, "authorized_reader")
     grant = Grant(event.obligation, event.operation, now+timedelta(hours=1), event.source)
     monkeypatch.delenv("AMHUB_FISCAL_STATUS_PUBLISH", raising=False)
     assert publish_from_private_worker(None, [event], [grant], now) == 0
+    from sqlalchemy import event as sqlalchemy_event
+    from sqlalchemy.exc import DBAPIError
+
+    def restricted_actor(role):
+        actor = create_engine(engine.url)
+        @sqlalchemy_event.listens_for(actor, "begin")
+        def select_role(conn):
+            conn.exec_driver_sql("SET LOCAL ROLE " + role)
+        return actor
+
+    writer = restricted_actor("fiscal_test_publisher")
+    viewer = restricted_actor("fiscal_test_viewer")
     monkeypatch.setenv("AMHUB_FISCAL_STATUS_PUBLISH","1")
-    assert publish_from_private_worker(engine, [event], [grant], now) == 1
-    assert publish_from_private_worker(engine, [event], [grant], now) == 0
-    assert overview(engine,role="admin_general",enabled=True) == [{"state":"evidencia_descargada","cantidad":1}]
+    assert publish_from_private_worker(writer, [event], [grant], now) == 1
+    assert publish_from_private_worker(writer, [event], [grant], now) == 0
+    assert overview(viewer,role="admin_general",enabled=True) == [{"state":"evidencia_descargada","cantidad":1}]
+    with pytest.raises(DBAPIError), writer.begin() as conn:
+        conn.execute(text("UPDATE fiscal_fixture_task SET state='Finalizada'"))
+    with pytest.raises(DBAPIError), viewer.begin() as conn:
+        conn.execute(text("DELETE FROM fiscal_worker_events"))
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT state FROM fiscal_fixture_task WHERE id='fixture-task'")).scalar_one() == "Pendiente"
