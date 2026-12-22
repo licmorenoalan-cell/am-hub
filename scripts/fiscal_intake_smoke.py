@@ -57,7 +57,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work-dir", required=True, type=Path, help="Directorio de trabajo nuevo para fixtures")
     parser.add_argument("--chrome", default="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-    parser.add_argument("--load-layouts", action="store_true", help="Escribe ejemplos sintéticos XML y CSV offline")
+    parser.add_argument("--load-layouts", action="store_true", help="Escribe ejemplos sintéticos XML, CSV y ZIP offline")
     args = parser.parse_args()
     inbox = args.work_dir / "entrada-fixture"
     items = demo()
@@ -105,6 +105,14 @@ def main():
             if contents != artifacts[len(audited)][1]:
                 raise ValueError("El generador y el expediente no coinciden.")
             audited.append(dict(ruta=route,**statuses))
+        from am_hub_fiscal_arba_batch import demo_arba_batches, prepare_arba_batch, verify_arba_batch
+        for record, expected in demo_arba_batches():
+            payload, meta = prepare_arba_batch(record, expected)
+            verify_arba_batch(meta["archivo"], payload, record, expected)
+            artifacts.append((meta["archivo"], payload, meta))
+            audited.append(dict(ruta=meta["layout"], archivo="LISTO_FIXTURE",
+                                portal=meta["aceptacion_portal"], presentacion=meta["presentacion"],
+                                pago="FUERA_DEL_LOTE", borrador="NO_GENERADO"))
         report["estado_importacion"]=audited
         for name, payload, _ in artifacts:
             path = args.work_dir / name
