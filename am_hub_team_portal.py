@@ -30,6 +30,7 @@ def assigned_team_portal_tasks(rows, *, role, client, visible_clients, username,
     account = _identity(username)
     if role != "equipo" or not client or client not in visible_clients or not account:
         return []
+    allowed = set(visible_clients)
     names = {account}
     alias = _identity(name)
     if alias and not any(
@@ -44,7 +45,7 @@ def assigned_team_portal_tasks(rows, *, role, client, visible_clients, username,
         unit = _identity(row.get("unidad"))
         status = _identity(row.get("estado"))
         if (
-            str(row.get("cliente") or "").strip() != client
+            str(row.get("cliente") or "").strip() not in allowed
             or _identity(row.get("responsable_am")) not in names
             or status not in ACTIVE_TASK_STATES
             or (unit and unit != "am consultora")

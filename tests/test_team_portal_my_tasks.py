@@ -34,7 +34,7 @@ def test_selection_only_active_cards_assigned_to_current_team_user_and_client():
         card("legacy-other-unit", unidad="", proyecto="Comunidad"), card("paused", estado="Pausada"),
         card("closed", estado="Finalizada"), card("new-unknown-state", estado="Desconocido"),
     ]
-    assert {r["id"] for r in select(rows)} == {"mine", "nickname"}
+    assert {r["id"] for r in select(rows)} == {"mine", "nickname", "other-assigned-client"}
 
 
 def test_name_alias_never_matches_other_account_or_ambiguous_name():
@@ -90,7 +90,7 @@ def test_panel_does_not_read_data_or_render_for_other_roles_or_hidden_clients(ro
     st = FakeStreamlit(role)
     unexpected = lambda *args: pytest.fail("Task storage read outside the role/client scope")
     fn = load_panel(dict(st=st, clientes_visibles_para_usuario=lambda: ["Cliente Demo"],
-                         cargar_tareas_internas=unexpected))
+                         read_csv_clientes=unexpected, TAREAS_PATH="tasks.csv"))
     fn(active)
     assert st.output == []
 
@@ -98,21 +98,23 @@ def test_panel_does_not_read_data_or_render_for_other_roles_or_hidden_clients(ro
 def test_panel_renders_fixture_and_navigates_with_the_same_client():
     st = FakeStreamlit(clicked=True)
     reads = []
-    def fixture(client):
-        reads.append(client)
-        return pd.DataFrame([card("mine"), card("not-mine", tarea="Not visible", responsable_am="nate")])
-    fn = load_panel(dict(st=st, clientes_visibles_para_usuario=lambda: ["Cliente Demo"],
-                         cargar_tareas_internas=fixture, USUARIOS_PATH="users.csv",
+    def fixture(path, columns, clients):
+        reads.append(clients)
+        return pd.DataFrame([card("mine", cliente="Otro Cliente"), card("not-mine", tarea="Not visible", responsable_am="nate"),
+                             card("hidden-client", cliente="Privado", tarea="Not visible either")])
+    fn = load_panel(dict(st=st, clientes_visibles_para_usuario=lambda: ["Cliente Demo", "Otro Cliente"],
+                         read_csv_clientes=fixture, USUARIOS_PATH="users.csv", TAREAS_PATH="tasks.csv",
                          read_csv=lambda *_: pd.DataFrame([dict(username="lali", name="Laura Demo")]),
                          assigned_team_portal_tasks=assigned_team_portal_tasks,
                          parsear_checklist_tarea=lambda value: value,
                          team_portal_due_label=team_portal_due_label,
                          menu_por_servicios_cliente_para_equipo=lambda _: ["Portal cliente", "Tareas"]))
     fn("Cliente Demo")
-    assert reads == ["Cliente Demo"]
+    assert reads == [["Cliente Demo", "Otro Cliente"]]
     assert "Tus tareas pendientes" in st.output
-    assert "Pendiente · Vence: 23/12/2026 · Checklist: 0/5" in st.output
+    assert "Otro Cliente · Pendiente · Vence: 23/12/2026 · Checklist: 0/5" in st.output
     assert "Not visible" not in st.output
+    assert "Not visible either" not in st.output
     assert st.session_state["menu_equipo_destino"] == "Tareas"
-    assert st.session_state["portal_tareas_cliente_destino"] == "Cliente Demo"
+    assert st.session_state["portal_tareas_cliente_destino"] == "Otro Cliente"
     assert st.rerun_called
