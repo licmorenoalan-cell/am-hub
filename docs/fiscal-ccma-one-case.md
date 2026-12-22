@@ -177,3 +177,31 @@ renewal binary's authorization or grant general access to Keychain.
   access. On success require exact Drafts readback and PDF hashes; on
   uncertainty reconcile the stored ID or stop without reposting.
   The CCMA signing namespace is never accepted as draft authority.
+
+### Separate self-addressed smoke candidate
+
+`DRAFT_ONEOFF` is a distinct, expiring build for the operator's
+own mailbox. It takes no payload, recipient, URL or file from stdin
+or arguments; the reviewed test PDF and exact draft are compiled in.
+It is not a replacement for the signed-order writer. The artifact
+hash and per-binary approval are the authorization boundary for this
+one test. Do not run the application or grant Keychain ACL by
+approving this document alone.
+
+If the exact build is separately approved, verify its SHA-256,
+designated requirement and `codesign --verify --strict` before and
+after copying to `/Library/Application Support/AM Hub/Zoho/am-hub-zoho-single-draft`
+as `root:wheel` mode 0555. Reject symlinks, existing destination files,
+or writable parents. Never replace the renewal-only verifier. Keep the
+dedicated operator-owned journal directory mode 0700; do not delete or
+reinitialize it after a claim. Limit the ACL of only the two existing
+entries to the exact signed artifact and leave all existing grants as
+they are. Ad hoc runtime signatures are not organizational signatures.
+If the OS can't enforce the per-artifact scope, stop.
+
+Run at most once, with `--create-one-supervised-draft`, no stdin.
+If the result is uncertain, check only the known test draft by subject
+or returned ID; do not repost. Only evidence accepted: one Drafts ID,
+same mailbox and recipient, matching PDF hash, no Sent copy. Leave
+the draft untouched and revoke the writer's own two ACL grants after
+the trial under separate authorization; do not change any other ACL.

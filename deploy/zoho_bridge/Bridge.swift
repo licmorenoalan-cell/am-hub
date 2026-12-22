@@ -104,7 +104,12 @@ func renewableAccess(
 @main enum Bridge {
     static func main() async {
         let operation = CommandLine.arguments.dropFirst()
-        #if DRAFT_CANDIDATE
+        #if DRAFT_ONEOFF
+        guard operation == ["--create-one-supervised-draft"] else {
+            print("unsupported_operation")
+            exit(2)
+        }
+        #elseif DRAFT_CANDIDATE
         guard operation == ["--process-approved-draft"] else {
             print("unsupported_operation")
             exit(2)
@@ -131,7 +136,20 @@ func renewableAccess(
                 try await checkRenewal(load: loadKeychainItem, request: transport)
                 print("renewal_verified")
             } else {
-                #if DRAFT_CANDIDATE
+                #if DRAFT_ONEOFF
+                guard Binding.writerEnabled else { throw DraftFailure.disabled }
+                let now = Date()
+                let timestamp = Int(now.timeIntervalSince1970)
+                guard timestamp < Binding.sunset,
+                      var payload = (try JSONSerialization.jsonObject(with:Binding.pinnedPayload)) as? [String:Any]
+                else { throw DraftFailure.approval }
+                payload["expiresAt"] = min(Binding.sunset,timestamp + 900)
+                let job = try DraftJob.reviewedPayload(JSONSerialization.data(withJSONObject:payload),now:now)
+                guard job.recipient == Binding.address else { throw DraftFailure.approval }
+                let journal = try DraftJournal(path:Binding.journal)
+                let id = try await processDraft(job,journal:journal,load:loadKeychainItem,request:transport)
+                print("draft_verified " + id)
+                #elseif DRAFT_CANDIDATE
                 guard Binding.writerEnabled else { throw DraftFailure.disabled }
                 var input = Data()
                 while let chunk = try FileHandle.standardInput.read(upToCount: 65_536), !chunk.isEmpty {
@@ -154,7 +172,7 @@ func renewableAccess(
             print(failure.rawValue)
             exit(1)
         } catch {
-            #if DRAFT_CANDIDATE
+            #if DRAFT_CANDIDATE || DRAFT_ONEOFF
             print((error as? DraftFailure)?.rawValue ?? "draft_unverified")
             #else
             print("renewal_unverified")

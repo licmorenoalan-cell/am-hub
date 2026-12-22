@@ -48,8 +48,15 @@ struct DraftJob: Decodable {
         guard input.count <= inputLimit,
               let envelope = try? decoder.decode(Envelope.self, from: input),
               let key = try? Curve25519.Signing.PublicKey(rawRepresentation: publicKey),
-              key.isValidSignature(envelope.signature, for: envelope.payload),
-              let job = try? decoder.decode(Self.self, from: envelope.payload)
+              key.isValidSignature(envelope.signature, for: envelope.payload)
+        else { throw DraftFailure.approval }
+        return try reviewedPayload(envelope.payload, now: now)
+    }
+
+    // The supervised candidate embeds its only admissible payload in its
+    // hash-approved executable. Never pass stdin to this API.
+    static func reviewedPayload(_ payload: Data, now: Date) throws -> Self {
+        guard payload.count <= inputLimit, let job = try? JSONDecoder().decode(Self.self, from: payload)
         else { throw DraftFailure.approval }
         let nowSeconds = now.timeIntervalSince1970
         guard job.purpose == "amhub-fiscal-draft-v1",
