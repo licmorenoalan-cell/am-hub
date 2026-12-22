@@ -278,3 +278,38 @@ def test_payable_queue_to_zoho_http_contract_and_restart(setup):
     assert len(requests)==1 and requests[0]["mode"]=="draft" and len(requests[0]["attachments"])==4
     assert "999123456" in requests[0]["content"]
     assert "dates=20261222%2F20261223" in requests[0]["content"]
+
+
+def test_reschedule_16_to_18_keeps_approval_and_fences_old_job(setup):
+    import sqlite3
+    args, config, day, create, read = setup
+    db, scope, proof, fields, docs = args
+    at16 = datetime(day.year, day.month, day.day, 16, tzinfo=ART)
+    at18 = at16 + timedelta(hours=2)
+    now = at16 - timedelta(hours=1)
+    queue = Queue(db.parent.resolve())
+    key = queue.stage(scope, proof, fields, docs, at16)
+    pin = queue._binding(scope, proof, fields)
+    with pytest.raises(ValueError):
+        queue.reschedule(scope, replace(proof, due=proof.due+timedelta(days=1)), fields,
+                         at18, expected_revision=1, now=now)
+    assert queue.reschedule(scope, proof, fields, at18, expected_revision=1, now=now) == 2
+    assert queue.reschedule(scope, proof, fields, at18, expected_revision=2, now=now) == 2
+    with sqlite3.connect(queue.path) as conn:
+        assert conn.execute("SELECT binding,at FROM job WHERE id=?", (key,)).fetchone() == (pin,at18.isoformat())
+        assert conn.execute("SELECT revision,previous_at,scheduled_at,changed_at FROM agenda_revision").fetchall() == [
+            (2,at16.isoformat(),at18.isoformat(),now.isoformat())]
+    session = Session(create + read * 2)
+    mailbox = ZohoDraftClient(config, session)
+    def tick(time, revision):
+        return Queue(db.parent.resolve()).tick(scope, proof, fields, mailbox, time,
+                                                approved=pin, agenda_revision=revision, absence_reviewed=True)
+    assert tick(at16,1) == "Bloqueado: revisión de agenda reemplazada"
+    assert tick(at18,1) == "Bloqueado: revisión de agenda reemplazada"
+    assert tick(at18-timedelta(seconds=1),2) == "Programado"
+    assert not session.calls
+    assert tick(at18,2) == tick(at18+timedelta(seconds=1),2) == "Borrador verificado · no enviado"
+    posts = [kw["json"] for (method,url),kw in session.calls if method=="POST" and url.endswith("/messages")]
+    assert len(posts)==1 and posts[0]["mode"]=="draft"
+    with pytest.raises(ValueError):
+        queue.reschedule(scope, proof, fields, at18+timedelta(hours=1), expected_revision=2, now=at18)

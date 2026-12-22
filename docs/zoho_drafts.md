@@ -12,6 +12,14 @@ Fallback: .eml export is not a Zoho draft import guarantee. Copy text and attach
 
 ## IVA worker handoff (not enabled in production)
 
+The local queue versions the scheduled execution time separately from approved
+content and legal deadline. A time-only change records the old time, new time
+and change timestamp, preserving reviewed PDFs and approval. A dispatcher must
+carry the current agenda revision; a stale revision is rejected before mailbox
+access. After dispatch is claimed, moving the job is blocked and any uncertain
+result must be reconciled via the existing draft journal. No scheduler is
+installed by this change.
+
 `am_hub_fiscal_draft_pipeline.run` takes an explicitly approved profile/CUIT/period/mailbox/recipient and reviewed evidence for an already accepted IVA filing. It requires the accepted transaction, final balance, deadline and hashes of the exact DDJJ and receipt PDFs. A positive balance also requires independently verified unpaid status on the processing date, the official number and matching amount and future expiry of the existing VEP, plus the review timestamp for a reproducible calendar attachment. The worksheet renders Impuesto / Importe / N.º de VEP / Vencimiento / Calendario; there is no payment link or VEP number for a no-balance row. Readback verifies the actual calendar link targets, not just the labels. It does not calculate a tax return, file it, issue a VEP or infer that a payment is due.
 
 The private SQLite journal persists the claim before making network calls. Retry reads by known ID and never automatically creates a second draft after an ambiguous response. For a historical case, use a confirmed existing ID for readback; inspect Drafts and Sent before approving any new creation. A missing ID is unresolved, not proof of absence. The real Zoho readback requires account access plus `ZohoMail.folders.READ` and `ZohoMail.messages.READ`; it checks Drafts membership, sender, recipient, subject, visible body, attachment filenames and attachment bytes against reviewed source PDFs. No live worker is wired. The admin **Liquidaciones → Piloto fiscal → Ensayar entrega de IVA a borrador** uses only a local fake mailbox; choose zero, taxpayer credit or balance payable. The last case tests a distinct legal deadline and VEP expiration (calendar uses the earlier date). Separate tests exercise the actual Zoho HTTP adapter with mocked responses.

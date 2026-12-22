@@ -29,6 +29,10 @@ class Queue:
         with closing(sqlite3.connect(self.path)) as c, c:
             c.execute("CREATE TABLE IF NOT EXISTS job(id TEXT PRIMARY KEY, binding TEXT, at TEXT, state TEXT)")
             c.execute("CREATE TABLE IF NOT EXISTS artifact(job TEXT, kind TEXT, data BLOB, PRIMARY KEY(job,kind))")
+            c.execute("""CREATE TABLE IF NOT EXISTS agenda_revision (
+                      job TEXT NOT NULL, revision INTEGER NOT NULL, previous_at TEXT,
+                      scheduled_at TEXT NOT NULL, changed_at TEXT NOT NULL,
+                      PRIMARY KEY(job,revision))""")
 
     @staticmethod
     def _binding(scope, proof, fields):
@@ -61,8 +65,34 @@ class Queue:
                               ((ident,k,v) for k,v in documents.items()))
         return ident
 
+    def reschedule(self, scope, proof, fields, at, *, expected_revision, now):
+        """Change only the execution time of an unclaimed job; retain content approval."""
+        if (at.utcoffset() is None or now.utcoffset() is None or at <= now
+                or type(expected_revision) is not int or expected_revision < 1):
+            raise ValueError("Fecha o revisión de agenda inválida.")
+        ident, pin = self._id(scope), self._binding(scope,proof,fields)
+        scheduled = at.astimezone(ART).isoformat()
+        with closing(sqlite3.connect(self.path)) as c, c:
+            c.execute("BEGIN IMMEDIATE")
+            current = c.execute("SELECT binding,at,state FROM job WHERE id=?", (ident,)).fetchone()
+            revision = self._agenda_revision(c, ident)
+            if not current or current[0] != pin or current[2] != "scheduled" or revision != expected_revision:
+                raise ValueError("El contenido, estado o revisión de agenda ya no coincide.")
+            if current[1] == scheduled:
+                return revision
+            revision += 1
+            c.execute("UPDATE job SET at=? WHERE id=?", (scheduled,ident))
+            c.execute("INSERT INTO agenda_revision VALUES (?,?,?,?,?)",
+                      (ident,revision,current[1],scheduled,now.astimezone(ART).isoformat()))
+            return revision
+
+    @staticmethod
+    def _agenda_revision(c, ident):
+        return c.execute("SELECT COALESCE(MAX(revision),1) FROM agenda_revision WHERE job=?",
+                         (ident,)).fetchone()[0]
+
     def tick(self, scope, proof, fields, mailbox, now, *, approved=None, existing_id=None,
-             absence_reviewed=False):
+             absence_reviewed=False, agenda_revision=1):
         # The caller must obtain a current approval for this exact obligation
         # and permission to create a draft separately from fiscal review.
         if now.utcoffset() is None:
@@ -71,13 +101,19 @@ class Queue:
         if not approved or approved != pin:
             return "Bloqueado: falta autorización vigente para esta revisión"
         ident=self._id(scope)
-        with closing(sqlite3.connect(self.path)) as c:
+        with closing(sqlite3.connect(self.path)) as c, c:
+            c.execute("BEGIN IMMEDIATE")
             row=c.execute("SELECT binding,at,state FROM job WHERE id=?", (ident,)).fetchone()
             if not row or row[0]!=pin:
                 return "Bloqueado: expediente no programado o fuera de alcance"
+            if type(agenda_revision) is not int or self._agenda_revision(c, ident) != agenda_revision:
+                return "Bloqueado: revisión de agenda reemplazada"
             if now.astimezone(ART) < datetime.fromisoformat(row[1]):
                 return "Programado"
             documents=dict(c.execute("SELECT kind,data FROM artifact WHERE job=?", (ident,)))
+            # Fence the schedule before I/O. Restart may reconcile via the draft journal,
+            # but cannot move the job after dispatch has been claimed.
+            c.execute("UPDATE job SET state='dispatching' WHERE id=? AND state='scheduled'", (ident,))
         # Draft journal claims atomically across concurrent ticks and restarts.
         try:
             status=run(self.root/"fiscal-draft-journal.sqlite3",scope,proof,fields,documents,mailbox,

@@ -17,6 +17,7 @@ class Grant:
     expires: datetime
     review: str
     may_create_draft: bool = False
+    agenda_revision: int = 1
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,7 @@ def tick(queue: Queue, grant: Grant, load: Callable[[Grant], Snapshot], reader: 
         queue.stage(scope,pack.proof,pack.fields,pack.documents,scheduled)
         return queue.tick(scope,pack.proof,pack.fields,mailbox,now,approved=grant.review,
                           existing_id=pack.existing_id or None,
-                          absence_reviewed=pack.delivery=="reviewed_absent")
+                          absence_reviewed=pack.delivery=="reviewed_absent",
+                          agenda_revision=grant.agenda_revision)
     except (ValueError,SuspendedInput):
         return "Revisión humana: no se pudo verificar alcance o evidencia"
