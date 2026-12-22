@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS local_output (
 );
 """
 VALIDATION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS validation_identity (
+    slot INTEGER PRIMARY KEY CHECK(slot=1), identity TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS validation_scope (
     slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL
 );
@@ -92,10 +95,12 @@ def _store(db, row, now):
 
 
 def tick(path, adapter: EvidenceAdapter, *, clock, lead_days=3, max_attempts=3, routes=FIRST_ROUTE,
-         _card_validation=False, _validation_diagnostics=None):
+         _card_validation=False, _validation_diagnostics=None, _validation_identity=None):
     """One atomic tick, serialized between processes sharing the fixture DB."""
     allowed_routes = ROUTES | {"GANANCIAS"} if _card_validation else ROUTES
     mode = CARD_MODE if _card_validation else MODE
+    if _card_validation and not _validation_identity:
+        raise ValueError("Falta vincular el diario de validación a su ficha de prueba.")
     if not 0 <= lead_days <= 30 or max_attempts < 1 or not routes <= allowed_routes:
         raise ValueError("Política de prueba inválida.")
     now = clock()
@@ -121,6 +126,12 @@ def tick(path, adapter: EvidenceAdapter, *, clock, lead_days=3, max_attempts=3, 
                 if statement.strip():
                     db.execute(statement)
             db.execute("INSERT OR IGNORE INTO pilot_mode VALUES (?)", (mode,))
+            if _card_validation:
+                pin = db.execute("SELECT identity FROM validation_identity WHERE slot=1").fetchone()
+                if pin != (_validation_identity,):
+                    if pin is not None or tables:
+                        raise ValueError("Diario sin vínculo verificable con esta identidad; usá un diario nuevo.")
+                    db.execute("INSERT INTO validation_identity VALUES (1,?)", (_validation_identity,))
             checkpoint = db.execute("SELECT observed_at FROM checkpoint WHERE slot=1").fetchone()
             if checkpoint and now < datetime.fromisoformat(checkpoint[0]):
                 raise ValueError("Corte anterior al último tick; usá otro diario para reproducir el histórico.")

@@ -90,3 +90,34 @@ def test_scheduler_uses_argentina_and_can_cross_midnight():
     local = AT.replace(hour=23, minute=45)
     assert next_slot(local.astimezone(timezone.utc), 0, 15) == (local + timedelta(days=1)).replace(hour=0, minute=15)
     assert next_slot(AT, 9, 0) == AT
+
+
+def test_multi_client_same_tax_and_period_no_cross_scope_or_auto_authorization(config, tmp_path):
+    a = config
+    b = demo_config()
+    b.update(enabled=True, client_id="DEMO-SEGUNDA", profile_id="DEMO-FICHA-B")
+    b["clients"] = [{"id": b["client_id"], "cliente": b["client_id"], "estado": "Activo"}]
+    b["profiles"] = [{"id": b["profile_id"], "cliente": b["client_id"], "cuit": "00000000027"}]
+    b_card = dict(b["cards"][0], id="DEMO-TARJETA-B", cliente=b["client_id"])
+    b.update(cards=[b_card, a["cards"][0]], card_ids=[b_card["id"], a["cards"][0]["id"]])
+    a["cards"].append(b_card)
+    a["card_ids"] = a["card_ids"][:1]  # Other cards exist but none enters implicitly.
+    db_a = tmp_path / "fiscal-fixture-card-DEMO-CUENTA.sqlite3"
+    db_b = tmp_path / "fiscal-fixture-card-DEMO-SEGUNDA.sqlite3"
+    result_a = staging_tick(a, db_a, clock=lambda: AT)
+    result_b = staging_tick(b, db_b, clock=lambda: AT)
+    assert len(result_a["obligaciones"]) == len(result_b["obligaciones"]) == 1
+    row_a, row_b = result_a["obligaciones"][0], result_b["obligaciones"][0]
+    assert (row_a["tax"], row_a["period"]) == (row_b["tax"], row_b["period"])
+    assert row_a["id"] != row_b["id"] and row_a["holder"] != row_b["holder"]
+    assert result_b["bloqueos"] == {a["card_ids"][0]: "Tarjeta no encontrada de forma única en esta cuenta."}
+    renamed = deepcopy(a)
+    renamed["profiles"][0]["cuit"] = "00000000027"
+    with pytest.raises(ValueError, match="vínculo verificable"):
+        staging_tick(renamed, db_a, clock=lambda: AT)
+    with pytest.raises(ValueError, match="Diario"):
+        staging_tick(b, db_a, clock=lambda: AT)
+    assert staging_tick(dict(a, enabled=False), db_a, clock=lambda: AT)["nuevos_eventos"] == 1
+    assert staging_tick(b, db_b, clock=lambda: AT)["nuevos_eventos"] == 0
+    with sqlite3.connect(db_b) as connection:
+        assert connection.execute("SELECT count(*) FROM current_result").fetchone()[0] == 1

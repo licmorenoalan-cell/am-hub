@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -151,8 +152,12 @@ def staging_tick(config, db, *, clock):
             or str(Path(db).name) != f"fiscal-fixture-card-{client}.sqlite3"):
         raise ValueError("Diario o identidad no admitidos para este cliente ficticio.")
     rows, blocked = plan(client, profile, config["card_ids"], config["clients"], config["profiles"], config["cards"], _fixture=True)
+    account = next(r["cliente"] for r in config["clients"] if r["id"] == client)
+    cuit = next(r["cuit"] for r in config["profiles"] if r["id"] == profile)
+    pin = sha256(json.dumps([client, profile, account, cuit], ensure_ascii=False).encode()).hexdigest()
     result = tick(db, Readiness(rows if config["enabled"] else ()), clock=clock,
                   routes=ROUTES | {"GANANCIAS"}, _card_validation=True,
+                  _validation_identity=pin,
                   _validation_diagnostics={"habilitado": config["enabled"],
                                            "bloqueos": blocked if config["enabled"] else {}})
     result.update(mode="STAGING_CARD_VALIDATION", habilitado=config["enabled"], bloqueos=blocked)
