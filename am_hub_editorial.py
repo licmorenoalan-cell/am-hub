@@ -349,6 +349,9 @@ class Editorial:
                     v["approved_at"] = now().isoformat(timespec="minutes")
                 if action == "Cancelado":
                     v["approved"] = False
+                if action == "Cambios solicitados" and policy and (doc.get("linked_creative_task") or getattr(self, "linked_task_cycle_available", False)):
+                    from am_hub_editorial_task_link import return_task_for_changes
+                    return_task_for_changes(self, conn, ident, policy.editor)
                 v["state"] = action
                 doc["history"].append(self._event(v["number"], action, note))
                 self._save(conn, "piece", ident, rev, doc)
