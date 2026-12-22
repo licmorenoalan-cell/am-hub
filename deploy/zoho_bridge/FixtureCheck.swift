@@ -116,6 +116,11 @@ import CryptoKit
         let claimDB = claimDir.appendingPathComponent("approval.sqlite").path
         try FixtureApprovalBackend(path:claimDB).seed(pinned,job:job,agenda:2,scheduled:now,
                                                        until:now.addingTimeInterval(120))
+        do {
+            _ = try FixtureApprovalBackend(path:claimDB).claim(job.obligation,revision:job.revision,
+                agenda:2,now:now,key:key,afterInsert:{ throw DraftFailure.journal })
+            fatalError("envelope escaped a rolled-back claim")
+        } catch DraftFailure.journal {}
         let count = try await withThrowingTaskGroup(of: Bool.self) { group in
             let keyBytes = key.rawRepresentation
             let obligation = job.obligation, revision = job.revision
@@ -140,7 +145,7 @@ import CryptoKit
                                                                agenda:2,now:now,key:key)
             fatalError("revoked claim accepted")
         } catch DraftFailure.approval {}
-        print("3 transactional claim cases passed")
+        print("4 transactional claim cases passed")
         for scenario in ["valid","uncertain","wrong_pdf","wrong_readback_recipient"] {
             let dir = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
                 .appendingPathComponent(UUID().uuidString)

@@ -115,7 +115,7 @@ struct FixtureApprovalBackend {
     /// Claim issuance and current approval in one transaction. A returned
     /// envelope is not replayable as a new dispatch on restart.
     func claim(_ obligation: String, revision: String, agenda: Int, now: Date,
-               key: Curve25519.Signing.PrivateKey) throws -> Data? {
+               key: Curve25519.Signing.PrivateKey, afterInsert: () throws -> Void = {}) throws -> Data? {
         try transaction { db in
             let row = try read(db,obligation)
             guard row.revision == revision, row.agenda == agenda, !row.revoked,
@@ -140,6 +140,8 @@ struct FixtureApprovalBackend {
                       [obligation,revision,String(agenda)]) {
                 guard sqlite3_step($0) == SQLITE_DONE else { throw DraftFailure.journal }
             }
+            // Test a crash/error between INSERT and COMMIT without a side effect.
+            try afterInsert()
             return envelope
         }
     }
