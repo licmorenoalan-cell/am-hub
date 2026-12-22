@@ -65,3 +65,28 @@ publication and scheduler flags unset. No migration, permissions,
 timer or credentials. Verify existing manual Liquidaciones views
 and absence of side effects. Publish only after separate authorization.
 Enroll the actual read-only case separately from publishing code.
+
+## Local export and execution rehearsal (no #77)
+
+On the test instance only, set `AMHUB_FISCAL_CCMA_TICKET_PREVIEW=1`.
+As admin, open Liquidaciones → Piloto fiscal · simulación → Orden de
+consulta CCMA · prueba. Review and download the fictitious request.
+The downloaded request is deliberately **not** an authorization. The
+operator starts the local fixture explicitly:
+
+```sh
+spool=$(mktemp -d)
+python -m scripts.fiscal_ccma_ticket_fixture --reviewed-fixture /path/ccma-solicitud-fixture.json --private-spool "$spool"
+```
+
+Repeat with the same private directory to verify durable replay. The
+standalone harness authenticates its own ephemeral fixture ticket
+(HMAC, ten minutes); no production signer, shared secret, network or
+credential is configured. Payment remains unverified, and the result
+does not grant draft creation. The first supervised read can be
+performed by an operator in the delegated browser without any signed
+production ticket or #77. Before trusting cross-process production
+tickets, move authorization to a private asymmetric issuer with a pinned
+public key, verified actor scope and explicit revocation. Integrate
+the independently approved writer only after reconciling the existing
+notice and approving a separate draft job.

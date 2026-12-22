@@ -13,6 +13,15 @@ def render(st):
         return
     st.subheader(LABEL)
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
+    if os.getenv("AMHUB_FISCAL_CCMA_TICKET_PREVIEW") == "1":
+        from am_hub_fiscal_ccma_ticket import review_request
+
+        with st.expander("Orden de consulta CCMA · prueba"):
+            st.caption("Alcance ficticio: un titular, diciembre 2026 y un VEP existente. Solo consultar saldo; sin descarga ni borrador.")
+            st.json(review_request())
+            if st.checkbox("Revisé el alcance de esta orden de prueba"):
+                st.download_button("Exportar solicitud de prueba", json.dumps(review_request(), sort_keys=True),
+                                   file_name="ccma-solicitud-fixture.json", mime="application/json")
     if os.getenv("AMHUB_FISCAL_PERIOD_PREVIEW") == "1" and st.checkbox("Simular próxima cuota y seguimiento de VEP"):
         from pathlib import Path
         from tempfile import TemporaryDirectory
