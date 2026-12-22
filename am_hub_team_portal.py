@@ -12,6 +12,15 @@ def _identity(value):
     return " ".join(normalize("NFKC", str(value or "")).casefold().split())
 
 
+def owns_team_internal_task(row, username):
+    """A clientless task must be explicitly AM and assigned to the account, not an alias."""
+    account = _identity(username)
+    return bool(account and account != "sin asignar"
+                and not str(row.get("cliente") or "").strip()
+                and _identity(row.get("unidad")) == "am consultora"
+                and _identity(row.get("responsable_am")) == account)
+
+
 def _due(value):
     value = str(value or "").strip()
     try:
@@ -44,14 +53,13 @@ def assigned_team_portal_tasks(rows, *, role, client, visible_clients, username,
     for row in rows:
         unit = _identity(row.get("unidad"))
         status = _identity(row.get("estado"))
-        if (
-            str(row.get("cliente") or "").strip() not in allowed
-            or _identity(row.get("responsable_am")) not in names
-            or status not in ACTIVE_TASK_STATES
-            or (unit and unit != "am consultora")
-            or (not unit and _identity(row.get("proyecto")) in OTHER_UNITS)
-            or not str(row.get("tarea") or "").strip()
-        ):
+        tenant = str(row.get("cliente") or "").strip()
+        owned = owns_team_internal_task(row, username) if not tenant else (
+            tenant in allowed
+            and _identity(row.get("responsable_am")) in names
+            and (unit == "am consultora" or (not unit and _identity(row.get("proyecto")) not in OTHER_UNITS))
+        )
+        if not owned or status not in ACTIVE_TASK_STATES or not str(row.get("tarea") or "").strip():
             continue
         selected.append(row)
     return sorted(selected, key=lambda row: (
