@@ -4,7 +4,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from hashlib import md5
 from io import BytesIO
 import re
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
 from am_hub_fiscal_intake import normalize_cuit
 from am_hub_fiscal_loadfiles import CENT, artifact, identity, number
@@ -102,7 +102,53 @@ def verify_arba_batch(filename, payload, record, expected):
     data, manifest = prepare_arba_batch(record, expected)
     if filename != manifest["archivo"] or payload != data:
         raise ValueError("Nombre o bytes del lote no coinciden con la preparación verificada.")
+    inspect_fixture_zip(filename, payload)
     return manifest
+
+
+def inspect_fixture_zip(filename, payload):
+    """Independent wire-format check, not a regeneration or portal acceptance."""
+    match = re.fullmatch(r"(00[0-9]{9}-(20[0-9]{2}(?:0[1-9]|1[0-2]))M-([RP])-[A-Za-z0-9]+)_([a-f0-9]{32})\.ZIP", filename)
+    if (not match or not isinstance(payload, bytes) or len(payload) > 2_000_000
+            or md5(payload, usedforsecurity=False).hexdigest() != match[4]):
+        raise ValueError("Cabecera o integridad de lote ficticio no verificable.")
+    stem, period, kind, _ = match.groups()
+    try:
+        with ZipFile(BytesIO(payload)) as archive:
+            members = archive.infolist()
+            if (len(members) != 1 or members[0].filename != stem + ".TXT"
+                    or members[0].file_size > 2_000_000 or members[0].flag_bits & 1):
+                raise ValueError("El ZIP debe contener solo el TXT esperado.")
+            raw = archive.read(members[0]).decode("ascii")
+    except (BadZipFile, UnicodeError, NotImplementedError, RuntimeError) as exc:
+        raise ValueError("No se pudo comprobar el TXT del lote.") from exc
+    lines = raw.split("\r\n")
+    if len(lines) < 2 or lines[-1] != "":
+        raise ValueError("Terminación de registros inesperada para esta fixture.")
+    total, seen = Decimal("0.00"), set()
+    for row in lines[:-1]:
+        if len(row) != WIDTH[kind] or not re.fullmatch(r"00-[0-9]{8}-[0-9]", row[:13]) or row[-1] != "A":
+            raise ValueError("Registro fuera del layout de altas.")
+        day = date(int(row[19:23]), int(row[16:18]), int(row[13:15]))
+        if row[13:23] != day.strftime("%d/%m/%Y") or day.strftime("%Y%m") != period:
+            raise ValueError("Fecha de operación fuera del lote.")
+        offset = 25 if kind == "P" else 23
+        doc = row[23:offset]
+        reference = row[offset:offset+13]
+        if (kind == "P" and not re.fullmatch(r"[FRCDVEHIO][ABCF ]", doc)
+                or not re.fullmatch(r"[0-9]{13}", reference) or int(reference[5:]) == 0):
+            raise ValueError("Comprobante inválido.")
+        value = row[offset+13:-1]
+        if not re.fullmatch(r"(?:[0-9]{11}|-[0-9]{10}),[0-9]{2}", value):
+            raise ValueError("Importe inválido para ARBA.")
+        amount = Decimal(value.replace(",", "."))
+        negative = doc[:1] in ("C", "H")
+        key = (row[:13], doc, reference)
+        if not (amount < 0 if negative else amount > 0) or key in seen:
+            raise ValueError("Signo inválido o registro duplicado.")
+        seen.add(key)
+        total += amount
+    return {"filas": len(seen), "neto": f"{total:.2f}"}
 
 
 def demo_arba_batches():

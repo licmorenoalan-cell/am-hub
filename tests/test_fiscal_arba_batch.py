@@ -5,7 +5,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from am_hub_fiscal_arba_batch import demo_arba_batches, prepare_arba_batch, verify_arba_batch
+from am_hub_fiscal_arba_batch import demo_arba_batches, inspect_fixture_zip, prepare_arba_batch, verify_arba_batch
 from am_hub_fiscal_worker import SuspendedInput
 
 
@@ -78,3 +78,30 @@ def test_arba_perception_sign_and_rounding():
     record["filas"][1]["importe"] = "2.01"
     with pytest.raises(ValueError, match="Signo"):
         prepare_arba_batch(record, expected)
+
+
+@pytest.mark.parametrize("mutation", ["extra", "length", "duplicate", "period", "sign"])
+def test_independent_arba_reader_checks_structure_even_with_valid_crc_and_filename_digest(mutation):
+    record, expected = demo_arba_batches()[1]
+    payload, manifest = prepare_arba_batch(record, expected)
+    assert inspect_fixture_zip(manifest["archivo"], payload) == {"filas": 2, "neto": "10.34"}
+    name = manifest["miembro"]
+    with ZipFile(BytesIO(payload)) as original:
+        first, second, end = original.read(name).split(b"\r\n")
+    if mutation == "length":
+        first = first[1:]
+    elif mutation == "duplicate":
+        second = first
+    elif mutation == "period":
+        first = first.replace(b"16/11/2026", b"16/12/2026")
+    elif mutation == "sign":
+        second = second.replace(b"-0000000002,00", b"00000000002,00")
+    packed = BytesIO()
+    with ZipFile(packed, "w") as changed:
+        changed.writestr(name, b"\r\n".join((first, second, end)))
+        if mutation == "extra":
+            changed.writestr("OTRO.TXT", b"demo")
+    data = packed.getvalue()
+    filename = name[:-4] + "_" + md5(data, usedforsecurity=False).hexdigest() + ".ZIP"
+    with pytest.raises(ValueError):
+        inspect_fixture_zip(filename, data)

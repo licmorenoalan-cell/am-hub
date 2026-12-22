@@ -40,3 +40,17 @@ no usar endpoints internos, reintentar credenciales o pasar desafíos.
 ## Señales del preflight IVA
 
 El timer de referencia sigue deshabilitado. El comando de preflight emite JSON sin identidades ni DSN: `codigo`, `estado` y `requiere_revision`. `disabled` y `scheduled` son esperas normales. `reader_missing` significa que tarjeta y fecha concilian pero aún no hay lector autorizado; no acredita presentación, VEP ni borrador. Un permiso vencido, tarjeta no elegible, inventario no verificable o configuración inválida requieren revisión interna. El JSON se puede recoger del journal del servicio cuando se instale; no se habilitaron alertas ni destinos externos.
+
+## Lectura real y próximo paso mínimo por canal
+
+El correo histórico de referencia era visible en Zoho web: se cotejó tabla, enlace con fecha e indicadores de adjuntos, no bytes de la API. El último acceso visible a Portal IVA quedó en pantalla de acceso/401; no se reutilizan cookies ni se repiten credenciales. Para el siguiente ensayo, sin modificar producción:
+
+- **IVA:** sesión autorizada en Portal IVA para una DDJJ ya presentada; cotejar titular/período, acuse y resultado sin crear otra.
+- **ARBA local:** sesión de lectura para un anticipo ya presentado y un lote ya procesado; conservar ZIP y resultado de carga inequívoco por separado.
+- **Convenio:** SIFERE Consultas para la DDJJ y el estado por jurisdicción; para aceptación del XML, archivo original y resultado de carga del mismo anticipo.
+- **AGIP local:** e-SICOL con miBA en el titular autorizado; extraer solo el diseño visible de deducciones y cotejar un ejemplo aceptado ya existente, sin guardar ni importar.
+- **Monotributo / Autónomos:** CCMA del período exacto con saldo o imputación; consultas separadas de estado y número de VEP. Para Monotributo, conciliar los tres componentes.
+- **Anticipos:** Cuentas Tributarias del titular con número de anticipo, período, saldo y pagos imputados; no usar el saldo anual como sustituto.
+- **Zoho API:** terminar una vez la lectura de metadatos con `ZohoMail.accounts.READ`; que abra web no lo acredita. La verificación automatizada de adjuntos de un único borrador sintético requiere los permisos adicionales documentados en [Zoho drafts](zoho_drafts.md), con aprobación puntual y nunca enviar.
+
+Para operación sin guardar contraseñas: si el organismo ofrece una API de negocio aplicable, usar el mecanismo documentado (por ejemplo, [WSAA](https://www.arca.gob.ar/ws/documentacion/wsaa.asp) exige certificado y autorización del servicio específico) y un almacén de secretos del host privado; emitir credenciales independientes y revocables por entorno. El certificado no habilita por sí solo Portal IVA, CCMA o Cuentas Tributarias. Si solo hay portal, usar navegador dedicado con inicio y MFA manuales; detener el worker al vencer la sesión. Como contingencia, importar exportaciones oficiales desde carpeta privada vinculada a una obligación aprobada. Zoho desatendido necesita OAuth en un backend privado con callback HTTPS registrado y token en su almacén seguro; no copiar cookies del navegador ni secretos a Git/CI.
