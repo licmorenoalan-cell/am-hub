@@ -1,0 +1,92 @@
+"""Private IVA queue for a reviewed, already filed obligation."""
+from contextlib import closing
+from dataclasses import asdict
+from datetime import datetime, date
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import sqlite3
+from zoneinfo import ZoneInfo
+
+from am_hub_fiscal_draft_pipeline import obligation_id, run, source_documents
+from am_hub_payment_notice import MAX_BYTES
+
+ART = ZoneInfo("America/Argentina/Buenos_Aires")
+
+
+class Queue:
+    def __init__(self, directory):
+        self.root = Path(directory)
+        if (not self.root.is_absolute() or self.root.resolve() != self.root
+                or not self.root.is_dir() or self.root.stat().st_mode & 0o077):
+            raise ValueError("Directorio privado requerido.")
+        self.path = self.root / "dispatch.sqlite3"
+        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        os.close(fd)
+        if not self.path.is_file() or self.path.stat().st_mode & 0o077:
+            raise ValueError("Diario no privado.")
+        with closing(sqlite3.connect(self.path)) as c, c:
+            c.execute("CREATE TABLE IF NOT EXISTS job(id TEXT PRIMARY KEY, binding TEXT, at TEXT, state TEXT)")
+            c.execute("CREATE TABLE IF NOT EXISTS artifact(job TEXT, kind TEXT, data BLOB, PRIMARY KEY(job,kind))")
+
+    @staticmethod
+    def _binding(scope, proof, fields):
+        return sha256(json.dumps([asdict(scope),asdict(proof),fields],default=str,sort_keys=True).encode()).hexdigest()
+
+    @staticmethod
+    def _id(scope):
+        return obligation_id(scope)
+
+    def stage(self, scope, proof, fields, documents, at):
+        if at.utcoffset() is None or scope != proof.scope or not proof.accepted:
+            raise ValueError("Falta alcance, horario con zona o revisión del expediente.")
+        required = source_documents(scope)
+        if (not required <= set(documents) <= required | {"vep"}
+                or any(not isinstance(v,bytes) or not v.startswith(b"%PDF-") or len(v)>MAX_BYTES
+                       for v in documents.values())
+                or tuple(sorted((k,sha256(v).hexdigest()) for k,v in documents.items())) != proof.reviewed_hashes):
+            raise ValueError("Documentación distinta de la revisión.")
+        ident=self._id(scope)
+        pin=self._binding(scope,proof,fields)
+        scheduled=at.astimezone(ART).isoformat()
+        with closing(sqlite3.connect(self.path)) as c, c:
+            c.execute("BEGIN IMMEDIATE")
+            old=c.execute("SELECT binding,at FROM job WHERE id=?", (ident,)).fetchone()
+            if old and old != (pin,scheduled):
+                raise ValueError("El expediente ya existe con una revisión u horario distintos.")
+            if not old:
+                c.execute("INSERT INTO job VALUES (?,?,?,'scheduled')", (ident,pin,scheduled))
+                c.executemany("INSERT INTO artifact VALUES (?,?,?)",
+                              ((ident,k,v) for k,v in documents.items()))
+        return ident
+
+    def tick(self, scope, proof, fields, mailbox, now, *, approved=None, existing_id=None,
+             absence_reviewed=False):
+        # The caller must obtain a current approval for this exact obligation
+        # and permission to create a draft separately from fiscal review.
+        if now.utcoffset() is None:
+            raise ValueError("Reloj sin zona.")
+        pin=self._binding(scope,proof,fields)
+        if not approved or approved != pin:
+            return "Bloqueado: falta autorización vigente para esta revisión"
+        ident=self._id(scope)
+        with closing(sqlite3.connect(self.path)) as c:
+            row=c.execute("SELECT binding,at,state FROM job WHERE id=?", (ident,)).fetchone()
+            if not row or row[0]!=pin:
+                return "Bloqueado: expediente no programado o fuera de alcance"
+            if now.astimezone(ART) < datetime.fromisoformat(row[1]):
+                return "Programado"
+            documents=dict(c.execute("SELECT kind,data FROM artifact WHERE job=?", (ident,)))
+        # Draft journal claims atomically across concurrent ticks and restarts.
+        try:
+            status=run(self.root/"fiscal-draft-journal.sqlite3",scope,proof,fields,documents,mailbox,
+                       now.astimezone(ART).date(),existing_id=existing_id,
+                       absence_reviewed=absence_reviewed,allow_submit=absence_reviewed)
+        except ValueError:
+            status="Revisión humana: expediente o vigencia no verificables"
+        with closing(sqlite3.connect(self.path)) as c, c:
+            c.execute("UPDATE job SET state=? WHERE id=? AND (state!='verified' OR ?='verified')",
+                      ("verified" if status.startswith("Borrador verificado") else "review",ident,
+                       "verified" if status.startswith("Borrador verificado") else "review"))
+        return status

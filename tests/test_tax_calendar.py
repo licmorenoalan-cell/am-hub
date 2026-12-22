@@ -20,14 +20,50 @@ class FiscalCalendarTests(unittest.TestCase):
             self.assertEqual(result['fecha'], f'2027-01-{day}')
             self.assertEqual(result['contexto']['periodo'], '2026-12')
 
-    def test_unknown_next_calendar_never_reuses_day(self):
+    def test_transition_from_december_2026_to_january_2027(self):
         previous = task(period='2026-12')
         previous['fecha_limite'] = '2027-01-20'
         result = construir_siguiente_ocurrencia(previous, 'tester')
-        self.assertEqual(result['fecha_limite'], '')
+        self.assertEqual(result['fecha_limite'], '2027-02-18')
         self.assertEqual(metadata(result)['periodo'], '2027-01')
-        self.assertIn('Vencimiento fiscal pendiente', result['comentarios'])
         self.assertEqual(result['recurrente'], 'Sí')
+
+    def test_cm03_2027_annex_all_48_groups_and_no_unpublished_period(self):
+        # Transcribed in period order from RG CA 14/2026, annex page 3.
+        expected = (
+            '2027-02-15 2027-02-16 2027-02-17 2027-02-18',
+            '2027-03-15 2027-03-16 2027-03-17 2027-03-18',
+            '2027-04-15 2027-04-16 2027-04-19 2027-04-20',
+            '2027-05-14 2027-05-17 2027-05-18 2027-05-19',
+            '2027-06-15 2027-06-16 2027-06-17 2027-06-18',
+            '2027-07-15 2027-07-16 2027-07-19 2027-07-20',
+            '2027-08-17 2027-08-18 2027-08-19 2027-08-20',
+            '2027-09-15 2027-09-16 2027-09-17 2027-09-20',
+            '2027-10-15 2027-10-18 2027-10-19 2027-10-20',
+            '2027-11-16 2027-11-17 2027-11-18 2027-11-19',
+            '2027-12-15 2027-12-16 2027-12-17 2027-12-20',
+            '2028-01-18 2028-01-19 2028-01-20 2028-01-21',
+        )
+        for month, line in enumerate(expected, 1):
+            for digits, due in zip(((0, 1, 2), (3, 4, 5), (6, 7), (8, 9)), line.split()):
+                for digit in digits:
+                    self.assertEqual(resolve(task(digit, f'2027-{month:02d}'))['fecha'], due)
+        rows = [r for r in load_calendar() if r['obligacion'] == 'CM03' and r['periodo'].startswith('2027-')]
+        self.assertEqual(len(rows), 48)
+        self.assertTrue(all(r['norma'].startswith('RG CA 14/2026') for r in rows))
+        result = construir_siguiente_ocurrencia(task(period='2027-12'), 'tester')
+        self.assertEqual(result['fecha_limite'], '')
+        self.assertEqual(metadata(result)['periodo'], '2028-01')
+        self.assertIn('Vencimiento fiscal pendiente', result['comentarios'])
+
+    def test_iva_2026_november_corrected_once_for_8_and_9(self):
+        for digit in (8, 9):
+            row = {'tarea': 'IVA', 'id_externo': encode_metadata(dict(
+                impuesto='IVA', obligacion='MENSUAL', jurisdiccion='NACIONAL', periodo='2026-11',
+                terminacion=digit))}
+            result = resolve(row)
+            self.assertEqual(result['fecha'], '2026-12-23')
+            self.assertIn('5934', result['contexto']['fuente'])
 
     def test_untrusted_or_duplicate_calendar_is_blocked(self):
         rows = load_calendar()
@@ -190,7 +226,7 @@ class FiscalCalendarTests(unittest.TestCase):
         data=apply_resolution(legacy,resolve(legacy),preserve_legacy_date=True)
         self.assertIn('Datos fiscales por revisar',pending_label(data))
         self.assertIn('fecha previa sin verificar: 2026-11-25',pending_label(data))
-        future=task(period='2027-01');future['recurrente']='Sí'
+        future=task(period='2028-01');future['recurrente']='Sí'
         calendar=apply_resolution(future,resolve(future))
         self.assertIn('Calendario fiscal pendiente',pending_label(calendar))
         self.assertNotIn('2026-12-18',pending_label(calendar))
@@ -217,7 +253,7 @@ class FiscalCalendarTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()) as output:
                 result=announce_release('app.py')
         self.assertEqual(result['revision'],'a'*40)
-        self.assertEqual(result['calendar_entries'],78)
+        self.assertEqual(result['calendar_entries'],126)
         self.assertEqual(len(result['fingerprint']),64)
         self.assertNotIn('DATABASE',output.getvalue())
         announce_release.cache_clear()

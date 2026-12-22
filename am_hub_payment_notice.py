@@ -178,8 +178,33 @@ def notice_opening(items):
         names=', '.join(labels[:-1])+conjunction+labels[-1]
     return 'Adjuntamos la documentación de '+names+' del periodo de referencia.'
 
+NOTICE_COLUMNS = ("Impuesto", "Importe", "N.º de VEP", "Vencimiento", "Calendario")
+
+
+def _notice_row(item):
+    label = tax_label(item["impuesto"])
+    if not is_payable(item):
+        total = "Sin saldo" if item["resultado"] == "Sin saldo" else "Saldo a favor: $ " + item["monto"]
+        return (label, total, "—", "—", "—"), None
+    number = item.get("numero_vep", "")
+    if not re.fullmatch(r"[0-9]{1,20}", number) or not number.strip("0"):
+        raise ValueError("Falta el número de VEP verificado para el aviso.")
+    due = item["vencimiento"]
+    if item.get("vencimiento_fiscal") and item.get("expiracion_vep"):
+        due = f"Vencimiento fiscal: {item['vencimiento_fiscal']} · Expiración del VEP: {item['expiracion_vep']}"
+    url, _ = calendar_outputs(item)
+    return (label, "$ " + item["monto"], number, due, "Agendar vencimiento"), url
+
+
 def body(fields):
     items=notice_items(fields)
+    if fields.get("formato_aviso") == "tabla_vep":
+        rows = [" | ".join(NOTICE_COLUMNS)]
+        for item in items:
+            cells, url = _notice_row(item)
+            rows.append(" | ".join(cells) + (f": {url}" if url else ""))
+        return ("Buenos días!\n\n" + notice_opening(items) + "\n\n" + "\n".join(rows)
+                + "\n\nCualquier duda, quedamos a disposición\n\nSaludos!")
     sections=[]
     for item in items:
         if item.get('resultado')=='Sin saldo':
@@ -190,12 +215,26 @@ def body(fields):
             continue
         url,_=calendar_outputs(item)
         sections.append(f"{tax_label(item['impuesto'])}\n- Saldo a pagar: $ {item['monto']}\n- Vencimiento: {item['vencimiento']} (Agendar vencimiento: {url})")
+        if item.get('vencimiento_fiscal') and item.get('expiracion_vep'):
+            sections[-1] += f"\n- Vencimiento fiscal: {item['vencimiento_fiscal']}\n- Expiración del VEP: {item['expiracion_vep']}"
     return ('Buenos días!\n\n'+notice_opening(items)+'\n\n'+'\n\n'.join(sections)+
             '\n\nCualquier duda, quedamos a disposición\n\nSaludos!')
 
 def body_html(fields):
     items=notice_items(fields)
     parts=['<p>Buenos días!</p>','<p>'+html.escape(notice_opening(items))+'</p>']
+    if fields.get("formato_aviso") == "tabla_vep":
+        parts.append('<table style="border-collapse:collapse" border="1" cellpadding="6"><thead><tr>'
+                     + ''.join(f'<th scope="col">{html.escape(h)}</th>' for h in NOTICE_COLUMNS)
+                     + '</tr></thead><tbody>')
+        for item in items:
+            cells, url = _notice_row(item)
+            escaped = [html.escape(cell) for cell in cells]
+            if url:
+                escaped[-1] = f'<a href="{html.escape(url, quote=True)}">{escaped[-1]}</a>'
+            parts.append('<tr>' + ''.join(f'<td>{cell}</td>' for cell in escaped) + '</tr>')
+        parts.append('</tbody></table>')
+        return ''.join(parts)+ '<p>Cualquier duda, quedamos a disposición</p><p>Saludos!</p>'
     for item in items:
         if item.get('resultado')=='Sin saldo':
             parts.append('<p><strong>'+html.escape(tax_label(item['impuesto']))+'</strong><br>Sin importe a pagar</p>')
@@ -208,7 +247,11 @@ def body_html(fields):
         parts.append('<p><strong>'+html.escape(tax_label(item['impuesto']))+'</strong><br>'+
                      '- Saldo a pagar: $ '+html.escape(item['monto'])+'<br>'+
                      '- Vencimiento: '+html.escape(item['vencimiento'])+
-                     ' (<a href="'+html.escape(url,quote=True)+'">Agendar vencimiento</a>)</p>')
+                     ' (<a href="'+html.escape(url,quote=True)+'">Agendar vencimiento</a>)')
+        if item.get('vencimiento_fiscal') and item.get('expiracion_vep'):
+            parts[-1] += ('<br>- Vencimiento fiscal: '+html.escape(item['vencimiento_fiscal'])+
+                          '<br>- Expiración del VEP: '+html.escape(item['expiracion_vep']))
+        parts[-1] += '</p>'
     parts+=['<p>Cualquier duda, quedamos a disposición</p>','<p>Saludos!</p>']
     return ''.join(parts)
 
@@ -222,8 +265,13 @@ def calendar_outputs(fields):
     url='https://calendar.google.com/calendar/render?'+urlencode(dict(action='TEMPLATE',text=title,dates=f'{day:%Y%m%d}/{end:%Y%m%d}',details=details))
     def escape(s): return s.replace('\\','\\\\').replace('\n','\\n').replace(';','\\;').replace(',','\\,')
     uid=hashlib.sha256((title+str(day)).encode()).hexdigest()+'@am-hub'
+    stamp = fields.get("marca_calendario")
+    if stamp is None:
+        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    elif not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", stamp):
+        raise ValueError("Marca de calendario inválida.")
     lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//AM Hub//Aviso de pago//ES','BEGIN:VEVENT',
-           'UID:'+uid,'DTSTAMP:'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ'),
+           'UID:'+uid,'DTSTAMP:'+stamp,
            f'DTSTART;VALUE=DATE:{day:%Y%m%d}',f'DTEND;VALUE=DATE:{end:%Y%m%d}',
            'SUMMARY:'+escape(title),'DESCRIPTION:'+escape(details),
            'BEGIN:VALARM','ACTION:DISPLAY','TRIGGER:-P1D',

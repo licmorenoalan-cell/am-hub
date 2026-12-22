@@ -205,6 +205,59 @@ def main():
                     def week_for(page, day):
                         lo, hi = next((lo, hi) for lo, hi in weeks_in_month(day.replace(day=1)) if lo <= day <= hi)
                         week(page, f"{lo:%d/%m} al {hi:%d/%m}")
+                    if "--fiscal-pilot" in sys.argv:
+                        admin = sign_in("editorial-admin", 1440)
+                        goto(admin, "Liquidaciones")
+                        admin.get_by_text("Piloto fiscal · simulación", exact=True).click()
+                        expect(admin.get_by_text(re.compile("12 obligaciones únicas"))).to_be_visible()
+                        admin.get_by_text("Ver cobertura de tarjetas recurrentes (prueba)", exact=True).click()
+                        expect(admin.get_by_text(re.compile("El diario y el disparo por horario se prueban fuera del portal"))).to_be_visible()
+                        combo = admin.get_by_role("combobox", name=re.compile("Obligación para revisión interna"))
+                        combo.click()
+                        combo.fill("Titular-A")
+                        admin.get_by_role("option", name=re.compile("Titular-A")).click()
+                        admin.get_by_text("Simular revisión de esta obligación", exact=True).click()
+                        expect(admin.get_by_text("Borrador interno de prueba", exact=True)).to_be_visible()
+                        with admin.expect_download() as pending:
+                            action(admin, "Descargar resultados y auditoría de prueba")
+                        import json
+                        report = json.loads(Path(pending.value.path()).read_text())
+                        assert report["escrituras"] == 0
+                        assert sum(r["revision_simulada"] for r in report["auditoria"]) == 1
+                        assert any(r["estado"] == "VEP en tránsito" for r in report["obligaciones"])
+                        assert all(r["version"] for r in report["auditoria"])
+                        admin.get_by_text("Ensayar Monotributo diciembre 2026", exact=True).click()
+                        expect(admin.get_by_text("Contraste ficticio de CCMA", exact=False)).to_be_visible()
+                        with admin.expect_download() as mono_pending:
+                            action(admin, "Descargar resultados y auditoría de prueba")
+                        mono = json.loads(Path(mono_pending.value.path()).read_text())
+                        states = {r["estado"] for r in mono["obligaciones"]}
+                        assert {"Pago acreditado", "Débito en curso", "VEP oficial reutilizable", "VEP vencido",
+                                "Sin saldo", "Bloqueado", "Evidencia incompleta"} <= states
+                        assert mono["escrituras"] == 0
+                        admin.get_by_text("Ensayar DDJJ de IVA e Ingresos Brutos", exact=True).click()
+                        expect(admin.get_by_text("Ensayo de presentaciones:", exact=False)).to_be_visible()
+                        expect(admin.get_by_text("Revisión humana requerida:", exact=False)).to_be_visible()
+                        with admin.expect_download() as ddjj_pending:
+                            action(admin, "Descargar auditoría DDJJ de prueba")
+                        ddjj = json.loads(Path(ddjj_pending.value.path()).read_text())
+                        assert len(ddjj["obligaciones"]) == 12 and ddjj["escrituras"] == 0
+                        assert not any(ddjj["efectos_externos"].values())
+                        assert sum(r["preparacion"]["presentacion"].startswith("DDJJ presentada")
+                                   for r in ddjj["obligaciones"]) == 5
+                        assert sum(r["preparacion"]["pago"] == "Por verificar" for r in ddjj["obligaciones"]) == 4
+                        assert any(r["preparacion"]["presentacion"] == "Presentación no acreditada" and
+                                   r["preparacion"]["pago"] == "No evaluado" for r in ddjj["obligaciones"])
+                        assert any(r["preparacion"]["pago"] == "Pago verificado (prueba)" and
+                                   not r["preparacion"]["revision_humana"] for r in ddjj["obligaciones"])
+                        admin.get_by_text("Ensayar entrega de IVA a borrador", exact=True).click()
+                        expect(admin.get_by_text("Buzón local ficticio.", exact=False)).to_be_visible()
+                        expect(admin.get_by_text("Borrador verificado · no enviado", exact=False).first).to_be_visible()
+                        client = sign_in("editorial-a", 390)
+                        expect(client.get_by_text("Piloto fiscal · simulación", exact=True)).to_have_count(0)
+                        browser.close()
+                        print("OK: Liquidaciones → Piloto fiscal, borrador y auditoría descargable; cliente sin piloto.")
+                        return
                     if "--reschedule" in sys.argv:
                         for width in (1440, 390):
                             admin = sign_in("alan", width)

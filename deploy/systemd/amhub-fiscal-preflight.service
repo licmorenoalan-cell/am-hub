@@ -1,0 +1,20 @@
+[Unit]
+Description=AM Hub fiscal preflight (read-only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=amhub-fiscal
+Group=amhub-fiscal
+WorkingDirectory=/opt/am-hub-worker
+Environment=AMHUB_FISCAL_READ_PREFLIGHT=0
+EnvironmentFile=-/etc/am-hub-worker/preflight.env
+ExecStart=/opt/am-hub-worker/.venv/bin/python -m am_hub_fiscal_scheduler --scope /etc/am-hub-worker/iva-scope.json
+TimeoutStartSec=60
+Restart=no
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

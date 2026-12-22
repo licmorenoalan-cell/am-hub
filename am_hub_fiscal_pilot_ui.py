@@ -1,0 +1,119 @@
+"""Administrator-only report using built-in synthetic cases."""
+import json
+
+from am_hub_fiscal_pilot import DEMO_DAY, demo_cases, dry_run
+
+LABEL = "Piloto fiscal · simulación"
+
+
+def render(st):
+    if st.session_state.get("role") != "admin_general":
+        st.error("Piloto reservado a administración general.")
+        return
+    st.subheader(LABEL)
+    st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
+    if st.button("Ensayar pausa y reanudación del navegador"):
+        from os import getenv
+        from am_hub_fiscal_browser_worker import fixture_smoke
+        st.caption("Portal local, perfiles ficticios y diario privado temporal. No pide credenciales.")
+        try:
+            st.json(fixture_smoke(getenv("AMHUB_FIXTURE_CHROME")))
+        except Exception:
+            st.warning("Ensayo no disponible: verificá que Playwright y Chromium estén instalados en el entorno de prueba.")
+        return
+    if st.checkbox("Ensayar entrega de IVA a borrador"):
+        from am_hub_fiscal_draft_pipeline import sandbox_preview
+        from am_hub_payment_notice import body_html
+        st.caption("Buzón local ficticio. Verifica acuse, adjuntos y segunda corrida; no usa Zoho ni ARCA.")
+        result = st.selectbox("Resultado fiscal de prueba", ["Sin saldo", "Saldo a favor", "A pagar"])
+        sample = sandbox_preview(result)
+        if sample["aviso"]:
+            st.markdown(body_html(sample["aviso"]), unsafe_allow_html=True)
+        st.json(sample)
+        return
+    if st.checkbox("Ensayar DDJJ de IVA e Ingresos Brutos"):
+        from am_hub_fiscal_filing_acceptance import preview
+        report = preview(DEMO_DAY)
+        st.caption("Ensayo de presentaciones: el acuse aceptado, el VEP y el pago son evidencias distintas.")
+        pending = sum(bool(r["preparacion"]["revision_humana"]) for r in report["obligaciones"])
+        if pending:
+            st.warning(f"Revisión humana requerida: {pending} casos. Ningún trámite ni aviso se ejecuta desde esta pantalla.")
+        st.dataframe([{"Caso": r["holder"], "Jurisdicción": r["jurisdiction"], "Período": r["period"],
+                       "Secuencia": r["preparacion"]["secuencia_consultada"],
+                       "Presentación": r["preparacion"]["presentacion"], "Pago": r["preparacion"]["pago"],
+                       "Próximo paso": r["preparacion"]["revision_humana"] or "Sin acción en el ensayo"}
+                      for r in report["obligaciones"]], hide_index=True)
+        st.download_button("Descargar auditoría DDJJ de prueba",
+                           json.dumps(report, ensure_ascii=False, default=str, indent=2),
+                           file_name="piloto-fiscal-ddjj.json", mime="application/json")
+        return
+    if st.checkbox("Verificar aceptación de lote ARBA (prueba)"):
+        from am_hub_fiscal_arba_batch import demo_arba_batches
+        from am_hub_fiscal_import_review import LAYOUTS, LotReceiptFixture, ReceiptFixture, review
+        case = st.selectbox("Evidencia de prueba", ["Solo archivo", "Lote aceptado", "Solo acuse DDJJ",
+                                                    "Lote con rechazo"])
+        record, expected = demo_arba_batches()[1]
+        route = "arba_percepciones"
+        expected = dict(expected, declaracion_fixture=dict(secuencia=0, saldo="0.00", credito="2.50"))
+        _, manifest, _ = review(route, record, expected)
+        context = manifest["contexto"]
+        target = dict(context, modo="SOLO_FIXTURES", pantalla=LAYOUTS[route][1],
+                      sha256=manifest["sha256"], archivo=manifest["archivo"])
+        lot = LotReceiptFixture(context, "P", manifest["archivo"], manifest["sha256"], "aceptado",
+                                "DEMO-LOTE-UI", 2, "10.34", int(case == "Lote con rechazo"))
+        ddjj = ReceiptFixture(context, "R-606M", 0, "DEMO-ACUSE-UI", True, "0.00", "2.50")
+        _, _, result = review(route, record, expected, destination=target,
+                              receipts=(ddjj,) if case == "Solo acuse DDJJ" else (),
+                              lot_receipts=(lot,) if case.startswith("Lote ") else ())
+        st.json(result)
+        return
+    if st.checkbox("Comparar cobertura fiscal por obligación"):
+        from am_hub_fiscal_route_acceptance import preview
+        from am_hub_fiscal_route_delivery import SCENARIOS, preview_delivery
+        st.caption("Tarjetas ficticias y evidencia simulada. Un resultado favorable no acredita acceso ni operaciones reales.")
+        st.dataframe(preview(), hide_index=True)
+        scenario = st.selectbox("Ensayar entrega en las siete rutas", SCENARIOS)
+        st.dataframe(preview_delivery(scenario)["rutas"], hide_index=True)
+        return
+    if st.checkbox("Ver cobertura de tarjetas recurrentes (prueba)"):
+        from am_hub_fiscal_card_schedule import demo_config, plan
+        config = demo_config()
+        planned, blocked = plan(config["client_id"], config["profile_id"], config["card_ids"],
+                                config["clients"], config["profiles"], config["cards"], _fixture=True)
+        st.caption("No activa automatizaciones. El diario y el disparo por horario se prueban fuera del portal.")
+        st.dataframe([{"Tarjeta": row["card"], "Impuesto": row["key"].tax, "Período": row["key"].period,
+                       "Jurisdicción": row["key"].jurisdiction, "Fecha del catálogo": row["due"].isoformat(),
+                       "Ruta prevista": row["channel"]} for row in planned], hide_index=True)
+        for reason in sorted(set(blocked.values())):
+            st.warning(reason)
+    if st.checkbox("Ensayar Monotributo diciembre 2026"):
+        from am_hub_fiscal_mono_acceptance import cases
+        inventory = cases()
+        st.caption("Contraste ficticio de CCMA, pago y VEP por separado. Las excepciones quedan para revisión interna.")
+    else:
+        inventory = demo_cases()
+    rows = dry_run(inventory, DEMO_DAY)["obligaciones"]
+    cols = {
+        "holder": "Titular ficticio", "tax": "Impuesto", "jurisdiction": "Jurisdicción",
+        "period": "Período", "vencimiento_legal": "Vencimiento simulado",
+        "expiracion_volante": "Expiración simulada del VEP", "importe": "Saldo de prueba",
+        "estado": "Resultado", "causa": "Motivo",
+    }
+    st.caption(f"Corte fijo de prueba: {DEMO_DAY:%d/%m/%Y} · {len(rows)} obligaciones únicas")
+    st.dataframe([{label: str(r.get(k) if r.get(k) is not None else "—") for k, label in cols.items()}
+                  for r in rows], hide_index=True)
+    options = {r["id"]: f"{r['holder']} · {r['tax']} · {r['jurisdiction']} · {r['period']}"
+               for r in rows if r["estado"] in ("Revisión interna", "VEP oficial reutilizable")}
+    choice = st.selectbox("Obligación para revisión interna", options, index=None, format_func=options.get)
+    version = next((r["version"] for r in rows if r["id"] == choice), None)
+    reviewed = bool(choice and st.checkbox("Simular revisión de esta obligación",
+                                           key=f"fiscal_pilot_review_{choice}_{version}"))
+    report = dry_run(inventory, DEMO_DAY, reviewed=((choice, version),) if reviewed else ())
+    if reviewed:
+        draft = next(r["borrador"] for r in report["obligaciones"] if r["id"] == choice)
+        st.markdown("**Borrador interno de prueba**")
+        st.text(draft["asunto"])
+        st.text(draft["texto"])
+    st.download_button("Descargar resultados y auditoría de prueba",
+                       json.dumps(report, ensure_ascii=False, default=str, indent=2),
+                       file_name="piloto-fiscal-dry-run.json", mime="application/json")

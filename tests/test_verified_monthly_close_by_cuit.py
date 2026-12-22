@@ -37,7 +37,7 @@ class VerifiedMonthlyCloseByCuitTests(unittest.TestCase):
     def test_monthly_deadlines_follow_profile_cuit_and_regime(self):
         cases = (
             ('IVA', 3, 'Convenio Multilateral', '', '2026-11-19', '2026-12-21', 'NACIONAL'),
-            ('IVA', 8, 'AGIP régimen general', 'CABA', '2026-11-25', '2026-12-24', 'NACIONAL'),
+            ('IVA', 8, 'AGIP régimen general', 'CABA', '2026-11-25', '2026-12-23', 'NACIONAL'),
             ('Ingresos Brutos', 3, 'Convenio Multilateral', '', '2026-11-18', '2026-12-16', 'COMARB'),
             ('Ingresos Brutos', 8, 'Convenio Multilateral', '', '2026-11-20', '2026-12-18', 'COMARB'),
             ('Ingresos Brutos', 3, 'AGIP régimen general', 'CABA', '2026-11-12', '2026-12-14', 'CABA'),
