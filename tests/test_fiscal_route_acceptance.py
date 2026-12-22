@@ -48,4 +48,6 @@ render(st)
 """).run()
     next(box for box in app.checkbox if box.label == "Comparar cobertura fiscal por obligación").check().run()
     assert not app.exception and len(app.dataframe[0].value) == len(CONTRACTS) == 7
+    app.selectbox[0].select("A pagar").run()
+    assert not app.exception and app.dataframe[1].value["borradores"].sum() == 7
     assert {(row["impuesto"], row["jurisdiccion"]) for row in preview()} == set(CONTRACTS)

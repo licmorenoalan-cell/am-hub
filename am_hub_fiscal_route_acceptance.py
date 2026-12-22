@@ -71,7 +71,8 @@ def examine(candidate, day, *, grants=(), proofs=(), receipts=(), sequence=0):
         raise SuspendedInput("Una DDJJ no acredita una cuota ni un anticipo.")
     result = decision(candidate, day)
     return dict(fuente=contract.source, archivo=contract.artifact, detalle=contract.limitations, acuse=report,
-                resultado=result["estado"], motivo=result["causa"], borrador="No generado",
+                resultado=result["estado"], motivo=result["causa"], referencia_vep=result["referencia_vep"],
+                borrador="No generado",
                 operaciones_externas=0)
 
 

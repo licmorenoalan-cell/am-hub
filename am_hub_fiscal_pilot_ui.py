@@ -60,8 +60,11 @@ def render(st):
         return
     if st.checkbox("Comparar cobertura fiscal por obligación"):
         from am_hub_fiscal_route_acceptance import preview
+        from am_hub_fiscal_route_delivery import SCENARIOS, preview_delivery
         st.caption("Tarjetas ficticias y evidencia simulada. Un resultado favorable no acredita acceso ni operaciones reales.")
         st.dataframe(preview(), hide_index=True)
+        scenario = st.selectbox("Ensayar entrega en las siete rutas", SCENARIOS)
+        st.dataframe(preview_delivery(scenario)["rutas"], hide_index=True)
         return
     if st.checkbox("Ver cobertura de tarjetas recurrentes (prueba)"):
         from am_hub_fiscal_card_schedule import demo_config, plan

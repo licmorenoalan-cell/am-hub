@@ -9,7 +9,7 @@ from pathlib import Path
 import sqlite3
 from zoneinfo import ZoneInfo
 
-from am_hub_fiscal_draft_pipeline import run
+from am_hub_fiscal_draft_pipeline import obligation_id, run, source_documents
 from am_hub_payment_notice import MAX_BYTES
 
 ART = ZoneInfo("America/Argentina/Buenos_Aires")
@@ -36,12 +36,13 @@ class Queue:
 
     @staticmethod
     def _id(scope):
-        return sha256(json.dumps([scope.profile_id,scope.period,"IVA"]).encode()).hexdigest()
+        return obligation_id(scope)
 
     def stage(self, scope, proof, fields, documents, at):
         if at.utcoffset() is None or scope != proof.scope or not proof.accepted:
             raise ValueError("Falta alcance, horario con zona o revisión del expediente.")
-        if (not {"ddjj","acuse"} <= set(documents) <= {"ddjj","acuse","vep"}
+        required = source_documents(scope)
+        if (not required <= set(documents) <= required | {"vep"}
                 or any(not isinstance(v,bytes) or not v.startswith(b"%PDF-") or len(v)>MAX_BYTES
                        for v in documents.values())
                 or tuple(sorted((k,sha256(v).hexdigest()) for k,v in documents.items())) != proof.reviewed_hashes):

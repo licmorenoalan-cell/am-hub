@@ -22,6 +22,47 @@ class Scope:
     period: str
     account_id: str
     email: str
+    tax: str = "IVA"
+    jurisdiction: str = "NACIONAL"
+
+
+ROUTE_LABELS = {
+    ("IVA", "NACIONAL"): "IVA", ("IIBB", "BUENOS AIRES"): "Ingresos Brutos · ARBA Local",
+    ("IIBB", "COMARB"): "Ingresos Brutos · Convenio Multilateral CM03",
+    ("IIBB", "CABA"): "Ingresos Brutos · AGIP Local",
+    ("MONOTRIBUTO", "NACIONAL"): "Monotributo", ("AUTONOMOS", "NACIONAL"): "Autónomos",
+    ("GANANCIAS", "NACIONAL"): "Anticipo de Ganancias",
+}
+
+
+def source_documents(scope):
+    return {"ddjj", "acuse"} if scope.tax in ("IVA", "IIBB") else {"constancia"}
+
+
+def obligation_id(scope):
+    # Preserve prior IVA claims. Distinct tax/jurisdiction needs a different key.
+    parts = [scope.profile_id, scope.period, scope.tax]
+    if (scope.tax, scope.jurisdiction) != ("IVA", "NACIONAL"):
+        parts.append(scope.jurisdiction)
+    return sha256(json.dumps(parts).encode()).hexdigest()
+
+
+class FixtureMailbox:
+    """In-memory side effect only; cannot use credentials, HTTP or external storage."""
+    from types import SimpleNamespace
+    config = SimpleNamespace(account_id="1")
+
+    def __init__(self):
+        self.drafts = {}
+
+    def create_draft(self, fields, attachments):
+        identifier = str(len(self.drafts) + 1)
+        self.drafts[identifier] = (fields.copy(), tuple(attachments))
+        return {"message_id": identifier}
+
+    def verify_draft(self, message_id, fields, attachments):
+        if self.drafts.get(message_id) != (fields, tuple(attachments)):
+            raise ZohoDraftError("No coincide el borrador ficticio con su expediente.")
 
 
 @dataclass(frozen=True)
@@ -61,7 +102,7 @@ def notice_from_evidence(scope, proof, fields, documents, day):
     if not balance and (proof.vep_expires is not None or proof.vep_amount or proof.vep_number
                         or proof.unpaid_verified_on is not None):
         raise ValueError("El expediente sin importe a pagar no debe atribuirse un VEP.")
-    kinds = {"ddjj", "acuse"} | ({"vep"} if balance else set())
+    kinds = source_documents(scope) | ({"vep"} if balance else set())
     if set(documents) != kinds or any(not isinstance(v, bytes) or not v.startswith(b"%PDF-")
                                       or len(v) > MAX_BYTES for v in documents.values()):
         raise ValueError("Faltan PDFs requeridos o hay un archivo no admitido.")
@@ -71,7 +112,7 @@ def notice_from_evidence(scope, proof, fields, documents, day):
     # The calendar must not suggest a date later than either the legal due
     # date or the independently verified expiry of the payment instrument.
     notice = validate(dict(cliente=fields.get("cliente", ""), email=scope.email, periodo=scope.period,
-                           impuesto="IVA", resultado=result, monto=fields["monto"],
+                           impuesto=ROUTE_LABELS[(scope.tax, scope.jurisdiction)], resultado=result, monto=fields["monto"],
                            formato_aviso="tabla_vep", numero_vep=proof.vep_number,
                            vencimiento=(min(proof.due, proof.vep_expires) if balance else proof.due).strftime("%d/%m/%Y")))
     if balance and proof.due != proof.vep_expires:
@@ -85,6 +126,11 @@ def notice_from_evidence(scope, proof, fields, documents, day):
 def run(path, scope, proof, fields, documents, mailbox, day, *, existing_id=None,
         absence_reviewed=False, allow_submit=False):
     validate_cuit(scope.cuit)
+    route = scope.tax, scope.jurisdiction
+    if route not in ROUTE_LABELS or (route != ("IVA", "NACIONAL") and
+            (type(mailbox) is not FixtureMailbox or not scope.cuit.startswith("00")
+             or not scope.profile_id.startswith("DEMO-") or scope.email != "fixture@example.com")):
+        raise ValueError("Esta ruta de borrador solo está habilitada en simulación.")
     if not scope.profile_id or scope != proof.scope or mailbox.config.account_id != scope.account_id:
         raise ValueError("La evidencia o el buzón no corresponden al alcance.")
     if (not proof.accepted or not re.fullmatch(r"\d{8,16}", proof.transaction)
@@ -92,8 +138,8 @@ def run(path, scope, proof, fields, documents, mailbox, day, *, existing_id=None
                 r"\d{4}-(?:0[1-9]|1[0-2])", scope.period)):
         raise ValueError("Falta acuse conciliado o destinatario único aprobado.")
     fields, digests = notice_from_evidence(scope, proof, fields, documents, day)
-    pdfs = [(f"{k.upper()} IVA {scope.period}.pdf", documents[k]) for k in sorted(documents)]
-    key = sha256(json.dumps([scope.profile_id,scope.period,"IVA"]).encode()).hexdigest()
+    pdfs = [(f"{k.upper()} {ROUTE_LABELS[route]} {scope.period}.pdf", documents[k]) for k in sorted(documents)]
+    key = obligation_id(scope)
     version = sha256(json.dumps([scope.cuit,scope.account_id,fields,proof.transaction,digests,
                                  str(proof.vep_expires)],sort_keys=True).encode()).hexdigest()
     path = Path(path)

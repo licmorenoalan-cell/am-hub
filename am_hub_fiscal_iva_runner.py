@@ -54,6 +54,8 @@ def tick(queue: Queue, grant: Grant, load: Callable[[Grant], Snapshot], reader: 
     if now < scheduled:
         return "Programado"
     scope=grant.scope
+    if (scope.tax, scope.jurisdiction) != ("IVA", "NACIONAL"):
+        return "Bloqueado: esta ejecución solo admite IVA nacional"
     try:
         snapshot=load(grant)
         if fixture:
