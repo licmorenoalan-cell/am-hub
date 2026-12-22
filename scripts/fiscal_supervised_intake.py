@@ -27,8 +27,10 @@ def main():
             raise ValueError
         projection = json.loads(raw)
         fields = {"client","profile","cuit","card","period","route","reference","sequence",
-                  "clients","profiles","cards"}
-        if set(projection) != fields or not isinstance(projection["route"], list):
+                  "clients","profiles","cards","reviewed_agenda_revision"}
+        if (set(projection) != fields or not isinstance(projection["route"], list)
+                or not isinstance(projection["reviewed_agenda_revision"],str)
+                or len(projection["reviewed_agenda_revision"]) != 64):
             raise ValueError
         projection["route"] = tuple(projection["route"])
         case = select_case(**projection)
@@ -48,7 +50,7 @@ def main():
     except Exception:
         # Parsing failures may contain document data. Do not emit them.
         parser.exit(2,"Expediente no verificable; revisar localmente el alcance y los documentos.\n")
-    print(json.dumps(result,ensure_ascii=False))
+    print(json.dumps(dict(result,agenda_revision=case.agenda_revision),ensure_ascii=False))
 
 
 if __name__ == "__main__":

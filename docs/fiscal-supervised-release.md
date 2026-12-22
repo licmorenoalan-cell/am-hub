@@ -58,7 +58,13 @@ accepts a local directory mode 0700, with `alcance.json` and documents
 mode 0600, owned by the operator. Build the JSON from an already authorized
 minimal AM Hub projection; this CLI does not grant access or read AM Hub.
 The keys are `client, profile, cuit, card, period, route, reference,
-sequence, clients, profiles, cards`. The route is `[tax, jurisdiction]`
+sequence, clients, profiles, cards, reviewed_agenda_revision`.
+Copy the exact `agenda_revision` of the selected row after reviewing
+the due date and its source. The intake CLI resolves both again; if
+the chosen card, period, official date or source changes, it refuses
+the order before opening PDF or observation input. The fingerprint
+does not grant access or replace separately authorized portal scope.
+The route is `[tax, jurisdiction]`
 using the existing schedule catalog; use the exact transaction/reference
 and explicit sequence (`original`, `rectificativa N`, or `cuota`).
 The client is the exact existing account label; the fiscal profile and card
@@ -112,10 +118,11 @@ a due date or an overdue task is not a scheduled or executed job.
 The existing read-only scheduler still preflights IVA only, defaults
 to disabled, and never completes a portal/draft from this report.
 
-Archive validation: the requested local directory
-`Trabajos de Orfeo/AM - Liquidaciones` was not available at that path
-or found under the work folder. No real samples from another location
-were examined for these routes. Current validated inputs remain the
+Archive validation: reviewed names and paths in the corrected local
+`Documents/AM - Liquidaciones` folder. Four PDFs were present;
+none was clearly attributable to AGIP, CCMA or SCT anticipo by
+name or folder, so no unmatched PDFs were opened. No real sample
+could be confirmed there. Current validated inputs remain the
 official historical model and synthetic equivalents. Real acceptance
 requires an archived current AGIP receipt plus exact sequence, a
 CCMA extract with explicit CUIT/month and separately imputed movement

@@ -10,6 +10,7 @@ import re
 import stat
 
 from am_hub_fiscal_card_schedule import preview_existing_scope, plan
+from am_hub_fiscal_supervised_agenda import agenda_revision
 from am_hub_fiscal_iibb_local_check import arba, cm03
 from am_hub_fiscal_iva_local_check import compare
 from am_hub_fiscal_onboarding import validate_cuit
@@ -24,10 +25,11 @@ class Case:
     legal_due: date
     reference: str
     sequence: str
+    agenda_revision: str = ""
 
 
 def select_case(*, client, profile, cuit, card, period, route, reference, sequence,
-                clients, profiles, cards, calendar=None, fixture=False):
+                clients, profiles, cards, calendar=None, fixture=False, reviewed_agenda_revision=None):
     if (not isinstance(reference, str) or not re.fullmatch(r"[0-9]{7,24}", reference)
             or not isinstance(sequence, str) or not re.fullmatch(r"original|rectificativa [1-9][0-9]*|cuota",sequence)):
         raise ValueError("Referencia o secuencia no válida.")
@@ -45,7 +47,11 @@ def select_case(*, client, profile, cuit, card, period, route, reference, sequen
     if (observed != route or row["key"].period != period or
             (sequence == "cuota") != (route[0] not in {"IVA","IIBB"})):
         raise ValueError("Ruta, período o secuencia no corresponden a la tarjeta.")
-    return Case(card, validate_cuit(cuit), period, observed, row["due"], reference, sequence)
+    revision = agenda_revision(dict(card=card,tax=route[0],jurisdiction=route[1],period=period,
+                                    legal_due=row["due"].isoformat(),legal_source=row["source"]))
+    if reviewed_agenda_revision is not None and revision != reviewed_agenda_revision:
+        raise ValueError("La fecha o la fuente de la agenda cambiaron; revisar nuevamente.")
+    return Case(card, validate_cuit(cuit), period, observed, row["due"], reference, sequence, revision)
 
 
 def _texts(directory, name, *, layout):

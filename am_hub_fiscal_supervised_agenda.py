@@ -1,7 +1,15 @@
 """Plan selected fiscal cards from a private projection; no scheduler or portal I/O."""
 from datetime import datetime
+from hashlib import sha256
+import json
 
 from am_hub_fiscal_card_schedule import TZ, preview_existing_scope
+
+
+def agenda_revision(row):
+    """Fingerprint pins catalog date and source; not an authorization signature."""
+    keys = ("card","tax","jurisdiction","period","legal_due","legal_source")
+    return sha256(json.dumps([row[k] for k in keys],ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
 
 
 def review_agenda(projection, *, at, calendar=None, mapper=preview_existing_scope):
@@ -36,12 +44,14 @@ def review_agenda(projection, *, at, calendar=None, mapper=preview_existing_scop
         blocked += [{"card":key,"reason":reason} for key,reason in rejected.items()]
         for row in rows:
             due, key = row["due"],row["key"]
-            planned.append({"card":row["card"],"tax":key.tax,"jurisdiction":key.jurisdiction,"period":key.period,
+            item = {"card":row["card"],"tax":key.tax,"jurisdiction":key.jurisdiction,"period":key.period,
                             "legal_due":due.isoformat(),"legal_source":row["source"],"route":row["channel"],
                             "timing":"overdue" if due<day else ("due_today" if due==day else "upcoming"),
                             "planned_run":None,"execution":"not_scheduled","portal":"not_consulted",
                             "filing_receipt":"not_verified","vep":"not_verified","payment":"not_verified",
-                            "draft":"not_authorized"})
+                            "draft":"not_authorized"}
+            item["agenda_revision"] = agenda_revision(item)
+            planned.append(item)
     return {"mode":"review_only","as_of_art":day.isoformat(),
             "planned":sorted(planned,key=lambda r:(r["legal_due"],r["card"])),
             "blocked":sorted(blocked,key=lambda r:r["card"])}
