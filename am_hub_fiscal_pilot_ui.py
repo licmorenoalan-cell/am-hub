@@ -14,9 +14,13 @@ def render(st):
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
     if st.checkbox("Ensayar entrega de IVA a borrador"):
         from am_hub_fiscal_draft_pipeline import sandbox_preview
+        from am_hub_payment_notice import body_html
         st.caption("Buzón local ficticio. Verifica acuse, adjuntos y segunda corrida; no usa Zoho ni ARCA.")
         result = st.selectbox("Resultado fiscal de prueba", ["Sin saldo", "Saldo a favor", "A pagar"])
-        st.json(sandbox_preview(result))
+        sample = sandbox_preview(result)
+        if sample["aviso"]:
+            st.markdown(body_html(sample["aviso"]), unsafe_allow_html=True)
+        st.json(sample)
         return
     if st.checkbox("Ensayar DDJJ de IVA e Ingresos Brutos"):
         from am_hub_fiscal_filing_acceptance import preview

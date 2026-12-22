@@ -5,8 +5,8 @@ from hashlib import sha256
 import pytest
 
 from am_hub_fiscal_draft_pipeline import Scope, Evidence, notice_from_evidence, run
-from am_hub_payment_notice import body, body_html, calendar_outputs, notice_subject
-from am_hub_zoho_drafts import ZohoConfig, ZohoDraftClient
+from am_hub_payment_notice import body, body_html, calendar_attachments, calendar_outputs, notice_subject
+from am_hub_zoho_drafts import ZohoConfig, ZohoDraftClient, ZohoDraftError
 from test_zoho_drafts import Response, Session
 from am_hub_fiscal_dispatch import ART, Queue
 from datetime import datetime, timedelta
@@ -63,7 +63,7 @@ def setup(tmp_path):
         (k,sha256(v).hexdigest()) for k,v in documents.items())),True)
     fields=dict(email=scope.email,cliente="Prueba",resultado="Sin saldo",monto="0")
     config=ZohoConfig("fixture","fixture","fixture","123","demo@example.com")
-    normalized=dict(fields,periodo=scope.period,impuesto="IVA",vencimiento="21/12/2026")
+    normalized,_=notice_from_evidence(scope,proof,fields,documents,day)
     read=[
         Response({"access_token":"demo"}),
         Response({"data":[dict(folderType="Drafts",folderId="33")]}),
@@ -136,14 +136,15 @@ def test_payable_requires_fresh_unpaid_and_a_live_matching_vep(setup):
     args, config, day, _, _=setup
     db,scope,proof,fields,docs=args
     docs=dict(docs,vep=b"%PDF-ticket")
-    ready=replace(proof,balance="23,04",vep_amount="23,04",vep_expires=day+timedelta(days=1),
+    ready=replace(proof,balance="23,04",vep_amount="23,04",vep_number="999123456",vep_expires=day+timedelta(days=1),
+                  reviewed_at=datetime.combine(day,datetime.min.time(),ART),
                   unpaid_verified_on=day,reviewed_hashes=tuple(sorted(
                       (k,sha256(v).hexdigest()) for k,v in docs.items())))
     fields=dict(fields,monto="23,04",resultado="A pagar")
     s=Session([])
     box=ZohoDraftClient(config,s)
     for p in (replace(ready,vep_expires=day),replace(ready,unpaid_verified_on=None),
-              replace(ready,vep_amount="22,00"),replace(ready,due=day-timedelta(days=1))):
+              replace(ready,vep_amount="22,00"),replace(ready,vep_number=""),replace(ready,due=day-timedelta(days=1))):
         with pytest.raises(ValueError,match="vigencia"):
             run(db,scope,p,fields,docs,box,day,allow_submit=True,absence_reviewed=True)
     assert run(db,scope,ready,fields,docs,box,day).startswith("Revisión humana")
@@ -194,11 +195,40 @@ def test_notice_distinguishes_legal_and_vep_deadline_and_agendas_earliest(setup,
     args,_,day,_,_=setup
     _,scope,proof,fields,docs=args
     docs=dict(docs,vep=b"%PDF-ticket")
-    proof=replace(proof,due=day+timedelta(days=legal_offset),balance="23,04",vep_amount="23,04",
+    proof=replace(proof,due=day+timedelta(days=legal_offset),balance="23,04",vep_amount="23,04",vep_number="999123456",
+                  reviewed_at=datetime.combine(day,datetime.min.time(),ART),
                   vep_expires=day+timedelta(days=expiry_offset),unpaid_verified_on=day,
                   reviewed_hashes=tuple(sorted((k,sha256(v).hexdigest()) for k,v in docs.items())))
     notice,_=notice_from_evidence(scope,proof,dict(fields,monto="23,04",resultado="A pagar"),docs,day)
     for render in (body,body_html):
+        assert "999123456" in render(notice)
         assert f"Vencimiento fiscal: {proof.due:%d/%m/%Y}" in render(notice)
         assert f"Expiración del VEP: {proof.vep_expires:%d/%m/%Y}" in render(notice)
     assert (day+timedelta(days=1)).strftime("%Y%m%d") in calendar_outputs(notice)[0]
+    assert b"DTSTAMP:20261221T030000Z" in calendar_outputs(notice)[1]
+
+
+def test_zoho_readback_checks_calendar_href_not_just_link_label():
+    fields = dict(cliente="Demo", email="fixture@example.com", impuesto="IVA", periodo="2026-11",
+                  monto="100,25", resultado="A pagar", vencimiento="23/12/2026", formato_aviso="tabla_vep",
+                  numero_vep="999123456", marca_calendario="20261221T030000Z")
+    config = ZohoConfig("fixture","fixture","fixture","123","fixture@example.com")
+    pdf = ("vep.pdf", b"%PDF-test")
+    attachments = [pdf, *calendar_attachments(fields)]
+    replies = [
+        Response({"access_token":"demo"}),
+        Response({"data":[dict(folderType="Drafts",folderId="33")]}),
+        Response({"data":dict(folderId="33",messageId="456",subject=notice_subject(fields),
+                              toAddress=fields["email"],fromAddress=config.from_address)}),
+        Response({"data":{"attachments":[dict(attachmentName=n,attachmentId=str(i))
+                                         for i,(n,_) in enumerate(attachments,1)]}}),
+        *[Download(v) for _,v in attachments],
+    ]
+    html = body_html(fields)
+    verified = ZohoDraftClient(config,Session(replies+[Response({"data":{"content":html}})]))
+    assert verified.verify_draft("456",fields,[pdf])["attachments"]==2
+    for bad in (html.replace("calendar.google.com","example.invalid"),
+                html.replace("20261223","20261224")):
+        client=ZohoDraftClient(config,Session(replies+[Response({"data":{"content":bad}})]))
+        with pytest.raises(ZohoDraftError,match="enlaces de calendario"):
+            client.verify_draft("456",fields,[pdf])

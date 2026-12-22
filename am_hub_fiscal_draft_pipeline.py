@@ -1,7 +1,7 @@
 """Durable draft-only IVA handoff; no filing, payment or send operations."""
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from hashlib import sha256
 import json
 import os
@@ -38,6 +38,8 @@ class Evidence:
     vep_amount: str = ""
     unpaid_verified_on: date = None
     credit: str = "0"
+    vep_number: str = ""
+    reviewed_at: datetime = None
 
 
 def notice_from_evidence(scope, proof, fields, documents, day):
@@ -51,9 +53,13 @@ def notice_from_evidence(scope, proof, fields, documents, day):
     if fields.get("resultado") != result or amount(fields.get("monto", ""), allow_zero=True) != (balance or credit):
         raise ValueError("El aviso no coincide con el saldo final revisado.")
     if balance and (proof.unpaid_verified_on != day or proof.due < day or not proof.vep_expires
-                    or proof.vep_expires <= day or amount(proof.vep_amount) != balance):
+                    or proof.vep_expires <= day or amount(proof.vep_amount) != balance
+                    or not re.fullmatch(r"[0-9]{1,20}", proof.vep_number)
+                    or not proof.vep_number.strip("0") or proof.reviewed_at is None
+                    or proof.reviewed_at.utcoffset() is None):
         raise ValueError("Falta vigencia, importe o comprobación del VEP y saldo al corte.")
-    if not balance and (proof.vep_expires is not None or proof.vep_amount or proof.unpaid_verified_on is not None):
+    if not balance and (proof.vep_expires is not None or proof.vep_amount or proof.vep_number
+                        or proof.unpaid_verified_on is not None):
         raise ValueError("El expediente sin importe a pagar no debe atribuirse un VEP.")
     kinds = {"ddjj", "acuse"} | ({"vep"} if balance else set())
     if set(documents) != kinds or any(not isinstance(v, bytes) or not v.startswith(b"%PDF-")
@@ -66,10 +72,13 @@ def notice_from_evidence(scope, proof, fields, documents, day):
     # date or the independently verified expiry of the payment instrument.
     notice = validate(dict(cliente=fields.get("cliente", ""), email=scope.email, periodo=scope.period,
                            impuesto="IVA", resultado=result, monto=fields["monto"],
+                           formato_aviso="tabla_vep", numero_vep=proof.vep_number,
                            vencimiento=(min(proof.due, proof.vep_expires) if balance else proof.due).strftime("%d/%m/%Y")))
     if balance and proof.due != proof.vep_expires:
         notice.update(vencimiento_fiscal=proof.due.strftime("%d/%m/%Y"),
                       expiracion_vep=proof.vep_expires.strftime("%d/%m/%Y"))
+    if balance:
+        notice["marca_calendario"] = proof.reviewed_at.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     return notice, digests
 
 
@@ -159,7 +168,8 @@ def sandbox_preview(result="Sin saldo"):
         (k,sha256(v).hexdigest()) for k,v in documents.items())),True,
         vep_expires=day+timedelta(days=2) if payable else None,
         vep_amount=balance if payable else "", unpaid_verified_on=day if payable else None,
-        credit=credit)
+        credit=credit, vep_number="9999999001" if payable else "",
+        reviewed_at=datetime(2026,12,23,8,tzinfo=ART) if payable else None)
     fields=dict(email=scope.email,cliente="Cuenta ficticia",resultado=result,
                 monto=credit if result == "Saldo a favor" else balance)
     mailbox=LocalMailbox()

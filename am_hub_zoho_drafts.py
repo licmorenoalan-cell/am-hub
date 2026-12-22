@@ -2,6 +2,32 @@
 from dataclasses import dataclass, field
 import re
 import requests
+from html.parser import HTMLParser
+
+
+class _NoticeLinks(HTMLParser):
+    def __init__(self, content):
+        super().__init__(convert_charrefs=True)
+        self.links = []
+        self.active = None
+        self.feed(content)
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'a':
+            self.active = (tuple(v for k, v in attrs if k == 'href'), [])
+
+    def handle_data(self, text):
+        if self.active is not None:
+            self.active[1].append(text)
+
+    def handle_endtag(self, tag):
+        if tag == 'a' and self.active is not None:
+            hrefs, text = self.active
+            label = ' '.join(''.join(text).split())
+            if label == 'Agendar vencimiento' or any(
+                    value and value.startswith('https://calendar.google.com/calendar/render?') for value in hrefs):
+                self.links.append((label, hrefs))
+            self.active = None
 
 class ZohoDraftError(RuntimeError):
     pass
@@ -97,9 +123,12 @@ class ZohoDraftClient:
         body=self._request('GET',path+'/content',headers=headers).get('data')
         def visible(value):
             return ' '.join(unescape(re.sub(r'<[^>]*>', ' ', value)).split())
+        expected_html = body_html(fields)
         if (not isinstance(body,dict) or not isinstance(body.get('content'),str)
-                or visible(body_html(fields)) not in visible(body['content'])):
+                or visible(expected_html) not in visible(body['content'])):
             raise ZohoDraftError('No se confirmó el contenido del borrador.')
+        if _NoticeLinks(expected_html).links != _NoticeLinks(body['content']).links:
+            raise ZohoDraftError('No coinciden los enlaces de calendario del borrador.')
         return {'message_id':str(message_id),'attachments':len(values)}
 
     def _verify_attachment(self,url,headers,expected):
@@ -125,6 +154,7 @@ class ZohoDraftClient:
     def create_draft(self,fields,attachments):
         from am_hub_payment_notice import notice_items,notice_subject,named_attachments,body_html,MAX_BYTES,calendar_attachments
         notice_items(fields)
+        content = body_html(fields)
         attachments=named_attachments(fields,attachments)
         if not 1<=len(attachments)<=10 or sum(len(d) for _,d in attachments)>25*1024*1024:
             raise ValueError('Cantidad o tamaño de adjuntos inválidos.')
@@ -152,7 +182,7 @@ class ZohoDraftClient:
         result=self._request('POST',base,headers=headers,json={
             'fromAddress':self.config.from_address,'toAddress':fields['email'],
             'subject':notice_subject(fields),
-            'content':body_html(fields)+'<br>'+signature,'mailFormat':'html','mode':'draft','attachments':refs})
+            'content':content+'<br>'+signature,'mailFormat':'html','mode':'draft','attachments':refs})
         data=result.get('data',{})
         if not isinstance(data,dict) or not data.get('messageId'):
             raise ZohoDraftError('Respuesta sin identificador. Revisá Borradores antes de reintentar.')
