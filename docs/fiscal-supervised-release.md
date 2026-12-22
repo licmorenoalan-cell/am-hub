@@ -96,3 +96,28 @@ a payment, writes AM Hub, or repeats a declaration.
   view, record a separate movement ID/amount/hash and observed state.
   A partial imputation may coexist with outstanding debt. A zero balance,
   credit or VEP does not set payment. Do not call this an unattended check.
+
+### Review-only agenda for approved pending cards
+
+`python -m scripts.fiscal_supervised_agenda --projection /private/agenda.json --at 2026-12-22T18:00:00-03:00`
+takes a private, minimal projection `clients, profiles, cards, enrolled`.
+Each enrollment specifies `client, profile, cuit, card_ids` explicitly.
+One card cannot be enrolled twice. The catalog supplies the statutory
+date and its source; missing or contradictory scope/calendar information
+is reported as blocked, not inferred. The report is private because
+it contains card IDs. It never opens a scheduler, sleeps, queries a
+database or writes one. `planned_run`, `execution`, `portal`,
+`filing_receipt`, `vep`, `payment` and `draft` are independent columns:
+a due date or an overdue task is not a scheduled or executed job.
+The existing read-only scheduler still preflights IVA only, defaults
+to disabled, and never completes a portal/draft from this report.
+
+Archive validation: the requested local directory
+`Trabajos de Orfeo/AM - Liquidaciones` was not available at that path
+or found under the work folder. No real samples from another location
+were examined for these routes. Current validated inputs remain the
+official historical model and synthetic equivalents. Real acceptance
+requires an archived current AGIP receipt plus exact sequence, a
+CCMA extract with explicit CUIT/month and separately imputed movement
+if available, and SCT detail with tax/year/advance number and movement
+reference. A PDF VEP by itself does not satisfy those requirements.
