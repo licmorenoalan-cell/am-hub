@@ -64,6 +64,7 @@ from am_hub_role_views import (
     ACCOUNTING_PAGES, ADMIN_PAGES, attention, configured, pending_material, team_accounting, visible_campaign,
 )
 from am_hub_auth import crear_token_sesion, validar_token_sesion
+from am_hub_team_portal import assigned_team_portal_tasks, team_portal_due_label
 from am_hub_tax_calendar import announce_release
 from am_hub_verified_iva import (eligible as iva_legacy_eligible,
                                 inspect_or_apply as verified_iva_close, preventive_reference as iva_control_period)
@@ -3787,6 +3788,10 @@ def sidebar():
             st.sidebar.warning("No tenés clientes asignados.")
             menu = "Sin clientes asignados"
         else:
+            destino_cliente = st.session_state.pop("portal_tareas_cliente_destino", None)
+            if role == "equipo" and destino_cliente in clientes_asignados:
+                st.session_state["cliente_equipo_activo"] = destino_cliente
+                st.session_state["portal_tareas_filtro_destino"] = destino_cliente
             cliente_equipo = st.sidebar.selectbox(
                 ui("Cliente asignado"),
                 clientes_asignados,
@@ -6659,6 +6664,54 @@ def render_resumen_cuenta_corriente_inicio(cliente, *, preview=False):
                 st.session_state["menu_cliente_destino"] = "Cuenta corriente"
                 st.rerun()
 
+
+
+def render_tareas_propias_portal_equipo(cliente):
+    """Show no internal task data until role and active client have been checked."""
+    role = st.session_state.get("role", "")
+    username = st.session_state.get("username", "")
+    if role != "equipo" or not username or not cliente:
+        return
+    clientes = clientes_visibles_para_usuario()
+    if cliente not in clientes:
+        return
+
+    columnas = ["id", "cliente", "unidad", "proyecto", "responsable_am", "tarea",
+                "estado", "fecha_limite", "prioridad", "checklist"]
+    tareas = read_csv_clientes(TAREAS_PATH, columnas, clientes)
+    name = st.session_state.get("name", "")
+    identificadores = read_csv(USUARIOS_PATH, ["username", "name"]).fillna("").to_dict("records")
+    propias = assigned_team_portal_tasks(
+        tareas.fillna("").to_dict("records"), role=role, client=cliente,
+        visible_clients=clientes, username=username, name=name, users=identificadores,
+    )
+    def mostrar(tarea, index):
+        destino = str(tarea["cliente"]).strip()
+        st.text(str(tarea["tarea"]).strip())
+        items = parsear_checklist_tarea(tarea.get("checklist"))
+        completos = sum(bool(item.get("hecho", False)) for item in items)
+        st.caption(
+            f"{destino} · {tarea['estado']} · Vence: {team_portal_due_label(tarea.get('fecha_limite'))}"
+            f" · Checklist: {completos}/{len(items)}"
+        )
+        if "Tareas" in menu_por_servicios_cliente_para_equipo(destino) and st.button(
+            "Ver en Tareas internas", key=f"abrir_tarea_propia_portal_{index}"
+        ):
+            st.session_state["menu_equipo_destino"] = "Tareas"
+            st.session_state["portal_tareas_cliente_destino"] = destino
+            st.rerun()
+
+    with st.container(border=True):
+        st.subheader("Tus tareas pendientes")
+        if not propias:
+            st.caption("No hay tareas activas asignadas a vos en tus clientes.")
+            return
+        for index, tarea in enumerate(propias[:5]):
+            mostrar(tarea, index)
+        if len(propias) > 5:
+            with st.expander(f"Ver {len(propias) - 5} tareas más"):
+                for index, tarea in enumerate(propias[5:], start=5):
+                    mostrar(tarea, index)
 
 
 def render_inicio_cliente_ejecutivo(cliente, *, preview=False, show_balance=True):
@@ -13892,6 +13945,10 @@ def render_tareas_internas(cliente_fijo="", modo="admin"):
         ]
     )
 
+    if modo == "equipo" and st.session_state.pop("portal_tareas_filtro_destino", None) == cliente_fijo:
+        if cliente_fijo in clientes_permitidos and cliente_fijo in clientes_en_tareas:
+            st.session_state["filtro_cliente_tareas_multi_equipo"] = [cliente_fijo]
+
     with f4:
         clientes_filtro = st.multiselect(
             ui("Cliente"),
@@ -19835,6 +19892,8 @@ def main():
             elif role_actual == "equipo" and menu in ACCOUNTING_PAGES and not equipo_contable_habilitado(cliente_equipo):
                 st.warning("Tu usuario no tiene habilitada esta función contable para el cliente seleccionado.")
             elif menu == "Portal cliente":
+                if role_actual == "equipo":
+                    render_tareas_propias_portal_equipo(cliente_equipo)
                 render_inicio_cliente_ejecutivo(cliente_equipo, preview=True, show_balance=False)
             elif menu == "Plan de trabajo":
                 render_plan_trabajo("", modo="equipo")
