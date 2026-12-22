@@ -1,0 +1,124 @@
+import Foundation
+import LocalAuthentication
+import Security
+
+// Binding is compiled from a private, nonsecret deployment manifest.
+// The production executable exposes one operation and no token-returning IPC.
+enum BridgeFailure: String, Error {
+    case keychainUnavailable = "keychain_unavailable"
+    case renewalUnverified = "renewal_unverified"
+    case accountMismatch = "account_mismatch"
+}
+
+private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+private func loadKeychainItem(_ service: String) throws -> String {
+    var keychain: SecKeychain?
+    guard SecKeychainOpen(Binding.keychain, &keychain) == errSecSuccess,
+          let keychain else { throw BridgeFailure.keychainUnavailable }
+    let auth = LAContext()
+    auth.interactionNotAllowed = true
+    let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecUseKeychain as String: keychain,
+        kSecUseAuthenticationContext as String: auth,
+        kSecAttrService as String: service,
+        kSecAttrAccount as String: Binding.address,
+        kSecMatchLimit as String: kSecMatchLimitOne,
+        kSecReturnData as String: true
+    ]
+    var raw: CFTypeRef?
+    guard SecItemCopyMatching(query as CFDictionary, &raw) == errSecSuccess,
+          let data = raw as? Data, (8...512).contains(data.count),
+          let value = String(data: data, encoding: .utf8), !value.isEmpty
+    else { throw BridgeFailure.keychainUnavailable }
+    return value
+}
+
+private func form(_ fields: [(String, String)]) -> Data {
+    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+    return Data(fields.map { "\($0.0)=\($0.1.addingPercentEncoding(withAllowedCharacters: allowed)!)" }
+        .joined(separator: "&").utf8)
+}
+
+func checkRenewal(
+    load: (String) throws -> String,
+    request: (URLRequest) async throws -> (Data, Int)
+) async throws {
+    var renewal = URLRequest(url: URL(string: "https://accounts.zoho.com/oauth/v2/token")!)
+    renewal.httpMethod = "POST"
+    renewal.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+    renewal.httpBody = try form([
+        ("grant_type", "refresh_token"), ("client_id", Binding.clientID),
+        ("client_secret", load(Binding.clientSecretService)),
+        ("refresh_token", load(Binding.refreshService))
+    ])
+    let (tokenBody, tokenStatus) = try await request(renewal)
+    guard tokenStatus == 200, tokenBody.count <= 64_000,
+          let tokenDoc = (try? JSONSerialization.jsonObject(with: tokenBody)) as? [String: Any],
+          let token = tokenDoc["access_token"] as? String,
+          token.range(of: #"^[A-Za-z0-9._-]{8,512}$"#, options: .regularExpression) != nil
+    else { throw BridgeFailure.renewalUnverified }
+    if let rawScope = tokenDoc["scope"] {
+        guard let scope = rawScope as? String else { throw BridgeFailure.renewalUnverified }
+        let reported = Set(scope.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init))
+        guard reported == Set(["ZohoMail.accounts.READ", "ZohoMail.folders.READ",
+                               "ZohoMail.messages.READ", "ZohoMail.messages.CREATE"])
+        else { throw BridgeFailure.renewalUnverified }
+    }
+
+    var lookup = URLRequest(url: URL(string: "https://mail.zoho.com/api/accounts")!)
+    lookup.setValue("Zoho-oauthtoken " + token, forHTTPHeaderField: "Authorization")
+    let (accountBody, accountStatus) = try await request(lookup)
+    guard accountStatus == 200, accountBody.count <= 256_000,
+          let doc = (try? JSONSerialization.jsonObject(with: accountBody)) as? [String: Any],
+          let accounts = doc["data"] as? [[String: Any]]
+    else { throw BridgeFailure.accountMismatch }
+    let found = accounts.filter { entry in
+        let id = (entry["accountId"] as? String) ?? (entry["accountId"] as? NSNumber)?.stringValue
+        guard id == Binding.accountID, entry["mailboxStatus"] as? String == "enabled" else { return false }
+        if let primary = entry["primaryEmailAddress"] as? String { return primary == Binding.address }
+        let addresses = entry["emailAddress"] as? [[String: Any]] ?? []
+        return addresses.filter { $0["isPrimary"] as? Bool == true }
+            .compactMap { $0["mailId"] as? String } == [Binding.address]
+    }
+    guard found.count == 1 else { throw BridgeFailure.accountMismatch }
+}
+
+#if !FIXTURE
+@main enum Bridge {
+    static func main() async {
+        guard CommandLine.arguments.dropFirst() == ["--check-renewal"] else {
+            print("unsupported_operation")
+            exit(2)
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForResource = 20
+        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        do {
+            try await checkRenewal(load: loadKeychainItem) { request in
+                let (body, response) = try await session.data(for: request)
+                return (body, (response as? HTTPURLResponse)?.statusCode ?? 0)
+            }
+            print("renewal_verified")
+        } catch let failure as BridgeFailure {
+            print(failure.rawValue)
+            exit(1)
+        } catch {
+            print("renewal_unverified")
+            exit(1)
+        }
+    }
+}
+#endif

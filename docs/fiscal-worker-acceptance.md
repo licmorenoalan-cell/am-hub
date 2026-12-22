@@ -58,6 +58,9 @@ adaptador que restringe el POST a borrador, con remitente/destinatario
 exactos y sin CC/CCO, y bloquea redirecciones, listados y búsquedas de
 mensajes en el worker. No usar SMTP ni conceder acceso al binario genérico
 del sistema para evitar una autorización interactiva del Llavero.
+El [puente nativo de renovación](../deploy/zoho_bridge/README.md) describe
+la identidad y las dos entradas concretas que deberán aprobarse; no está
+instalado ni tiene acceso a las credenciales actuales.
 
 El [compositor web](https://www.zoho.com/mail/help/using-drafts.html) es una
 alternativa manual, no una integración desatendida. Un POST incierto se
