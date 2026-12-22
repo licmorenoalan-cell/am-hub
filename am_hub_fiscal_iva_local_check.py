@@ -19,7 +19,8 @@ def field(pattern, text):
     return matches[0]
 
 
-def compare(ddjj, acknowledgement, *, expected_cuit=None, expected_period=None):
+def compare(ddjj, acknowledgement, *, expected_cuit=None, expected_period=None,
+            expected_transaction=None, expected_sequence=None):
     """The receipt links the filed return by transaction, not by its monetary totals."""
     ddjj, ack = normalized(ddjj), normalized(acknowledgement)
     checks = {"titular": False, "periodo": False, "formulario": False, "transaccion": False,
@@ -42,6 +43,8 @@ def compare(ddjj, acknowledgement, *, expected_cuit=None, expected_period=None):
         date_ddjj, transaction = field(r"^[^\n]*?\bfecha (?:de )?presentacion[ \t]+(?:nro|n[°º])\.?\s*(?:de )?transaccion"
                                        r"\s*\n\s*(\d{2}/\d{2}/\d{4})\s+(\d{8,16})\s*$", ddjj)
         checks["transaccion"] = transaction == field(r"^\s*nro\.?\s*(?:de )?transaccion\s*:\s*(\d{8,16})\s*$", ack)
+        if expected_transaction is not None:
+            checks["transaccion"] &= transaction == expected_transaction
         ack_date = field(r"^\s*fecha (?:de )?presentacion\s*:\s*(\d{4}-\d{2}-\d{2})(?:[ \t]+(?:hora\s*:\s*)?\d{2}:\d{2}:\d{2})?\s*$", ack)
         checks["fecha"] = datetime.strptime(date_ddjj, "%d/%m/%Y").date() == date.fromisoformat(ack_date)
         checks["formulario"] = (bool(re.search(r"\biva simple\b|\bf\.\s*2051\b", ddjj)) and
@@ -49,6 +52,8 @@ def compare(ddjj, acknowledgement, *, expected_cuit=None, expected_period=None):
         checks["acuse_de_recibo"] = (bool(re.search(r"\bacuse de recibo\b", ack)) and
                                      not bool(re.search(r"\brechaz\w*\b", ack)))
         checks["secuencia_vinculada"] = bool(sequence and checks["transaccion"] and checks["fecha"])
+        if expected_sequence is not None:
+            checks["secuencia_vinculada"] &= sequence == expected_sequence
         money = r"\$\s*([0-9.]+,\d{2})\s*$"
         # Some accepted F2051 prints repeat the technical balance on two panels.
         if re.search(r"^\s*saldo de impuesto a favor de arca\s*" + money, ddjj, re.M):

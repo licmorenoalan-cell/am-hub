@@ -1,0 +1,41 @@
+"""Review authorized local AM Hub projection and existing PDFs; no network or writes."""
+import argparse
+import json
+from pathlib import Path
+
+from am_hub_fiscal_supervised_intake import inspect, select_case
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--private-dir", type=Path, required=True)
+    parser.add_argument("--detail")
+    parser.add_argument("--receipt")
+    args = parser.parse_args()
+    try:
+        directory = args.private_dir
+        if (not directory.is_absolute() or directory.resolve() != directory
+                or not directory.is_dir() or directory.stat().st_mode & 0o077):
+            raise ValueError
+        manifest = directory / "alcance.json"
+        if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_mode & 0o077:
+            raise ValueError
+        with manifest.open("rb") as stream:
+            raw = stream.read(65537)
+        if len(raw) > 65536:
+            raise ValueError
+        projection = json.loads(raw)
+        fields = {"client","profile","cuit","card","period","route","reference","sequence",
+                  "clients","profiles","cards"}
+        if set(projection) != fields or not isinstance(projection["route"], list):
+            raise ValueError
+        projection["route"] = tuple(projection["route"])
+        result = inspect(select_case(**projection),directory,detail=args.detail,receipt=args.receipt)
+    except Exception:
+        # Parsing failures may contain document data. Do not emit them.
+        parser.exit(2,"Expediente no verificable; revisar localmente el alcance y los documentos.\n")
+    print(json.dumps(result,ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

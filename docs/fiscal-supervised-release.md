@@ -50,3 +50,27 @@ operator handles login/MFA. Keep documents only in approved private
 storage with exact source and retrieval time; audit only states and
 hashes. Do not handle a draft until independently authorized; no
 presentation, new VEP, reimputation, payments, shared links or sends.
+
+### Offline intake from an already-authorized case
+
+`python -m scripts.fiscal_supervised_intake --private-dir /private/case --detail ddjj.pdf --receipt acuse.pdf`
+accepts a local directory mode 0700, with `alcance.json` and documents
+mode 0600, owned by the operator. Build the JSON from an already authorized
+minimal AM Hub projection; this CLI does not grant access or read AM Hub.
+The keys are `client, profile, cuit, card, period, route, reference,
+sequence, clients, profiles, cards`. The route is `[tax, jurisdiction]`
+using the existing schedule catalog; use the exact transaction/reference
+and explicit sequence (`original`, `rectificativa N`, or `cuota`).
+The client is the exact existing account label; the fiscal profile and card
+must match by ID. Include the respective minimal rows used by
+`preview_existing_scope`: client account/status, profile ID/account/CUIT,
+and card ID/account/recurrence/series/status/structured fiscal metadata.
+Do not download or export other accounts to feed it.
+
+IVA and ARBA correlate the actual local layouts with the pinned case.
+CM03 correlates the printed transaction and jurisdiction totals but
+continues to require its own verified official receipt. AGIP and CCMA
+return explicit supervised review states rather than parsing an
+unverified format. The report contains no CUIT, names, amount or receipt
+number; document hashes stay private. It never approves a draft, registers
+a payment, writes AM Hub, or repeats a declaration.
