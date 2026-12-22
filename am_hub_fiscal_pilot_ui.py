@@ -59,6 +59,15 @@ def render(st):
     else:
         st.session_state.pop("ccma_manual_export", None)
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
+    if os.getenv("AMHUB_FISCAL_CASE_PREVIEW") == "1":
+        from am_hub_fiscal_case_view import preview
+
+        with st.expander("Expediente fiscal por tarjeta · prueba"):
+            st.caption("Solo datos ficticios. Este expediente no ejecuta acciones.")
+            options = st.multiselect("Evidencia disponible", ["Cuota mensual", "VEP existente",
+                                     "Pago externo", "Imputación observada", "Aviso enviado"])
+            st.json(preview(*[label in options for label in ("Cuota mensual", "VEP existente",
+                            "Pago externo", "Imputación observada", "Aviso enviado")]))
     if os.getenv("AMHUB_FISCAL_CCMA_TICKET_PREVIEW") == "1":
         from am_hub_fiscal_ccma_ticket import review_request
 

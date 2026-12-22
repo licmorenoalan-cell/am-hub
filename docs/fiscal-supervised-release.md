@@ -127,6 +127,16 @@ a due date or an overdue task is not a scheduled or executed job.
 The existing read-only scheduler still preflights IVA only, defaults
 to disabled, and never completes a portal/draft from this report.
 
+Use `--dossier-as-of YYYY-MM-DD` on supervised intake to combine
+the supported, separately verified observations for one card. The
+cutoff does not prevent retrieving an overdue receipt. For a notice
+already checked privately in Sent, `--confirmed-notice` requires
+`aviso.json` with the same period, reference and agenda_revision,
+`folder: "Sent"`, and source hash; it does not connect to the
+mailbox. External receipt or sent evidence blocks duplicate preparation.
+The admin UI sample (`AMHUB_FISCAL_CASE_PREVIEW=1` on a test instance
+only) uses no real card data. The local dossier never authorizes writes.
+
 Archive validation: reviewed names and paths in the corrected local
 `Documents/AM - Liquidaciones` folder. Four PDFs were present;
 none was clearly attributable to AGIP, CCMA or SCT anticipo by
