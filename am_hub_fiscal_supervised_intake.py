@@ -28,7 +28,7 @@ class Case:
 
 def select_case(*, client, profile, cuit, card, period, route, reference, sequence,
                 clients, profiles, cards, calendar=None, fixture=False):
-    if (not isinstance(reference, str) or not re.fullmatch(r"[0-9]{8,24}", reference)
+    if (not isinstance(reference, str) or not re.fullmatch(r"[0-9]{7,24}", reference)
             or not isinstance(sequence, str) or not re.fullmatch(r"original|rectificativa [1-9][0-9]*|cuota",sequence)):
         raise ValueError("Referencia o secuencia no válida.")
     if fixture:
@@ -90,7 +90,11 @@ def assess(case, *, detail="", receipt="", hashes=()):
             correlated = cm03(detail,expected_sequence=case.sequence,**pin)[2] == "Conciliado"
             status = "separate_receipt_required" if correlated else "needs_review"
         elif case.route == ("IIBB","CABA"):
-            status = "manual_layout_review"
+            if receipt:
+                from am_hub_fiscal_supervised_observation import agip_receipt
+                status = agip_receipt(case,receipt)
+            else:
+                status = "manual_layout_review"
         elif case.sequence == "cuota":
             status = "separate_portal_balance_review"
     except (ValueError, ArithmeticError):
@@ -107,7 +111,7 @@ def inspect(case, directory, *, detail=None, receipt=None):
             or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077
             or (detail is not None and detail == receipt)):
         raise ValueError("Se requiere una carpeta privada y documentos distintos.")
-    if not (case.route in {("IVA","NACIONAL"),("IIBB","BUENOS AIRES"),("IIBB","COMARB")}):
+    if not (case.route in {("IVA","NACIONAL"),("IIBB","BUENOS AIRES"),("IIBB","COMARB"),("IIBB","CABA")}):
         return assess(case)
     text, hashes = {}, []
     for field, name in (("detail",detail),("receipt",receipt)):

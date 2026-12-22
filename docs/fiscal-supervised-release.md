@@ -70,7 +70,29 @@ Do not download or export other accounts to feed it.
 IVA and ARBA correlate the actual local layouts with the pinned case.
 CM03 correlates the printed transaction and jurisdiction totals but
 continues to require its own verified official receipt. AGIP and CCMA
-return explicit supervised review states rather than parsing an
-unverified format. The report contains no CUIT, names, amount or receipt
+do not infer filing or payment from an unsupported layout. The report contains no CUIT, names, amount or receipt
 number; document hashes stay private. It never approves a draft, registers
 a payment, writes AM Hub, or repeats a declaration.
+
+### AGIP, CCMA and anticipos: supervised correlation
+
+- AGIP: the [historical official model](https://www.agip.gob.ar/filemanager/source/Grandes%20contribuyentes/Instructivo%20e-SICOL.pdf#page=30)
+  gives F.5220, IIBB 5100, CUIT, month and transaction. Match only
+  that narrow layout. Its sample does not identify sequence;
+  compare the original/rectificativa in the current read-only
+  presented-declarations view before treating it as accepted.
+  A barcode or VEP is not proof of payment.
+- Autónomos and Monotributo: use [CCMA](https://serviciosweb.arca.gob.ar/genericos/guiasPasoPaso/VerGuia.aspx?id=100).
+  Ganancias anticipos: use [Sistema de Cuentas Tributarias](https://www.arca.gob.ar/cuentasTributarias/funcionamiento/)
+  and preserve the numbered advance. Keep statutory due date,
+  observation date and voucher expiration separate.
+- For an already-authorized local capture, supply `--observation` with
+  private `observacion.json` (no PDF inputs). Record independently the
+  source, taxpayer/tax/month, existing reference, legal due date,
+  observation date, source SHA-256, balance kind and amount, installment
+  if SCT, and optional separate VEP and payment records. The CLI treats
+  the file as a human transcript, not an official download or API response.
+  For a payment, verify taxpayer/tax/month/advance again in the imputation
+  view, record a separate movement ID/amount/hash and observed state.
+  A partial imputation may coexist with outstanding debt. A zero balance,
+  credit or VEP does not set payment. Do not call this an unattended check.

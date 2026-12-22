@@ -11,6 +11,7 @@ def main():
     parser.add_argument("--private-dir", type=Path, required=True)
     parser.add_argument("--detail")
     parser.add_argument("--receipt")
+    parser.add_argument("--observation", action="store_true", help="Read private observacion.json, no PDFs")
     args = parser.parse_args()
     try:
         directory = args.private_dir
@@ -30,7 +31,20 @@ def main():
         if set(projection) != fields or not isinstance(projection["route"], list):
             raise ValueError
         projection["route"] = tuple(projection["route"])
-        result = inspect(select_case(**projection),directory,detail=args.detail,receipt=args.receipt)
+        case = select_case(**projection)
+        if args.observation:
+            from am_hub_fiscal_supervised_observation import reconcile_observation
+            path = directory / "observacion.json"
+            if (args.detail or args.receipt or not path.is_file() or path.is_symlink()
+                    or path.stat().st_mode & 0o077):
+                raise ValueError
+            with path.open("rb") as stream:
+                content = stream.read(8193)
+            if len(content) > 8192:
+                raise ValueError
+            result = reconcile_observation(case,json.loads(content))
+        else:
+            result = inspect(case,directory,detail=args.detail,receipt=args.receipt)
     except Exception:
         # Parsing failures may contain document data. Do not emit them.
         parser.exit(2,"Expediente no verificable; revisar localmente el alcance y los documentos.\n")
