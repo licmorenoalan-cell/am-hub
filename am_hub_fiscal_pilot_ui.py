@@ -68,12 +68,21 @@ def render(st):
         st.json(result)
         return
     if st.checkbox("Comparar cobertura fiscal por obligación"):
-        from am_hub_fiscal_route_acceptance import preview
-        from am_hub_fiscal_route_delivery import SCENARIOS, preview_delivery
-        st.caption("Tarjetas ficticias y evidencia simulada. Un resultado favorable no acredita acceso ni operaciones reales.")
-        st.dataframe(preview(), hide_index=True)
+        from am_hub_fiscal_document_readiness import document_readiness
+        from am_hub_fiscal_route_delivery import SCENARIOS
+        st.caption("Solo simulación. La fecha proviene del catálogo para el período de prueba; ningún resultado acredita presentación, pago ni envío real.")
         scenario = st.selectbox("Ensayar entrega en las siete rutas", SCENARIOS)
-        st.dataframe(preview_delivery(scenario)["rutas"], hide_index=True)
+        report = document_readiness(scenario=scenario)
+        rows = report["rutas"]
+        st.dataframe([{"Impuesto": row["impuesto"], "Jurisdicción": row["jurisdiccion"],
+                       "Período": row["periodo"], "Vencimiento de catálogo": row["vencimiento_oficial"] or row["bloqueo_fecha"],
+                       "Presentación real": row["presentacion_real"], "Pago real": row["pago_real"],
+                       "Borrador de prueba": row["borrador_simulado"]} for row in rows], hide_index=True)
+        selected = st.selectbox("Ver documentos y bloqueos de una ruta", range(len(rows)),
+                                format_func=lambda i: f'{rows[i]["impuesto"]} · {rows[i]["jurisdiccion"]}')
+        st.json(rows[selected])
+        st.download_button("Descargar matriz de prueba", json.dumps(report, ensure_ascii=False, indent=2),
+                           file_name="piloto-fiscal-documentos-simulados.json", mime="application/json")
         return
     if st.checkbox("Ver cobertura de tarjetas recurrentes (prueba)"):
         from am_hub_fiscal_card_schedule import demo_config, plan

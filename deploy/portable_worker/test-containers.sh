@@ -69,8 +69,18 @@ docker exec "$run_id-mail" python -c \
   'import http.client; c=http.client.HTTPConnection("127.0.0.1",8080,timeout=1); c.request("GET","/release"); assert c.getresponse().status==200'
 wait "$first"
 grep -qx draft_needs_manual_reconciliation "$tmp/one.log"
+docker rm "$run_id-one" "$run_id-two" >/dev/null
+# Neither worker survives. Restart PostgreSQL with the same volume; do not
+# rebuild/seed a fresh ledger before dispatching a new instance.
+docker restart "$run_id-db" >/dev/null
+for attempt in {1..40}; do
+  if docker exec -e PGPASSWORD=synthetic-fixture-only "$run_id-db" psql -h 127.0.0.1 \
+    -U worker_fixture -d worker_fixture -tAq -c "SELECT state FROM draft_claim" 2>/dev/null | grep -qx uncertain; then break; fi
+  if [[ $attempt == 40 ]]; then echo "Durable claim did not survive PostgreSQL restart" >&2; exit 1; fi
+  sleep 1
+done
 [[ $(worker "$run_id-restart") == draft_needs_manual_reconciliation ]]
 [[ $(status) == 1 ]]
 [[ $(docker exec "$run_id-db" psql -U worker_fixture -d worker_fixture -tAq \
   -c "SELECT state || ':' || (message_id IS NULL)::text FROM draft_claim") == uncertain:true ]]
-echo "Container checks passed: two concurrent tasks plus fresh replay; one accepted POST; one durable uncertain state."
+echo "Container checks passed: two concurrent tasks, PostgreSQL restart and cold replay; one accepted POST; one durable uncertain state."

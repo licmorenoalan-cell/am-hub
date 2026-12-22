@@ -14,7 +14,8 @@ The test builds from an allowlisted Docker context, runs as UID 10001
 with a read-only root and no Linux capabilities, and creates a dedicated
 internal network without published ports. A fresh synthetic PostgreSQL
 database is shared by two concurrently started worker containers and a
-third, fresh replay container. The Mail fixture increments its accepted
+third, fresh replay container after deleting the first workers and restarting
+PostgreSQL with its original volume. The Mail fixture increments its accepted
 POST counter and closes the connection without replying. The invariant is
 one POST and one durable `uncertain` claim with no message ID. Only the
 runner's synthetic containers/network/database are cleaned up. Test fixtures

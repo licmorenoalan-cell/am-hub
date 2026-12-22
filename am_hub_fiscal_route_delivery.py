@@ -65,11 +65,12 @@ def prepare(row, at, scenario, *, mono_components=None):
     return findings, (scope, proof, fields, docs)
 
 
-def preview_delivery(scenario):
+def preview_delivery(scenario, *, calendar=None):
     config = demo_config()
     rows, blocked = plan(config["client_id"], config["profile_id"], config["card_ids"],
-                         config["clients"], config["profiles"], config["cards"], _fixture=True)
-    if blocked:
+                         config["clients"], config["profiles"], config["cards"],
+                         calendar=calendar, _fixture=True)
+    if blocked and calendar is None:
         raise ValueError("Una fecha de las tarjetas ficticias dejó de resolverse.")
     output = []
     mailbox = FixtureMailbox()
