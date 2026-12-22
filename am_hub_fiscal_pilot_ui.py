@@ -58,6 +58,11 @@ def render(st):
                               lot_receipts=(lot,) if case.startswith("Lote ") else ())
         st.json(result)
         return
+    if st.checkbox("Comparar cobertura fiscal por obligación"):
+        from am_hub_fiscal_route_acceptance import preview
+        st.caption("Tarjetas ficticias y evidencia simulada. Un resultado favorable no acredita acceso ni operaciones reales.")
+        st.dataframe(preview(), hide_index=True)
+        return
     if st.checkbox("Ver cobertura de tarjetas recurrentes (prueba)"):
         from am_hub_fiscal_card_schedule import demo_config, plan
         config = demo_config()

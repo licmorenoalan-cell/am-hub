@@ -39,6 +39,8 @@ La carpeta de prueba admite una constancia independiente `AM-HUB-PAYMENT-FIXTURE
 
 Ni la conciliación documental histórica ni los resultados sintéticos habilitan el portal. Elegir una obligación exacta, validar el permiso, verificar cada pieza contra la fuente autorizada y obtener aprobación antes de instalar el programador. No se confirmó aquí un canal oficial de escritura disponible para AM Consultora.
 
+**Cobertura transversal de prueba:** en Liquidaciones → Piloto fiscal → Comparar cobertura fiscal por obligación se cruzan siete tipos de tarjeta de ejemplo con sus contratos de evidencia. En IVA, ARBA, Convenio y AGIP, un VEP sin acuse no permite avanzar; en Autónomos, Monotributo y anticipos, no se usa una DDJJ como prueba de la obligación. En los siete casos se exige permiso vigente para titular/período y se separa un VEP reutilizable de un pago acreditado. Este visor no crea borradores, realiza cálculos ni consulta portales: el inventario es sintético y la entrega a borrador con adjuntos sigue limitada al ensayo IVA.
+
 ### Qué orquesta el worker de IVA
 
 `am_hub_fiscal_iva_runner.tick` relee la tarjeta y ficha antes de contactar al lector. Requiere ID explícito, CUIT exacto, período, fecha del catálogo, permiso vigente y revisión fijada a la evidencia. Si el aviso ya consta enviado, termina sin crear borrador. Sin estado de entrega verificado, detiene. El lector `PortalRead` no recibe credenciales y no puede presentar ni emitir. La vista de piloto conecta el recorrido completo con fuentes ficticias; para producción aún se necesitan proveedor autorizado de permisos, lector real, verificación independiente de Enviados/Borradores, y registro del scheduler en un entorno privado.
