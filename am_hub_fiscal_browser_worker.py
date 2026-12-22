@@ -93,6 +93,26 @@ class BrowserJournal:
             return dict(estados=dict(db.execute("SELECT state,count(*) FROM job GROUP BY state")),
                         evidencias=counts("evidence"), eventos=counts("event"), escrituras_externas=0)
 
+    def ledger_events(self):
+        from am_hub_fiscal_status import Event
+
+        with closing(sqlite3.connect(self.path)) as db:
+            raw = db.execute("SELECT job,state,at FROM event ORDER BY rowid").fetchall()
+            refs = {}
+            for job, reference in db.execute("SELECT job,ref FROM evidence"):
+                refs.setdefault(job, []).append(reference)
+        events = []
+        for job, state, at in raw:
+            observed = datetime.fromisoformat(at)
+            if state == "verificado":
+                events.append(Event(job, observed, "read", "lectura_recuperada"))
+                for ref in sorted(refs.get(job, ())):
+                    events.append(Event(job, observed, "download", "evidencia_descargada",
+                                        sha256(ref.encode()).hexdigest()))
+            else:
+                events.append(Event(job, observed, "read", state))
+        return events
+
 
 def fixture_smoke(chrome=None):
     from datetime import date
