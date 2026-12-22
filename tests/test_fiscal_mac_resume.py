@@ -2,6 +2,9 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 import sqlite3
+import json
+import subprocess
+import sys
 
 import pytest
 
@@ -46,3 +49,22 @@ def test_mac_offline_catch_up_respects_agenda_approval_and_deadline(tmp_path):
         queue.resume_fixture_plan(replace(scope,email="other@example.com"),proof,fields,later,
                                   verified_due=proof.due,approval_until=later,approved=approval,
                                   agenda_revision=2)
+
+
+def test_resume_fixture_through_fresh_local_processes(tmp_path):
+    tmp_path.chmod(0o700)
+    def launch(action, at):
+        result = subprocess.run([sys.executable,"-m","scripts.fiscal_mac_resume_fixture",action,
+                                 "--dir",str(tmp_path.resolve()),"--at",at], check=True, capture_output=True)
+        result = json.loads(result.stdout)
+        assert result["mode"] == "SOLO_FIXTURES" and result["external_actions"] == 0
+        return result["status"]
+
+    early = "2026-12-22T08:00:00-03:00"
+    assert launch("resume", early) == "fixture_not_staged"
+    assert not tuple(tmp_path.iterdir())
+    assert launch("stage", early) == "fixture_staged"
+    assert launch("resume", early) == "waiting_for_schedule"
+    assert launch("resume", "2026-12-22T15:00:00-03:00") == "ready_for_offline_review"
+    assert launch("resume", "2026-12-24T15:00:00-03:00") == "legal_deadline_missed"
+    assert not (tmp_path / "fiscal-draft-journal.sqlite3").exists()

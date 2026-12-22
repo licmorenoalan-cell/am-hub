@@ -1,9 +1,34 @@
 # Dónde ejecutar el worker fiscal sin depender de la Mac
 
-> Decisión vigente: **sin gasto adicional**. No activar Cloud Run,
-> Cloudflare Paid, nuevos proyectos ni recursos de nube. El camino
-> actual es el ejecutor de la Mac con revisión local de pendientes.
-> La comparación a continuación queda solo como antecedente.
+> Decisión vigente: **Mac existente, sin gasto adicional por servicios**.
+> Evaluar nube solo si hace falta y existe un tope total real de USD 5
+> mensuales. No activar Cloud Run, Cloudflare Paid ni cuentas/recursos
+> nuevos. La comparación de opciones pagas abajo queda como antecedente.
+
+### Oracle Always Free: respaldo eventual, no necesario
+
+Oracle ofrece Ubuntu sobre Ampere A1 ARM en la región principal, sujeto
+a capacidad. Allí es viable en principio construir la misma imagen para
+`linux/arm64`; el fixture pasó en CI Linux, no en una VM A1. Playwright
+documenta Ubuntu ARM64, pero el contenedor actual no lleva navegador.
+Haría falta una prueba sintética independiente con Chromium y las
+dependencias del sistema; no migrar perfiles ni copiar OAuth, cookies o
+credenciales. Una VM agregaría operación, custodia, red y un diario
+persistente, sin resolver MFA de portales.
+
+El costo de servicio puede ser **USD 0** si la cuenta permanece solo en
+Always Free y todos los recursos permanecen elegibles, sin pasar a un
+plan pago. El alta verifica tarjeta y puede aplicar una retención
+temporal: no asumir monto fijo para todas las cuentas. Oracle advierte
+que puede no haber capacidad A1 en la región principal y que puede
+recuperar instancias ociosas. No usarlo como único canal para
+vencimientos críticos ni crear tráfico artificial. En Google Cloud
+los topes cubren servicios elegibles y no garantizan un máximo total
+facturado de USD 5, por demoras y cargos fuera del alcance.
+[FAQ de Oracle](https://www.oracle.com/cloud/free/faq/) ·
+[Always Free: capacidad y ociosidad](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) ·
+[Playwright en ARM64](https://playwright.dev/python/docs/intro#system-requirements) ·
+[Límites de los topes de Google Cloud](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps).
 
 ## Operación local sin contratar
 
@@ -28,6 +53,14 @@ bloqueada hasta validar la identidad del proceso con el Llavero ya
 existente; una alternativa supervisada no se considera desatendida.
 El inventario productivo sigue separado y no depende de instalar #77
 sin autorización.
+
+Prueba local del arranque en frío: crear un directorio privado 0700
+dedicado, ejecutar `python -m scripts.fiscal_mac_resume_fixture stage
+--dir <directorio> --at 2026-12-22T08:00:00-03:00` y, en otro proceso,
+`python -m scripts.fiscal_mac_resume_fixture resume --dir <directorio>
+--at 2026-12-22T15:00:00-03:00`. El único resultado esperado es
+`ready_for_offline_review`, con cero acciones externas. La fecha del
+caso es ficticia; no se suspende la Mac ni se instala un timer.
 
 GitHub: se confirmó repositorio público y runners estándar de CI;
 su cómputo para repositorios públicos es gratuito, pero no se verificó
