@@ -104,10 +104,24 @@ func renewableAccess(
 @main enum Bridge {
     static func main() async {
         let operation = CommandLine.arguments.dropFirst()
+        #if RENEWAL_CANDIDATE
+        guard operation == ["--check-renewal"] else {
+            print("unsupported_operation")
+            exit(2)
+        }
+        #else
+        #if DRAFT_CANDIDATE
+        guard operation == ["--process-approved-draft"] else {
+            print("unsupported_operation")
+            exit(2)
+        }
+        #else
         guard operation == ["--check-renewal"] || operation == ["--process-approved-draft"] else {
             print("unsupported_operation")
             exit(2)
         }
+        #endif
+        #endif
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
@@ -124,6 +138,9 @@ func renewableAccess(
                 try await checkRenewal(load: loadKeychainItem, request: transport)
                 print("renewal_verified")
             } else {
+                #if RENEWAL_CANDIDATE
+                throw DraftFailure.disabled
+                #else
                 guard Binding.writerEnabled else { throw DraftFailure.disabled }
                 var input = Data()
                 while let chunk = try FileHandle.standardInput.read(upToCount: 65_536), !chunk.isEmpty {
@@ -134,6 +151,7 @@ func renewableAccess(
                 let journal = try DraftJournal(path: Binding.journal)
                 let id = try await processDraft(job, journal: journal, load: loadKeychainItem, request: transport)
                 print("draft_verified " + id)
+                #endif
             }
         } catch let failure as DraftFailure {
             print(failure.rawValue)

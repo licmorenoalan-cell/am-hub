@@ -91,6 +91,55 @@ class Queue:
         return c.execute("SELECT COALESCE(MAX(revision),1) FROM agenda_revision WHERE job=?",
                          (ident,)).fetchone()[0]
 
+    def resume_fixture_plan(self, scope, proof, fields, now, *, verified_due, approval_until,
+                            approved, agenda_revision):
+        """Inspect the existing journal after a Mac restart; never dispatch."""
+        if (not scope.profile_id.startswith("DEMO-") or not scope.cuit.startswith("00")
+                or scope.email != "fixture@example.com"):
+            raise ValueError("Solo se admite planificación ficticia.")
+        if now.utcoffset() is None or approval_until.utcoffset() is None:
+            raise ValueError("Horario sin zona.")
+        ident, pin = self._id(scope), self._binding(scope, proof, fields)
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as c:
+            c.execute("BEGIN")
+            row = c.execute("SELECT binding,at,state FROM job WHERE id=?", (ident,)).fetchone()
+            if not row or row[0] != pin or approved != pin:
+                return "scope_unverified"
+            if type(agenda_revision) is not int or self._agenda_revision(c, ident) != agenda_revision:
+                return "schedule_superseded"
+            if row[2] != "scheduled":
+                return "reconcile_only"
+            local_now = now.astimezone(ART)
+            if verified_due is None or verified_due != proof.due:
+                return "official_deadline_unverified"
+            if local_now >= approval_until:
+                return "approval_expired"
+            if local_now.date() > verified_due:
+                return "legal_deadline_missed"
+            if proof.vep_expires and local_now.date() >= proof.vep_expires:
+                return "voucher_expiry_requires_review"
+            if local_now < datetime.fromisoformat(row[1]):
+                return "waiting_for_schedule"
+            return "ready_for_offline_review"
+
+    def record_fixture_wake(self, scope, proof, fields, *, agenda_revision):
+        """Only an offline review marker. Must never be consumed as approval."""
+        if (not scope.profile_id.startswith("DEMO-") or not scope.cuit.startswith("00")
+                or scope.email != "fixture@example.com"):
+            raise ValueError("Solo se admite planificación ficticia.")
+        ident, pin = self._id(scope), self._binding(scope, proof, fields)
+        with closing(sqlite3.connect(self.path)) as c, c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT binding,state FROM job WHERE id=?", (ident,)).fetchone()
+            if (row != (pin,"scheduled") or type(agenda_revision) is not int
+                    or self._agenda_revision(c, ident) != agenda_revision):
+                return "reconcile_only"
+            c.execute("CREATE TABLE IF NOT EXISTS fixture_wake(job TEXT, agenda INTEGER,"
+                      "binding TEXT, PRIMARY KEY(job,agenda,binding))")
+            changed = c.execute("INSERT OR IGNORE INTO fixture_wake VALUES (?,?,?)",
+                                (ident,agenda_revision,pin)).rowcount
+            return "offline_review_recorded" if changed else "offline_review_already_recorded"
+
     def tick(self, scope, proof, fields, mailbox, now, *, approved=None, existing_id=None,
              absence_reviewed=False, agenda_revision=1):
         # The caller must obtain a current approval for this exact obligation

@@ -58,6 +58,12 @@ transporte, los secretos y la cuenta son ficticios. No instalar
 acotado con `payload` y `signature` en base64. El backend de aprobación
 privado debe firmar los bytes exactos del payload con Ed25519; solo la
 clave pública va compilada. El propósito es `amhub-fiscal-draft-v1`.
+En el ensayo aislado, el registro de aprobaciones elige los bytes
+autorizados a partir de obligación/revisión/agenda, vuelve a comprobar
+la aprobación antes de usar el sobre y conserva revocaciones al
+reiniciar. Este chequeo no elimina una carrera con un POST ya iniciado:
+para producción falta ligar la autorización al reclamo transaccional
+del trabajo con un solicitante autenticado.
 El contrato incluye la clave estable de obligación, revisión vigente,
 expiración Unix (máximo 15 minutos), remitente, ID de buzón, un solo
 destinatario, asunto, HTML y PDFs (nombre, bytes base64, SHA-256).
@@ -89,10 +95,64 @@ Para revertir: deshabilitar el proceso y cualquier timer futuro, quitar
 solo el binario de las dos ACL específicas y, si se autoriza, revocar
 en Zoho la credencial renovable. No borrar ni modificar otros ítems.
 
+## Resultado del Llavero aislado, sin certificado ni costo
+
+`bash deploy/zoho_bridge/test-keychain-acl.sh` crea y elimina un Llavero
+de archivo descartable y dos entradas sintéticas. Probó, desde un proceso
+nuevo sin stdin y con entorno mínimo, que la ACL acepta un binario
+específico con firma ad hoc. Rechaza otra identidad, la entrada vecina,
+el mismo binario con Llavero bloqueado y el binario vuelto a firmar con
+otra identidad. No toca la ACL ni los secretos reales. No es una prueba
+de un daemon, ni demuestra custodia al arranque con el Llavero bloqueado.
+
+Alternativa local sin certificado comercial: si Alan acepta una
+autorización por **build exacto**, preparar el puente revisado con
+firma ad hoc y proteger la ruta y configuración contra escritura
+del usuario de ejecución; registrar SHA-256, CDHash y ruta. Antes de
+conceder acceso real, comprobar que el ACL identifica ese artefacto
+con las pruebas positivas y negativas, y aprobar **solo lectura de
+las dos entradas OAuth de Zoho** para ese binario. Con OAuth vigente,
+necesita la credencial renovable **y** el secreto del cliente; autorizar
+solo el refresh token no permite renovar con la app actual. No ampliar
+la lista de confianza de ninguna otra entrada. Cada actualización del
+binario requiere nueva revisión y, si corresponde, nueva autorización
+por build. Esto no sustituye la firma organizacional estable, ni prueba
+aislamiento frente a un administrador del sistema.
+
+Sin Alan presente: solo después de esa prueba real podrá funcionar
+mientras la Mac esté despierta, con sesión iniciada y Llavero
+desbloqueado. Si el Llavero se bloquea o falta permiso, conservar el
+pendiente; no almacenar una clave de desbloqueo ni modificar la
+política del sistema. Aún falta el firmante privado de órdenes, el
+diario/control de alcance autorizado y, por separado, el mecanismo
+de arranque. El catálogo y la vista previa sin conectores son los
+únicos candidatos a despliegue con banderas apagadas tras revisión;
+no habilitan el ejecutor, borradores ni operaciones fiscales.
+
 ## Reproducir sin tocar cuentas ni Llavero
 
+### Arranque manual en la Mac
+
+El comando de preparación local `python -m scripts.fiscal_local_review
+--fixture-dir <directorio-0700>` usa el mismo diario al cerrar y volver a
+abrir el proceso. Con `--fixture-qr-recovered`, prueba recuperar únicamente
+el QR del VEP ficticio ya registrado. No carga el Llavero, no llama la API
+y no instala LaunchAgent/daemon.
+
+Para el siguiente ensayo **solo de renovación**, el operador ejecutaría
+directamente el binario nativo exacto con `--check-renewal`, previa
+verificación de firma, hash y ubicación de solo lectura. Python/Terminal
+no necesitan leer entradas. Primero verificar que el build ficticio
+produce `keychain_unavailable` sin acceso. La lectura del secreto OAuth y
+credencial renovable requiere acceso **solo para ese binario**, a **esas
+dos entradas**, y aprobación puntual de Alan. En esta Mac no se verificó
+todavía esa ACL con un binario firmado. Si macOS exige interacción, no
+otorgar «Permitir siempre» a herramientas genéricas. El escritor real,
+timer y conexión al inventario siguen apagados. No se renovó Zoho en
+esta prueba.
+
 ```sh
-swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,FixtureBinding,FixtureCheck}.swift -lsqlite3 -o "$directorio_de_prueba/fixture"
+swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,DraftApproval,FixtureApprovalBackend,FixtureBinding,FixtureCheck}.swift -lsqlite3 -o "$directorio_de_prueba/fixture"
 "$directorio_de_prueba/fixture"
 ```
 

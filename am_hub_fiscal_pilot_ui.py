@@ -1,5 +1,6 @@
 """Administrator-only report using built-in synthetic cases."""
 import json
+import os
 
 from am_hub_fiscal_pilot import DEMO_DAY, demo_cases, dry_run
 
@@ -12,6 +13,33 @@ def render(st):
         return
     st.subheader(LABEL)
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
+    if os.getenv("AMHUB_FISCAL_PERIOD_PREVIEW") == "1" and st.checkbox("Simular próxima cuota y seguimiento de VEP"):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from am_hub_fiscal_period_materialization import preview_monthly_fixtures
+
+        st.caption("La prueba usa tres cuentas ficticias y un diario temporal. No carga tarjetas ni documentos reales.")
+        recovered = st.checkbox("Simular recuperación del QR del mismo VEP")
+        with TemporaryDirectory(prefix="amhub-period-fixture-") as tmp:
+            report = preview_monthly_fixtures(Path(tmp).resolve(), recovered_fixture=recovered)
+        rows = report["casos"]
+        plan_labels = {"planificado": "Nueva en prueba", "periodo_existente": "Ya existe"}
+        st.dataframe([{
+            "Caso": row["caso"], "Período": row["periodo"],
+            "Tarjeta": plan_labels.get(row["plan"], "Revisar"),
+            "Vencimiento legal": row["seguimiento"]["vencimiento_legal"],
+            "Expiración VEP": row["seguimiento"]["expiracion_vep"],
+            "QR": row["seguimiento"]["qr"], "Borrador ficticio": row["seguimiento"]["borrador"],
+        } for row in rows], hide_index=True)
+        selected = st.selectbox("Ver evidencia anterior y siguiente paso", range(len(rows)),
+                                format_func=lambda i: rows[i]["caso"])
+        row = rows[selected]
+        st.caption(f'VEP: {row["seguimiento"]["estado_vep"]} · '
+                   f'Segunda corrida: {"sin duplicados" if row["segunda_corrida"] in {"ya_materializado","periodo_existente"} else "revisar"}')
+        st.info(row["seguimiento"]["proximo_paso"])
+        st.json({**row, "seguimiento": {k: str(v) if hasattr(v,"isoformat") else v
+                                       for k,v in row["seguimiento"].items()}})
+        return
     if st.button("Ensayar pausa y reanudación del navegador"):
         from os import getenv
         from am_hub_fiscal_browser_worker import fixture_smoke
@@ -68,12 +96,21 @@ def render(st):
         st.json(result)
         return
     if st.checkbox("Comparar cobertura fiscal por obligación"):
-        from am_hub_fiscal_route_acceptance import preview
-        from am_hub_fiscal_route_delivery import SCENARIOS, preview_delivery
-        st.caption("Tarjetas ficticias y evidencia simulada. Un resultado favorable no acredita acceso ni operaciones reales.")
-        st.dataframe(preview(), hide_index=True)
+        from am_hub_fiscal_document_readiness import document_readiness
+        from am_hub_fiscal_route_delivery import SCENARIOS
+        st.caption("Solo simulación. La fecha proviene del catálogo para el período de prueba; ningún resultado acredita presentación, pago ni envío real.")
         scenario = st.selectbox("Ensayar entrega en las siete rutas", SCENARIOS)
-        st.dataframe(preview_delivery(scenario)["rutas"], hide_index=True)
+        report = document_readiness(scenario=scenario)
+        rows = report["rutas"]
+        st.dataframe([{"Impuesto": row["impuesto"], "Jurisdicción": row["jurisdiccion"],
+                       "Período": row["periodo"], "Vencimiento de catálogo": row["vencimiento_oficial"] or row["bloqueo_fecha"],
+                       "Presentación real": row["presentacion_real"], "Pago real": row["pago_real"],
+                       "Borrador de prueba": row["borrador_simulado"]} for row in rows], hide_index=True)
+        selected = st.selectbox("Ver documentos y bloqueos de una ruta", range(len(rows)),
+                                format_func=lambda i: f'{rows[i]["impuesto"]} · {rows[i]["jurisdiccion"]}')
+        st.json(rows[selected])
+        st.download_button("Descargar matriz de prueba", json.dumps(report, ensure_ascii=False, indent=2),
+                           file_name="piloto-fiscal-documentos-simulados.json", mime="application/json")
         return
     if st.checkbox("Ver cobertura de tarjetas recurrentes (prueba)"):
         from am_hub_fiscal_card_schedule import demo_config, plan
