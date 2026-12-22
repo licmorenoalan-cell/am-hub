@@ -38,6 +38,10 @@ for attempt in {1..40}; do
   if [[ $attempt == 40 ]]; then echo "Fixture database not ready" >&2; exit 1; fi
   sleep 1
 done
+docker exec -i "$run_id-db" psql -U worker_fixture -d worker_fixture -v ON_ERROR_STOP=1 \
+  < deploy/portable_worker/approval_registry_fixture.sql >/dev/null
+docker exec -i "$run_id-db" psql -U worker_fixture -d worker_fixture -v ON_ERROR_STOP=1 -tAq \
+  < deploy/portable_worker/approval_registry_test.sql
 docker run -d --name "$run_id-mail" --network "$network" --network-alias fixture-mail \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   --entrypoint python -v "$PWD/deploy/portable_worker/fixture_mail.py:/fixture_mail.py:ro" \
