@@ -64,7 +64,7 @@ from am_hub_role_views import (
     ACCOUNTING_PAGES, ADMIN_PAGES, attention, configured, pending_material, team_accounting, visible_campaign,
 )
 from am_hub_auth import crear_token_sesion, validar_token_sesion
-from am_hub_team_portal import assigned_team_portal_tasks, team_portal_due_label
+from am_hub_team_portal import assigned_team_portal_tasks, owns_team_internal_task, team_portal_due_label
 from am_hub_tax_calendar import announce_release
 from am_hub_verified_iva import (eligible as iva_legacy_eligible,
                                 inspect_or_apply as verified_iva_close, preventive_reference as iva_control_period)
@@ -3789,7 +3789,10 @@ def sidebar():
             menu = "Sin clientes asignados"
         else:
             destino_cliente = st.session_state.pop("portal_tareas_cliente_destino", None)
-            if role == "equipo" and destino_cliente in clientes_asignados:
+            if role == "equipo" and destino_cliente == "":
+                # Internal work does not switch the operational client context.
+                st.session_state["portal_tareas_filtro_destino"] = ""
+            elif role == "equipo" and destino_cliente in clientes_asignados:
                 st.session_state["cliente_equipo_activo"] = destino_cliente
                 st.session_state["portal_tareas_filtro_destino"] = destino_cliente
             target_piece = st.session_state.get("tarea_creativa_destino")
@@ -6672,6 +6675,50 @@ def render_resumen_cuenta_corriente_inicio(cliente, *, preview=False):
 
 
 
+def cargar_tareas_propias_sin_cliente(columnas, username):
+    from sqlalchemy.exc import SQLAlchemyError
+    if not username:
+        return []
+    if usar_postgres():
+        # Restrict the query itself as well as the result before display.
+        consulta = sql_text(
+            f'SELECT {_sql_cols(columnas)} FROM "tareas" '
+            '''WHERE COALESCE(TRIM("cliente"), '') = ''
+                 AND LOWER(TRIM("unidad")) = 'am consultora'
+                 AND LOWER(TRIM("responsable_am")) = LOWER(TRIM(:username))'''
+        )
+        try:
+            with get_postgres_engine().connect() as conn:
+                tareas = pd.read_sql(consulta, conn, params={"username": username})
+        except SQLAlchemyError:
+            LOGGER.exception("No se pudieron leer tareas internas propias sin cliente.")
+            return []
+    else:
+        tareas = read_csv(TAREAS_PATH, columnas)
+    return [row for row in tareas.fillna("").to_dict("records") if owns_team_internal_task(row, username)]
+
+
+def configurar_destino_tarea_propia_sin_cliente(state, role, cliente_fijo, internas_propias, tareas_vista_base):
+    if role != "equipo":
+        return
+    id_propia = state.pop("portal_tarea_propia_sin_cliente", "")
+    if not id_propia or id_propia not in internas_propias:
+        return
+    matches = tareas_vista_base[tareas_vista_base["id"].astype(str).eq(id_propia)]
+    if len(matches) != 1:
+        return
+    # These are display filters only, never a permission grant.
+    state["filtro_cliente_tareas_multi_equipo"] = ["Sin cliente"]
+    state["filtro_unidad_tareas_multi_equipo"] = ["AM Consultora"]
+    state["filtro_responsable_tareas_multi_equipo"] = [str(matches.iloc[0]["responsable_am"])]
+    state["filtro_estado_tareas_multi_equipo"] = ["Activas"]
+    state["filtro_categoria_tareas_multi_equipo"] = []
+    state["filtro_prioridad_tareas_multi_equipo"] = []
+    state["filtro_recurrencia_tareas_multi_equipo"] = []
+    state[f"busqueda_tareas_visible_equipo_{cliente_fijo}"] = ""
+    state["tarea_abierta_id"] = id_propia
+
+
 def render_tareas_propias_portal_equipo(cliente):
     """Show no internal task data until role and active client have been checked."""
     role = st.session_state.get("role", "")
@@ -6688,7 +6735,8 @@ def render_tareas_propias_portal_equipo(cliente):
     name = st.session_state.get("name", "")
     identificadores = read_csv(USUARIOS_PATH, ["username", "name"]).fillna("").to_dict("records")
     propias = assigned_team_portal_tasks(
-        tareas.fillna("").to_dict("records"), role=role, client=cliente,
+        tareas.fillna("").to_dict("records") + cargar_tareas_propias_sin_cliente(columnas, username),
+        role=role, client=cliente,
         visible_clients=clientes, username=username, name=name, users=identificadores,
     )
     def mostrar(tarea, index):
@@ -6697,20 +6745,23 @@ def render_tareas_propias_portal_equipo(cliente):
         items = parsear_checklist_tarea(tarea.get("checklist"))
         completos = sum(bool(item.get("hecho", False)) for item in items)
         st.caption(
-            f"{destino} · {tarea['estado']} · Vence: {team_portal_due_label(tarea.get('fecha_limite'))}"
+            f"{destino or 'AM Consultora · Sin cliente'} · {tarea['estado']}"
+            f" · Vence: {team_portal_due_label(tarea.get('fecha_limite'))}"
             f" · Checklist: {completos}/{len(items)}"
         )
-        if "Tareas" in menu_por_servicios_cliente_para_equipo(destino) and st.button(
+        if "Tareas" in menu_por_servicios_cliente_para_equipo(destino or cliente) and st.button(
             "Ver en Tareas internas", key=f"abrir_tarea_propia_portal_{index}"
         ):
             st.session_state["menu_equipo_destino"] = "Tareas"
             st.session_state["portal_tareas_cliente_destino"] = destino
+            if not destino:
+                st.session_state["portal_tarea_propia_sin_cliente"] = str(tarea.get("id") or "")
             st.rerun()
 
     with st.container(border=True):
         st.subheader("Tus tareas pendientes")
         if not propias:
-            st.caption("No hay tareas activas asignadas a vos en tus clientes.")
+            st.caption("No hay tareas activas asignadas a vos en tus clientes ni internas.")
             return
         for index, tarea in enumerate(propias[:5]):
             mostrar(tarea, index)
@@ -11218,6 +11269,7 @@ def editorial_repo(cliente, *, client_view=False):
                 for row in rows
             )
         repo.can_assign_creative_editor = can_assign_creative_editor
+        repo.linked_task_cycle_available = usar_postgres()
 
         def account_eligible(stage, actor):
             identity = load_users().get(actor)
@@ -11299,6 +11351,9 @@ def render_editorial_module(cliente, mode="calendar", *, marketing=False):
                 data = read_csv_cliente(CLIENTES_PATH, ["cliente", "rubro"], cliente)
                 if not data.empty and pd.notna(data.iloc[0]["rubro"]):
                     activity = str(data.iloc[0]["rubro"]).strip()
+            role = st.session_state.get("role", "")
+            # editorial_repo already revalidates the live user and the assigned client.
+            equipo_semanal = marketing and role == "equipo" and bool(servicios_activos_cliente(cliente).get("digital"))
             pieza_tarea = st.session_state.pop("tarea_creativa_destino", None) if marketing else None
             if pieza_tarea and repo.access.role == "staff" and pieza_tarea[0] == cliente:
                 from am_hub_editorial_internal_review import can_edit_piece, policy_for
@@ -11312,8 +11367,9 @@ def render_editorial_module(cliente, mode="calendar", *, marketing=False):
                           sources=lambda periodo: editoriales_fuentes(cliente, periodo),
                           reports=mode == "reports" and (marketing or st.session_state.get("sidebar_page_changed", True)),
                           marketing=marketing, activity=activity,
-                          staff_weekly=marketing and st.session_state.get("username") == "alan"
-                          and st.session_state.get("role") == "admin_general",
+                          staff_weekly=equipo_semanal or (
+                              marketing and st.session_state.get("username") == "alan" and role == "admin_general"),
+                          staff_version_labels=equipo_semanal,
                           client_section=client_section,
                           tracking_target=target[1] if target and target[0] == cliente and repo.access.role == "cliente" else None,
                           historical=(lambda period=None: render_reportes_gestion_legacy(cliente, "equipo",
@@ -12697,7 +12753,7 @@ def render_crear_tarea_creativa():
     """Separate form in Tareas internas; a common task never enters editorial."""
     from sqlalchemy.exc import SQLAlchemyError
     from am_hub_editorial_account_review import account_policy, set_account_policy
-    from am_hub_editorial_task_link import create_linked_task, enrollment_policy
+    from am_hub_editorial_task_link import create_linked_task, create_draft_and_task, enrollment_policy
     if not usar_postgres():
         return
     pilot = os.getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
@@ -12750,8 +12806,36 @@ def render_crear_tarea_creativa():
             return
         client = st.selectbox("Cliente con revisión activa", tuple(allowed), key="cliente_tarea_creativa")
         repo, policy = allowed[client]
-        drafts = {p["id"]: p for p in repo.pieces() if p["state"] == "Borrador" and not p.get("shared")
-                  and not p.get("internal_review") and not p.get("_internal_workflow")}
+        from datetime import datetime, time
+        from am_hub_editorial import CHANNELS, FORMATS, TZ
+        crear = st.radio("Pieza del calendario", ("Vincular borrador existente", "Crear un borrador nuevo"), horizontal=True)
+        if crear == "Crear un borrador nuevo":
+            st.caption(f"Cliente: {client} · Responsable: {policy.editor}")
+            with st.form("tarea_creativa_borrador_nuevo"):
+                title = st.text_input("Título de la pieza", max_chars=255)
+                channel = st.selectbox("Red", CHANNELS)
+                format = st.selectbox("Formato de publicación", FORMATS)
+                publication_day = st.date_input("Fecha prevista de publicación", value=date.today())
+                publication_time = st.time_input("Hora prevista de publicación", value=time(9))
+                briefing = st.text_area("Briefing interno", max_chars=4000)
+                due = st.date_input("Entrega interna a Alan", value=date.today())
+                priority = st.selectbox("Prioridad", ("Alta", "Media", "Baja"), index=1)
+                if st.form_submit_button("Crear tarea y borrador privado", type="primary"):
+                    try:
+                        create_draft_and_task(repo, title=title,
+                            scheduled=datetime.combine(publication_day, publication_time, tzinfo=TZ),
+                            channel=channel, format=format, briefing=briefing, due=due, priority=priority)
+                    except (PermissionError, ValueError) as error:
+                        st.error(str(error))
+                    except SQLAlchemyError:
+                        LOGGER.exception("No se pudo crear la pieza y la tarea.")
+                        st.error("No se pudo guardar. No se creó ninguna pieza ni tarea nueva.")
+                    else:
+                        _limpiar_cache_postgres()
+                        st.success("Tarea y borrador vinculados. No se compartió con el cliente.")
+            return
+        drafts = {p["id"]: p for p in repo.pieces()
+                  if p["state"] == "Borrador" and not p.get("shared") and not p.get("internal_review") and not p.get("_internal_workflow")}
         if not drafts:
             st.info("No hay borradores elegibles. Primero creá un borrador en el calendario sin compartir.")
             return
@@ -12873,6 +12957,10 @@ def render_tareas_internas(cliente_fijo="", modo="admin"):
     tareas_full = normalizar_tareas_internas(
         cargar_tareas_internas()
     )
+    internas_propias = (
+        {str(row["id"]) for row in tareas_full.to_dict("records") if owns_team_internal_task(row, username)}
+        if modo == "equipo" and role == "equipo" else set()
+    )
     tareas_full["_categoria_visual"] = [
         categoria_visual_tarea(categoria, titulo)
         for categoria, titulo in zip(
@@ -12978,6 +13066,7 @@ def render_tareas_internas(cliente_fijo="", modo="admin"):
 
         tareas_vista_base = tareas_full[
             responsable_normalizado.eq(str(username))
+            | tareas_full["id"].astype(str).isin(internas_propias)
             |
             (
                 cliente_normalizado.isin(
@@ -14045,6 +14134,12 @@ def render_tareas_internas(cliente_fijo="", modo="admin"):
 
     st.markdown("### " + ("Board" if current_language() == "en" else "Tablero"))
 
+    destino_portal = st.session_state.pop("portal_tareas_filtro_destino", None) if modo == "equipo" else None
+    if destino_portal == "":
+        configurar_destino_tarea_propia_sin_cliente(
+            st.session_state, role, cliente_fijo, internas_propias, tareas_vista_base,
+        )
+
     busqueda_tareas = st.text_input(
         "🔎 " + ui("Buscar tarjetas"),
         placeholder="Title, description, client, owner..." if current_language() == "en" else "Título, descripción, cliente, responsable...",
@@ -14120,7 +14215,7 @@ def render_tareas_internas(cliente_fijo="", modo="admin"):
         ]
     )
 
-    if modo == "equipo" and st.session_state.pop("portal_tareas_filtro_destino", None) == cliente_fijo:
+    if modo == "equipo" and destino_portal == cliente_fijo:
         if cliente_fijo in clientes_permitidos and cliente_fijo in clientes_en_tareas:
             st.session_state["filtro_cliente_tareas_multi_equipo"] = [cliente_fijo]
 

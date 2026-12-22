@@ -360,6 +360,9 @@ class Editorial:
                     v["approved_at"] = now().isoformat(timespec="minutes")
                 if action == "Cancelado":
                     v["approved"] = False
+                if action == "Cambios solicitados" and policy and (doc.get("linked_creative_task") or getattr(self, "linked_task_cycle_available", False)):
+                    from am_hub_editorial_task_link import return_task_for_changes
+                    return_task_for_changes(self, conn, ident, policy.editor)
                 v["state"] = action
                 doc["history"].append(self._event(v["number"], action, note))
                 self._save(conn, "piece", ident, rev, doc)
@@ -409,9 +412,7 @@ class Editorial:
                 for i, rev, d in rows]
 
     def save_shoot(self, expected, fields, ident=None):
-        from am_hub_editorial_internal_review import can_edit_piece
-        if not can_edit_piece(self):
-            raise PermissionError("No tenés permiso para editar piezas de esta cuenta.")
+        self._staff()
         ident = ident or uuid4().hex
         share_location = bool(fields.get("location_shared"))
         fields = {k: str(fields.get(k, "")).strip() for k in (
