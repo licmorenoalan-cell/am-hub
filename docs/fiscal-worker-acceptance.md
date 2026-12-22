@@ -36,3 +36,7 @@ reconcilia por ID; no se reenvía ni se crea otro automáticamente.
 La RG 5705 art. 2 documenta Portal IVA para F.2051. Importar insumos no es
 presentar una DDJJ. No se validó un lector autorizado ni una sesión activa;
 no usar endpoints internos, reintentar credenciales o pasar desafíos.
+
+## Señales del preflight IVA
+
+El timer de referencia sigue deshabilitado. El comando de preflight emite JSON sin identidades ni DSN: `codigo`, `estado` y `requiere_revision`. `disabled` y `scheduled` son esperas normales. `reader_missing` significa que tarjeta y fecha concilian pero aún no hay lector autorizado; no acredita presentación, VEP ni borrador. Un permiso vencido, tarjeta no elegible, inventario no verificable o configuración inválida requieren revisión interna. El JSON se puede recoger del journal del servicio cuando se instale; no se habilitaron alertas ni destinos externos.

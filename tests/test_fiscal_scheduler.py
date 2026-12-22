@@ -1,4 +1,5 @@
 from datetime import datetime,timedelta
+import json
 
 import am_hub_fiscal_scheduler as scheduler
 from am_hub_fiscal_dispatch import ART
@@ -22,3 +23,17 @@ def test_scheduler_checks_window_and_exact_period_before_invoking_any_connector(
     assert not calls
     assert "no elegible" in scheduler.preflight(None,job,now)["estado"]
     assert calls==[dict(account="DEMO",profile_id="DEMO-1",card_id="DEMO-T1")]
+
+
+def test_monitoring_output_distinguishes_disabled_from_bad_config(monkeypatch,capsys):
+    monkeypatch.setattr("sys.argv",["test"])
+    monkeypatch.delenv("AMHUB_FISCAL_READ_PREFLIGHT",raising=False)
+    assert scheduler.main()==0
+    assert json.loads(capsys.readouterr().out)==dict(codigo="disabled",estado="Deshabilitado",requiere_revision=False)
+    monkeypatch.setenv("AMHUB_FISCAL_READ_PREFLIGHT","1")
+    monkeypatch.setenv("AMHUB_FISCAL_READONLY_DATABASE_URL","INVALID-PRIVATE-VALUE")
+    assert scheduler.main()==2
+    captured=capsys.readouterr()
+    report=json.loads(captured.out)
+    assert report["codigo"]=="missing_config" and report["requiere_revision"] is True
+    assert "INVALID-PRIVATE-VALUE" not in captured.out+captured.err

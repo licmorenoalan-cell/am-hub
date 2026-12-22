@@ -13,6 +13,11 @@ from am_hub_fiscal_card_schedule import preview_existing_scope
 from am_hub_fiscal_dispatch import ART
 
 
+def _outcome(code, message, *, attention=False, **details):
+    """Bounded, non-identifying status for a timer or an internal monitor."""
+    return {"codigo": code, "estado": message, "requiere_revision": attention, **details}
+
+
 def read_inventory(engine, *, account, profile_id, card_id):
     args = dict(account=account, profile=profile_id, card=card_id)
     with engine.connect() as c:
@@ -32,27 +37,27 @@ def read_inventory(engine, *, account, profile_id, card_id):
 def preflight(engine, job, now):
     expected = {"account","profile_id","card_id","cuit","period","scheduled","expires"}
     if not isinstance(job,dict) or set(job)!=expected or not all(isinstance(v,str) and v for v in job.values()):
-        return {"estado":"Bloqueado: alcance incompleto"}
+        return _outcome("invalid_scope", "Bloqueado: alcance incompleto", attention=True)
     try:
         scheduled,expires = (datetime.fromisoformat(job[k]) for k in ("scheduled","expires"))
     except ValueError:
-        return {"estado":"Bloqueado: horario o permiso inválidos"}
+        return _outcome("invalid_window", "Bloqueado: horario o permiso inválidos", attention=True)
     if any(v.utcoffset() is None for v in (now,scheduled,expires)) or expires<scheduled:
-        return {"estado":"Bloqueado: horario o permiso inválidos"}
+        return _outcome("invalid_window", "Bloqueado: horario o permiso inválidos", attention=True)
     if now>expires:
-        return {"estado":"Bloqueado: permiso vencido"}
+        return _outcome("expired", "Bloqueado: permiso vencido", attention=True)
     if now<scheduled:
-        return {"estado":"Programado"}
+        return _outcome("scheduled", "Programado")
     try:
         records=read_inventory(engine,account=job["account"],profile_id=job["profile_id"],card_id=job["card_id"])
         rows,_=preview_existing_scope(job["profile_id"],job["account"],job["cuit"],[job["card_id"]],*records)
     except (ValueError,SQLAlchemyError):
-        return {"estado":"Bloqueado: inventario o identidad no verificables"}
+        return _outcome("inventory_unverified", "Bloqueado: inventario o identidad no verificables", attention=True)
     if len(rows)!=1 or (rows[0]["key"].tax,rows[0]["key"].jurisdiction,rows[0]["key"].period)!=(
             "IVA","NACIONAL",job["period"]):
-        return {"estado":"Bloqueado: tarjeta no elegible para el período aprobado"}
-    return {"estado":"Tarjeta y fecha conciliadas; falta lector fiscal autorizado",
-            "vencimiento":rows[0]["due"].isoformat()}
+        return _outcome("ineligible_card", "Bloqueado: tarjeta no elegible para el período aprobado", attention=True)
+    return _outcome("reader_missing", "Tarjeta y fecha conciliadas; falta lector fiscal autorizado",
+                    attention=True, vencimiento=rows[0]["due"].isoformat())
 
 
 def main():
@@ -63,11 +68,13 @@ def main():
     parser.add_argument("--scope",type=Path)
     args=parser.parse_args()
     if os.getenv("AMHUB_FISCAL_READ_PREFLIGHT")!="1":
-        print('{"estado":"Deshabilitado"}')
+        print(json.dumps(_outcome("disabled", "Deshabilitado"), ensure_ascii=False))
         return 0
     url=os.getenv("AMHUB_FISCAL_READONLY_DATABASE_URL","")
     if not args.scope or not url.startswith("postgresql+psycopg://"):
-        parser.error("Falta alcance privado o DSN PostgreSQL de solo lectura.")
+        print(json.dumps(_outcome("missing_config", "Falta alcance privado o DSN PostgreSQL de solo lectura.",
+                                  attention=True), ensure_ascii=False))
+        return 2
     try:
         fd=os.open(args.scope,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         with os.fdopen(fd,"rb") as f:
@@ -78,7 +85,9 @@ def main():
         with closing_engine(url) as engine:
             print(json.dumps(preflight(engine,job,datetime.now(ART)),ensure_ascii=False))
     except (OSError, ValueError, TypeError, SQLAlchemyError):
-        parser.exit(2,"Configuración o consulta no verificable. No se ejecutó ningún trámite.\n")
+        print(json.dumps(_outcome("invalid_config", "Configuración o consulta no verificable.",
+                                  attention=True), ensure_ascii=False))
+        return 2
     return 0
 
 
