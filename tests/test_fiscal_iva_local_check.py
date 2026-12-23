@@ -62,6 +62,19 @@ def test_dual_panel_payable_and_duplicate_filing_block():
     assert compare(ddjj.replace("$ 50,00", "$ 51,00", 1), ack)["presentacion"] == "No acreditada"
     assert compare(ddjj, ack, expected_period="2026-10")["presentacion"] == "No acreditada"
 
+    historical = ddjj.replace(
+        "Saldo técnico a favor de ARCA   $ 50,00\n Saldo a favor",
+        "Determinación de la posición mensual\n Saldo técnico a favor de ARCA   $ 50,00\n Saldo a favor"
+    ).replace(
+        " Total de retenciones, percepciones y pagos a cuenta neto de restituciones   $ 2,00\n", ""
+    ).replace("Saldo de impuesto a favor de ARCA   $ 40,00", "Saldo de impuesto a favor de ARCA   $ 42,00")
+    assert compare(historical, ack)["resultado_ddjj"] == "Saldo a pagar informado"
+    assert compare(historical.replace("$ 42,00", "$ 40,00"), ack)["presentacion"] == "No acreditada"
+    assert compare(historical.replace("Saldo de impuesto", "Ajuste desconocido $ 0,00\n Saldo de impuesto"),
+                   ack)["presentacion"] == "No acreditada"
+    assert compare(historical.replace("Determinación de la posición mensual", ""),
+                   ack)["presentacion"] == "No acreditada"
+
 
 def test_expanded_panel_can_have_a_technical_debit_and_a_final_credit():
     digest = "b" * 32

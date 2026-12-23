@@ -94,3 +94,35 @@ transaccional antes del despacho. Para Zoho, validar el escritor en un
 único expediente autorizado con destinatario validado, documentación
 revisada y ausencia de aviso demostrada; reconciliar por ID, sin envío.
 Certificar ese camino no autoriza presentar, emitir volantes ni pagar.
+
+## Protocolo de aceptación de un expediente histórico a pagar
+
+El archivo ampliado contiene un F.2051 y su acuse independiente que
+concilian por titular, período, transacción, fecha y huella declarada.
+El VEP archivado coincide por titular, impuesto, período y monto; imprime
+expiración y está vencido al corte de la revisión. No contiene referencia
+a la transacción del F.2051. Esto no establece vínculo transaccional ni
+imputación: conservarlo como evidencia histórica, no reutilizarlo.
+En CM03 se halló detalle jurisdiccional conciliado para otro caso, pero
+no su ticket de la misma transacción. Las copias de los tickets de las
+rectificativas no agregan el cuerpo de esas declaraciones.
+
+1. Fijar una ficha y una sola tarjeta revisada; registrar en local
+   titular/CUIT, impuesto/jurisdicción, período, secuencia, transacción
+   y fecha de corte. Si no hay coincidencia única, cerrar como incompleto.
+2. Cotejar el par documental con ese alcance. Para CM03 exigir detalle
+   y ticket de la misma transacción. Para IVA exigir saldo final y una
+   evidencia oficial que vincule DDJJ y VEP por transacción; no basta
+   que los montos coincidan. Separar expiración, estado e imputación.
+3. Conservar los bytes y el resultado solo en expediente privado. Guardar
+   la decisión de no repetir: una DDJJ acreditada no se vuelve a presentar;
+   un VEP histórico, incierto o vencido no se reemite en el piloto. No
+   preparar un aviso si existe uno previo, evidencia de pago o incertidumbre.
+4. Reproducir el flujo con identidades y PDFs ficticios. Al reiniciar, la
+   misma revisión produce el mismo resultado y no duplica borrador. Ante
+   un guardado incierto, verificar solo el ID conocido y los hashes de
+   adjuntos; si falta el ID, dejarlo pendiente de revisión humana.
+5. Próximo acceso real, solo con autorización individual de lectura:
+   pedir el detalle o movimiento oficial que falta, sin usar botones de
+   carga, emisión, presentación, pago o correo. Si no está disponible
+   no ampliar el alcance. La prueba termina sin ninguna de esas operaciones.
