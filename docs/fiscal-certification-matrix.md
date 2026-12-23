@@ -1,0 +1,45 @@
+# Certificación fiscal supervisada (automatización apagada)
+
+No usar la existencia de una tarjeta, un saldo técnico, un VEP ni un
+borrador como constancia de presentación o de pago. Cada avance exige una
+obligación exacta (titular, impuesto, período, jurisdicción y revisión) y
+evidencia independiente por etapa. Este plan no autoriza ninguna operación.
+
+| Ruta | Evidencia ya disponible o ensayo | Evidencia pendiente y prueba de solo lectura |
+|---|---|---|
+| IVA | Caso de saldo a favor enlazado a tarjeta exacta y cotejado con F.2051/acuse archivado. También se concilió otro par histórico con saldo a pagar. El parser de doble panel distingue saldo técnico y final. | Para cerrar el caso a pagar: tarjeta exacta, comprobante del mismo VEP con impuesto/período/importe y fecha de expiración, e información independiente de estado e imputación. Verificar aviso previo antes de siquiera considerar un borrador. No volver a presentar ni emitir. |
+| Convenio CM03 | Ensayo art. 2 por jurisdicción: coeficientes, bases, saldos no compensados y acuse separado. Hay constancias históricas para revisión documental. | Un único caso autorizado con CM03, detalle de jurisdicciones y acuse inequívocamente vinculados a misma identidad, período, transacción y secuencia. Aceptación de XML/lote, si se afirma, requiere su comprobante propio; XML no equivale a declaración. |
+| ARBA local | Lote de deducciones y acuse separados en fixtures; bloqueo ante discrepancias. | R-606M y acuse de misma transacción/secuencia, y ticket de aceptación del lote exacto si se verifica importación. Conciliar saldo y movimiento de pago de forma independiente. |
+| AGIP local | El patrón histórico reconoce el ticket F.5220 con coincidencia de transacción, pero no acredita secuencia ni presentación por sí solo. | Par F.5220 y ticket correlacionado, con secuencia y saldo verificables. Layout de carga integral vigente no certificado. |
+| CCMA | Un VEP mensual archivado y su comprobante externo previamente verificado se pueden reconciliar en lectura local; no acredita imputación. En fixtures se recupera el QR del mismo VEP, se rechaza un QR ajeno y se concilia por ID tras un guardado incierto. | Lectura delegada que confirme período, componentes y movimiento de imputación; para un QR, observación que vincule su huella con el PDF del mismo volante. El caso con comprobante externo debe bloquear un nuevo VEP y todo nuevo aviso. |
+| Zoho | Hubo prueba supervisada de un único borrador sintético sin envío y relectura semántica exacta del mismo ID. Los fixtures verifican HTML, enlaces, destinatario, adjuntos e idempotencia. | No repetir esa prueba. Antes de producción, aprobar un escritor de alcance exacto y verificar destinatario/orden vigente y ausencia de aviso. Ante timeout, solo reconciliar un ID conocido; jamás volver a guardar por incertidumbre. El PNG/QR del ensayo no está habilitado en un escritor real. |
+
+## Puerta de CI
+
+Los checks ARM64 de #92, #93 y #94 se cancelaron con cero pasos y sin
+runner asignado. El mismo bloque pasó en Mac ARM64 local y en el runner
+Intel de #94 (además de Linux). Eso sitúa la cancelación antes de ejecutar
+el código del job; no prueba si la causa fue capacidad o la política del
+servicio. Intel y la ejecución local son evidencia adicional, no un pase
+del check ARM64. No bajar el gate ni relanzar en bucle.
+
+## Próximo ensayo
+
+1. Mantener automatización, correo y escrituras OFF. Usar un solo caso
+   archivado cuyo alcance esté autorizado y un directorio privado, sin
+   copiar documentos a Git/CI.
+2. Cotejar la tarjeta y los respaldos; informar presentación, VEP,
+   imputación y aviso en campos separados. Si falta una constancia,
+   dejar explícitamente el estado sin verificar. No sustituir con otro
+   contribuyente ni un volante de otro período.
+3. Probar únicamente con un buzón ficticio un corte tras guardar:
+
+   ```sh
+   python -m pytest -q tests/test_fiscal_orchestration_fixture.py -k ccma_qr
+   ```
+
+   Debe haber un único intento de guardado, ningún envío, rechazo de otro
+   titular y relectura por ID con el QR exacto.
+4. Aunque se complete la lectura documental, no activar despachos hasta
+   acreditar aprobación vigente en servidor y autorización específica
+   del adaptador. La matriz no certifica operación desatendida.

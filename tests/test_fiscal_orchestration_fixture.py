@@ -163,6 +163,35 @@ def test_ccma_qr_recovery_stays_with_exact_voucher_and_drafts_once(evidence):
     assert len(box.drafts) == 1
 
 
+def test_ccma_qr_timeout_after_save_reconciles_without_second_post(evidence, monkeypatch):
+    from hashlib import sha256
+    queue, clock, _, mono, records = evidence
+    base = records[mono]
+    qr = b"\x89PNG\r\n\x1a\nDEMO exact QR"
+    record = replace(base, candidate=replace(base.candidate, medium="QR", network="ARCA"),
+                     voucher=replace(base.voucher, medium="QR", network="ARCA"),
+                     documents=dict(base.documents, qr=qr), reviewed_qr=sha256(qr).hexdigest())
+    source = FixtureDocuments({mono:record})
+    box = FixtureMailbox()
+    save = box.create_draft
+    attempts = []
+
+    def lost_response(fields, attachments):
+        attempts.append(True)
+        save(fields, attachments)
+        raise ZohoDraftError("Resultado incierto de fixture.")
+
+    monkeypatch.setattr(box, "create_draft", lost_response)
+    assert run_fixture(queue,source,mono,box,clock,clock)["estado"].startswith("Revisión humana")
+    assert run_fixture(Queue(queue.root),source,mono,box,clock,clock)["estado"].startswith("Revisión humana")
+    with pytest.raises(KeyError):
+        run_fixture(Queue(queue.root),source,replace(mono,holder="DEMO-OTRO"),box,clock,clock)
+    result = run_fixture(Queue(queue.root),source,mono,box,clock,clock,existing_id="1")
+    assert result == {"estado":"Borrador verificado · no enviado","pago":"No verificado"}
+    assert len(attempts) == len(box.drafts) == 1
+    assert any(name.endswith(".png") and data == qr for name,data in box.drafts["1"][1])
+
+
 @pytest.mark.parametrize("scenario", ["A pagar","Sin saldo","Saldo a favor","Pago","Falta evidencia"])
 def test_seven_routes_in_one_queue_and_restart(tmp_path, scenario):
     tmp_path.chmod(0o700)
