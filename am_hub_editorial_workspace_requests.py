@@ -122,7 +122,7 @@ def piece_link(p):
             st.caption("El enlace conserva sus permisos originales.")
 
 
-def preview(repo, p, key):
+def preview(repo, p, key, manage_documents=False):
     ratio = "9 / 16" if p["format"] in ("Reel", "Story") else "4 / 5" if p["channel"] == "Instagram" else "16 / 9"
     asset_key = key + "_preview"
     show_inline = repo.access.role == "cliente" and calendar_pilot(repo)[1]
@@ -148,6 +148,61 @@ def preview(repo, p, key):
             '<div style="white-space:pre-wrap;overflow-wrap:anywhere">' + html.escape(p["copy"]) + "</div>",
             unsafe_allow_html=True,
         )
+    piece_review_documents(repo, p, key, manage=manage_documents)
+
+
+def piece_review_documents(repo, p, key, manage=False):
+    from am_hub_editorial_internal_review import can_edit_piece, can_handoff
+    from am_hub_editorial_review_documents import add_review_pdf, render_review_page, review_pdf, share_review_pdf
+
+    items = p.get("review_documents", ())
+    editable = manage and can_edit_piece(repo) and p["state"] not in ("Publicado", "Cancelado")
+    if not items and not editable:
+        return
+    with st.expander("Documentos de revisión (PDF)"):
+        if editable:
+            with st.form(key + "_pdf_form"):
+                upload = st.file_uploader("Adjuntar PDF privado · hasta 12 MB", type=["pdf"])
+                st.caption("No reemplaza la creatividad ni se publica. El cliente no lo ve hasta compartirlo.")
+                if st.form_submit_button("Guardar PDF privado") and upload:
+                    def save_pdf():
+                        if upload.size > MAX_INSUMO:
+                            raise ValueError("El PDF supera los 12 MB.")
+                        add_review_pdf(repo, p["id"], p["revision"], (upload.name, upload.type, upload.getvalue()))
+                    attempt(save_pdf)
+        for item in items:
+            rid = item["id"]
+            item_key = key + "_pdf_" + rid
+            safe_line(f'{item["name"]} · {item["pages"]} pág.')
+            if editable:
+                st.caption("Compartido con el cliente" if item["shared"] else "Privado")
+                if (not item["shared"] and p.get("shared") and p["state"] in ("Enviado", "Cambios solicitados")
+                        and can_handoff(repo) and st.button("Compartir este PDF con el cliente", key=item_key+"_share")):
+                    attempt(lambda: share_review_pdf(repo, p["id"], p["revision"], rid))
+            if not st.session_state.get(item_key):
+                open_panel(item_key, "Abrir PDF")
+                continue
+            asset = review_pdf(repo, p["id"], p["number"], rid)
+            if asset is None:
+                st.info("El PDF no está disponible.")
+                continue
+            back_panel(item_key, "Cerrar PDF")
+            page = 1 if item["pages"] == 1 else st.selectbox(
+                "Página", range(1, item["pages"]+1), key=item_key+"_page")
+            image = render_review_page(asset.payload, page)
+            if image:
+                # Use data inside the authorized session, not Streamlit's media endpoint.
+                encoded = base64.b64encode(image).decode("ascii")
+                st.markdown(f'<img alt="Página {page} del PDF" style="width:100%;max-width:720px" '
+                            f'src="data:image/png;base64,{encoded}">', unsafe_allow_html=True)
+            else:
+                st.caption("Vista previa no disponible. Podés descargar el PDF.")
+            encoded = base64.b64encode(asset.payload).decode("ascii")
+            name = html.escape(asset.name, quote=True)
+            # Sandboxed component with no scripts. Keep the original available
+            # for download only; do not instantiate a browser PDF viewer.
+            components.html(f'<a download="{name}" href="data:application/pdf;base64,{encoded}">Descargar PDF</a>',
+                            height=36)
 
 
 def piece_editor(repo, p=None, day=None, plans=None, done=lambda: None):
@@ -894,6 +949,7 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
             back_panel(edit_key, "Cancelar edición")
             st.caption("Una nueva versión cierra la revisión anterior y deja sin efecto su aprobación y programación.")
             piece_editor(repo, p, plans=plans, done=lambda: st.session_state.pop(edit_key, None))
+            piece_review_documents(repo, p, key, manage=True)
             return
         if p.get("strategy") in plans:
             st.caption("Vinculada a estrategia " + p["strategy"])
@@ -912,7 +968,7 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
                     attempt(lambda: decide("Aprobado"))
                 if st.form_submit_button("Pedir cambios"):
                     attempt(lambda: decide("Cambios solicitados", note))
-        preview(repo, p, key)
+        preview(repo, p, key, manage_documents=staff)
         if staff:
             internal_review_panel(repo, p, key)
             from am_hub_editorial_external_approval import form as external_approval_form

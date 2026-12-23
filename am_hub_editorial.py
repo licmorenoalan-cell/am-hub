@@ -171,7 +171,9 @@ class Editorial:
         for ident, revision, doc in self._list("piece"):
             versions = doc["versions"]
             if self.access.role == "cliente":
-                versions = [{k: value for k, value in v.items() if k not in ("internal_review", "portal_approval_version")}
+                versions = [{**{k: value for k, value in v.items() if k not in
+                                ("internal_review", "portal_approval_version", "review_documents")},
+                             "review_documents": [r for r in v.get("review_documents", ()) if r.get("shared")]}
                             for v in versions if v.get("shared")]
                 if not versions:
                     continue
@@ -183,15 +185,17 @@ class Editorial:
                 history = [e for e in doc["history"] if e["action"] in (
                     "Enviado", "Cambios solicitados", "Aprobado", "Aprobada con cambios", "Programado", "Publicado", "Cancelado",
                     "Aprobación invalidada por nueva versión", "Aprobación externa registrada", "Cierre interno por cambios aplicados",
-                    "Fecha de publicación actualizada")
+                    "Fecha de publicación actualizada", "PDF de revisión compartido")
                            and e["version"] in {v["number"] for v in versions}]
             else:
                 visible, active, history = versions[-1], True, doc["history"]
             if self.access.role == "staff" and policy_for(self) and not internal_visible:
-                versions = [{k: value for k, value in v.items() if k != "internal_review"} for v in versions]
+                versions = [{k: value for k, value in v.items() if k not in ("internal_review", "review_documents")}
+                            for v in versions]
                 visible = versions[-1]
                 history = [e for e in history if e["action"] not in
-                           (CHANGES, READY, REQUESTED, "Briefing interno actualizado")]
+                           (CHANGES, READY, REQUESTED, "Briefing interno actualizado", "PDF de revisión adjuntado",
+                            "PDF de revisión compartido")]
             if internal_visible and "briefing" in doc:
                 visible = dict(visible, briefing=doc["briefing"])
             result.append(dict(visible, id=ident, revision=revision if active else None, versions=versions,
