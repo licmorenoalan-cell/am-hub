@@ -21,6 +21,8 @@ def enabled(role, username):
 def available(role, username, row):
     meta = metadata(row)
     return (enabled(role, username) and bool(row.get("id") and row.get("cliente"))
+            and row["cliente"] == os.getenv("AMHUB_FISCAL_ONE_CARD_CLIENT")
+            and bool(meta.get("periodo")) and meta["periodo"] == os.getenv("AMHUB_FISCAL_ONE_CARD_PERIOD")
             and (meta.get("impuesto"),meta.get("obligacion"),meta.get("jurisdiccion"))
             == ("IVA","MENSUAL","NACIONAL"))
 

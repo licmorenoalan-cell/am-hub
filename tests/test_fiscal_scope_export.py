@@ -16,6 +16,8 @@ from am_hub_tax_calendar import encode_metadata
 def selection(monkeypatch):
     monkeypatch.setenv("AMHUB_FISCAL_ONE_CARD_EXPORT", "1")
     client = "DEMO-IVA"
+    monkeypatch.setenv("AMHUB_FISCAL_ONE_CARD_CLIENT", client)
+    monkeypatch.setenv("AMHUB_FISCAL_ONE_CARD_PERIOD", "2026-11")
     cuit = validate_cuit("20999999906")
     selected = dict(id="demo-card",cliente=client,estado="Pendiente",recurrente="Sí",
                     serie_id="demo-series",fecha_limite="2026-12-23",
@@ -48,6 +50,9 @@ def test_rejects_other_card_account_and_non_admin_and_roundtrips(selection, tmp_
                     {"cards":[dict(selection["cards"][0],fecha_limite="2026-12-31")]}):
         with pytest.raises((ValueError, PermissionError)):
             project(**dict(selection,**changed))
+    monkeypatch.setenv("AMHUB_FISCAL_ONE_CARD_PERIOD", "2026-10")
+    with pytest.raises(ValueError):
+        project(**selection)
     monkeypatch.delenv("AMHUB_FISCAL_ONE_CARD_EXPORT")
     with pytest.raises(PermissionError):
         project(**selection)

@@ -104,8 +104,10 @@ requiere el acuse del mismo identificador además del detalle jurisdiccional.
 
 #### Exportar el alcance de una sola tarjeta IVA
 
-Solo cuando `AMHUB_FISCAL_ONE_CARD_EXPORT=1`, una sesión de administración
-general puede abrir **Tareas internas → tarjeta IVA mensual → Exportar
+Solo cuando `AMHUB_FISCAL_ONE_CARD_EXPORT=1` y se fijan la cuenta exacta
+(`AMHUB_FISCAL_ONE_CARD_CLIENT`) y el período (`AMHUB_FISCAL_ONE_CARD_PERIOD`),
+una sesión de administración general puede abrir **Tareas internas →
+tarjeta IVA mensual → Exportar
 alcance de esta tarjeta IVA**. Cotejar número de transacción y secuencia
 del archivo ya presentado, confirmar la coincidencia y descargar
 `alcance.json`. Moverlo al directorio privado de la Mac y aplicar modo
