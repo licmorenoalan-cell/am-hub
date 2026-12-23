@@ -135,6 +135,34 @@ def test_iva_payable_valid_voucher_drafts_once_with_exact_attachments_after_rest
         sha256(data).hexdigest() for data in record.documents.values()}
 
 
+def test_ccma_qr_recovery_stays_with_exact_voucher_and_drafts_once(evidence):
+    from hashlib import sha256
+    queue, clock, _, mono, records = evidence
+    record = records[mono]
+    record = replace(record,candidate=replace(record.candidate,medium="QR",network="ARCA"),
+                     voucher=replace(record.voucher,medium="QR",network="ARCA"))
+    box = FixtureMailbox()
+    run = lambda q,r: run_fixture(q,FixtureDocuments({mono:r}),mono,box,clock,clock)
+    assert run(queue,record)["estado"] == "Recuperar QR del mismo VEP"
+    assert not box.drafts
+    qr = b"\x89PNG\r\n\x1a\nDEMO QR de prueba"
+    good = replace(record,documents=dict(record.documents,qr=qr),reviewed_qr=sha256(qr).hexdigest())
+    with pytest.raises(ValueError,match="QR fuera"):
+        run(Queue(queue.root),replace(good,documents=dict(good.documents,qr=qr+b" ajeno")))
+    assert not box.drafts
+    assert run(Queue(queue.root),good)["estado"] == "Borrador verificado · no enviado"
+    assert run(Queue(queue.root),good)["estado"] == "Borrador verificado · no enviado"
+    assert len(box.drafts) == 1
+    _, files = next(iter(box.drafts.values()))
+    assert [(name,data) for name,data in files if name.endswith(".png")] == [
+        ("QR Monotributo 2026-12.png",qr)]
+    replacement = qr + b" otra revision"
+    with pytest.raises(ValueError,match="evidencia cambió"):
+        run(Queue(queue.root),replace(good,documents=dict(good.documents,qr=replacement),
+                                     reviewed_qr=sha256(replacement).hexdigest()))
+    assert len(box.drafts) == 1
+
+
 @pytest.mark.parametrize("scenario", ["A pagar","Sin saldo","Saldo a favor","Pago","Falta evidencia"])
 def test_seven_routes_in_one_queue_and_restart(tmp_path, scenario):
     tmp_path.chmod(0o700)

@@ -36,6 +36,14 @@ def test_from_assigned_card_to_existing_voucher_review(tax,network,medium):
     if medium == "QR":
         assert run().status["review"] == "recover_official_qr_of_same_voucher"
         voucher.update(qr=qr,qr_sha256=digest(qr))
+        assert run().status["review"] == "review_official_qr_binding"
+        observation["vep"]["qr_sha256"] = digest(qr)
+        wrong = qr + b" QR de otra cuenta"
+        with pytest.raises(ValueError, match="QR archivado"):
+            run(voucher=dict(voucher,qr=wrong,qr_sha256=digest(wrong)))
+        archived = dict(observation,vep=dict(observation["vep"],qr_sha256=digest(pdf)))
+        with pytest.raises(ValueError, match="respaldos distintos"):
+            run(observation=archived)
     first = run()
     assert first == run() and not first.status["new_vep_allowed"] and not first.status["new_draft_allowed"]
     assert first.status["fiscal_imputation"] == "not_verified"
@@ -45,7 +53,8 @@ def test_from_assigned_card_to_existing_voucher_review(tax,network,medium):
     assert len(first.files) == (2 if medium == "QR" else 1)
     before = dict(period=case.period,reference=ref,agenda_revision=case.agenda_revision,folder="Sent",sha256="d"*64)
     assert not run(notice=before).files
-    assert not run(observation=dict(observation,vep=dict(observation["vep"],status="new",expires_on=None))).html
+    pending = {k:v for k,v in observation["vep"].items() if k != "qr_sha256"}
+    assert not run(observation=dict(observation,vep=dict(pending,status="new",expires_on=None))).html
     assert not run(as_of=date(2027,1,1)).files
     payment=dict(reference="MOV-PAGO",status="bank_pending",amount="20.42",sha256="c"*64,
                  cuit=case.cuit,tax=tax,period=case.period,installment=None)
