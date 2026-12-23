@@ -114,6 +114,14 @@ del archivo ya presentado, confirmar la coincidencia y descargar
 `0600` antes de usarlo. El archivo contiene el CUIT: no compartirlo ni
 subirlo al repositorio.
 
+Sin `AMHUB_FISCAL_ONE_CARD_PIN`, el bloque solo permite **Resolver tarjeta
+IVA única**. No lee la ficha ni muestra CUIT, y no permite descargar. Si
+existe exactamente una coincidencia, copiar su huella al ajuste individual
+`AMHUB_FISCAL_ONE_CARD_PIN`, fuera de Git. Si no hay coincidencia o hay
+más de una, detenerse; no elegir arbitrariamente una fila. La descarga
+exige la misma tarjeta y unicidad vigente, y una confirmación nueva si
+cambia el alcance, la transacción, el estado o la revisión de agenda.
+
 El backend vuelve a leer solo esa tarjeta y su ficha (columnas permitidas,
 cuenta e ID exactos), exige una sola coincidencia y compara la fecha de la
 tarjeta con el catálogo legal. Una tarjeta de otra cuenta, fecha distinta,

@@ -1,5 +1,6 @@
 """Explicit one-card projection for offline IVA review; never issues an order."""
 from datetime import date
+from hashlib import sha256
 import json
 import os
 
@@ -18,28 +19,45 @@ def enabled(role, username):
     return bool(role == "admin_general" and username and os.getenv("AMHUB_FISCAL_ONE_CARD_EXPORT") == "1")
 
 
-def available(role, username, row):
+def _matches_window(row):
     meta = metadata(row)
-    return (enabled(role, username) and bool(row.get("id") and row.get("cliente"))
+    return (bool(row.get("id") and row.get("cliente"))
             and row["cliente"] == os.getenv("AMHUB_FISCAL_ONE_CARD_CLIENT")
             and bool(meta.get("periodo")) and meta["periodo"] == os.getenv("AMHUB_FISCAL_ONE_CARD_PERIOD")
             and (meta.get("impuesto"),meta.get("obligacion"),meta.get("jurisdiccion"))
             == ("IVA","MENSUAL","NACIONAL"))
 
 
+def pin_for(row):
+    """Opaque identifier obtained from the explicit admin lookup, not a secret."""
+    return sha256(json.dumps([row["cliente"],row["id"],metadata(row)["periodo"]],
+                             ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+
+
+def available(role, username, row):
+    return enabled(role, username) and _matches_window(row)
+
+
+def unique_card(cards, client, expected):
+    matches = [r for r in cards if _matches_window(r) and r["cliente"] == client]
+    if len(matches) != 1 or matches[0]["id"] != expected:
+        raise ValueError("La tarjeta IVA no es única o cambió.")
+    return matches[0]
+
+
 def project(*, role, username, allowed, client, card, reference, sequence, clients, profiles, cards,
             calendar=None, fixture=False):
     if not enabled(role, username) or not client or client not in allowed:
         raise PermissionError("La cuenta está fuera del alcance de exportación.")
-    if len(clients) != 1 or len(profiles) != 1 or len(cards) != 1:
+    if len(clients) != 1 or len(profiles) != 1:
         raise ValueError("Se requiere una tarjeta y una ficha únicas.")
-    if ((cards[0].get("id"),cards[0].get("cliente")) != (card,client)
-            or clients[0].get("cliente") != client or profiles[0].get("cliente") != client
-            or not available(role, username, cards[0])):
+    item = unique_card(cards, client, card)
+    if (clients[0].get("cliente") != client or profiles[0].get("cliente") != client
+            or pin_for(item) != os.getenv("AMHUB_FISCAL_ONE_CARD_PIN")):
         raise ValueError("La tarjeta o ficha no coincide con la selección.")
     account = {k: clients[0][k] for k in CLIENT_FIELDS}
     profile = {k: profiles[0][k] for k in PROFILE_FIELDS}
-    selected = {k: cards[0][k] for k in CARD_FIELDS}
+    selected = {k: item[k] for k in CARD_FIELDS}
     fiscal = metadata(selected)
     # Preserve actual qualifiers that can invalidate the legal date, discard
     # free text and evidence annotations from the source card.
@@ -68,12 +86,25 @@ def project(*, role, username, allowed, client, card, reference, sequence, clien
     return result, legal
 
 
-def render(st, *, row, allowed, load):
+def render(st, *, row, allowed, load, lookup):
     role, username = st.session_state.get("role"), st.session_state.get("username")
     if not available(role, username, row) or row["cliente"] not in allowed:
         return
     card, client = row["id"], row["cliente"]
+    configured = os.getenv("AMHUB_FISCAL_ONE_CARD_PIN")
+    if configured and configured != pin_for(row):
+        return
     with st.expander("Exportar alcance de esta tarjeta IVA", expanded=False):
+        if not configured:
+            st.caption("Solo resolución administrativa: no muestra CUIT ni permite descargar el alcance.")
+            if st.button("Resolver tarjeta IVA única", key="scope_lookup_"+card):
+                try:
+                    candidate = unique_card(lookup(client),client,card)
+                except Exception:
+                    st.warning("No se pudo verificar una coincidencia única.")
+                else:
+                    st.code(pin_for(candidate),language=None)
+            return
         st.caption("Incluye CUIT y datos mínimos de una tarjeta. Es un archivo privado de revisión, no una autorización.")
         # An expander is not an execution boundary in Streamlit.
         if not st.checkbox("Preparar alcance para cotejo local", key="scope_start_"+card):
@@ -81,8 +112,7 @@ def render(st, *, row, allowed, load):
         reference = st.text_input("Transacción del acuse archivado", key="scope_ref_"+card, max_chars=24).strip()
         sequence = st.text_input("Secuencia del F.2051 (original o rectificativa N)", "original",
                                  key="scope_seq_"+card, max_chars=30).strip().lower()
-        if not reference or not st.checkbox("Confirmo que el expediente y la tarjeta corresponden a este cliente",
-                                             key="scope_checked_"+card):
+        if not reference:
             return
         try:
             # Reload only the exact record and profile at download render;
@@ -96,6 +126,10 @@ def render(st, *, row, allowed, load):
         except Exception:
             st.warning("No se exportó: lectura fiscal no disponible.")
             return
+        review_key = sha256(json.dumps(value,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         st.caption(f"IVA · {value['period']} · vencimiento legal {legal} · {value['cards'][0]['estado']}")
+        if not st.checkbox("Confirmo que el expediente y la tarjeta corresponden a este cliente",
+                           key="scope_checked_"+review_key):
+            return
         st.download_button("Descargar alcance privado", json.dumps(value,ensure_ascii=False,indent=2),
-                           "alcance.json","application/json",key="scope_file_"+card)
+                           "alcance.json","application/json",key="scope_file_"+review_key)

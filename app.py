@@ -12830,42 +12830,73 @@ def mostrar_destino_tarea_creativa(row, role, username):
     st.rerun()
 
 
+def _lookup_one_fiscal_card(client):
+    from am_hub_fiscal_scope_export import CARD_FIELDS, _matches_window, enabled
+
+    if (not enabled(st.session_state.get("role"), st.session_state.get("username"))
+            or not client or client != os.environ.get("AMHUB_FISCAL_ONE_CARD_CLIENT")):
+        raise PermissionError("Acceso no autorizado.")
+    rows = []
+    if usar_postgres():
+        table = tabla_postgres_para_path(TAREAS_PATH)
+        if not table:
+            raise ValueError("Origen no configurado.")
+        with get_postgres_engine().connect() as conn:
+            query = sql_text(f'SELECT {_sql_cols(CARD_FIELDS)} FROM "{table}" WHERE "cliente" = :client '
+                             'AND "id_externo" LIKE :fiscal')
+            for row in conn.execute(query, {"client":client,"fiscal":"fiscal:v1:%"}).mappings():
+                if _matches_window(row):
+                    rows.append(dict(row))
+                    if len(rows) == 2:
+                        break
+    else:
+        import csv
+
+        with TAREAS_PATH.open(encoding="utf-8-sig", newline="") as stream:
+            for row in csv.DictReader(stream):
+                if _matches_window(row):
+                    rows.append({k:row.get(k,"") for k in CARD_FIELDS})
+                    if len(rows) == 2:
+                        break
+    return rows
+
+
 def _read_one_fiscal_scope(client, card):
-    from am_hub_fiscal_scope_export import CARD_FIELDS, CLIENT_FIELDS, PROFILE_FIELDS, enabled
+    from am_hub_fiscal_scope_export import CLIENT_FIELDS, PROFILE_FIELDS, enabled, pin_for, unique_card
 
     if not enabled(st.session_state.get("role"), st.session_state.get("username")):
         raise PermissionError("Acceso no autorizado.")
     if not client or not card:
         raise ValueError("Falta la cuenta o la tarjeta.")
-    specs = ((CLIENTES_PATH, CLIENT_FIELDS, False), (FISCAL_CLIENTES_PATH, PROFILE_FIELDS, False),
-             (TAREAS_PATH, CARD_FIELDS, True))
+    candidates = _lookup_one_fiscal_card(client)
+    if pin_for(unique_card(candidates, client, card)) != os.environ.get("AMHUB_FISCAL_ONE_CARD_PIN"):
+        raise PermissionError("Tarjeta fuera del alcance configurado.")
+    specs = ((CLIENTES_PATH, CLIENT_FIELDS), (FISCAL_CLIENTES_PATH, PROFILE_FIELDS))
     result = []
     if usar_postgres():
         # Read only the allowlisted columns and exact account / task key.
         with get_postgres_engine().connect() as conn:
-            for path, cols, one_card in specs:
+            for path, cols in specs:
                 table = tabla_postgres_para_path(path)
                 if not table:
                     raise ValueError("Origen no configurado.")
                 sql = f'SELECT {_sql_cols(cols)} FROM "{table}" WHERE "cliente" = :client'
-                if one_card:
-                    sql += ' AND "id" = :card'
-                rows = conn.execute(sql_text(sql + " LIMIT 2"), {"client":client,"card":card}).mappings()
+                rows = conn.execute(sql_text(sql + " LIMIT 2"), {"client":client}).mappings()
                 result.append([dict(row) for row in rows])
     else:
         import csv
 
-        for path, cols, one_card in specs:
+        for path, cols in specs:
             found = []
             if path.is_file():
                 with path.open(encoding="utf-8-sig", newline="") as stream:
                     for row in csv.DictReader(stream):
-                        if row.get("cliente") == client and (not one_card or row.get("id") == card):
+                        if row.get("cliente") == client:
                             found.append({k:row.get(k, "") for k in cols})
                             if len(found) == 2:
                                 break
             result.append(found)
-    return tuple(result)
+    return (*result, _lookup_one_fiscal_card(client))
 
 
 def render_tareas_internas(cliente_fijo="", modo="admin"):
@@ -15685,7 +15716,8 @@ def render_tareas_internas(cliente_fijo="", modo="admin"):
                                     scope_clients = todos_clientes
                                     if cliente_fijo:
                                         scope_clients = [c for c in scope_clients if c == cliente_fijo]
-                                    render_fiscal_scope(st, row=row, allowed=scope_clients, load=_read_one_fiscal_scope)
+                                    render_fiscal_scope(st, row=row, allowed=scope_clients,
+                                                        load=_read_one_fiscal_scope, lookup=_lookup_one_fiscal_card)
 
                             archivos_habilitados = (
                                 str(
