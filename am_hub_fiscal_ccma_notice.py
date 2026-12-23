@@ -43,7 +43,12 @@ def prepare(case, *, observation, ccma_capture, components, voucher, as_of, noti
         raise ValueError("Faltan componentes de la cuota.")
     values = {key: _amount(value) for key,value in components.items()}
     if case.route[0] == "MONOTRIBUTO":
-        _verify_mono_components(values,balance)
+        # The reviewed unified monthly VEP can include a separately labelled
+        # ARBA simplified-regime amount; don't assign it to federal tax.
+        provincial = values.pop("iibb_simplificado_arba", None)
+        if provincial is not None and not 0 < provincial <= balance:
+            raise ValueError("Componente provincial fuera del total observado.")
+        _verify_mono_components(values,balance - (provincial or 0))
     elif values != {"aporte":balance}:
         raise ValueError("No concilia el aporte de Autónomos.")
     evidence = [Evidence(case,"portal",observed)]

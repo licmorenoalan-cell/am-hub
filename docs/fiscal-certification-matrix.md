@@ -8,7 +8,7 @@ evidencia independiente por etapa. Este plan no autoriza ninguna operación.
 | Ruta | Evidencia ya disponible o ensayo | Evidencia pendiente y prueba de solo lectura |
 |---|---|---|
 | IVA | Caso de saldo a favor enlazado a tarjeta exacta y cotejado con F.2051/acuse archivado. También se concilió otro par histórico con saldo a pagar. El parser de doble panel distingue saldo técnico y final. | Para cerrar el caso a pagar: tarjeta exacta, comprobante del mismo VEP con impuesto/período/importe y fecha de expiración, e información independiente de estado e imputación. Verificar aviso previo antes de siquiera considerar un borrador. No volver a presentar ni emitir. |
-| Convenio CM03 | Ensayo art. 2 por jurisdicción: coeficientes, bases, saldos no compensados y acuse separado. Hay constancias históricas para revisión documental. | Un único caso autorizado con CM03, detalle de jurisdicciones y acuse inequívocamente vinculados a misma identidad, período, transacción y secuencia. Aceptación de XML/lote, si se afirma, requiere su comprobante propio; XML no equivale a declaración. |
+| Convenio CM03 | Ensayo art. 2 por jurisdicción. Dos tickets 5866 archivados del mismo titular coinciden con período y transacción esperados; el ticket solo no acredita detalle, secuencia ni saldo. El par sintético válido exige CM03 y ticket del mismo alcance. | Recuperar, del archivo autorizado, la DDJJ correspondiente a uno de esos tickets y la proyección de la tarjeta; no abrir portal. Si se afirma aceptación XML/lote, exigir su comprobante propio. |
 | ARBA local | Lote de deducciones y acuse separados en fixtures; bloqueo ante discrepancias. | R-606M y acuse de misma transacción/secuencia, y ticket de aceptación del lote exacto si se verifica importación. Conciliar saldo y movimiento de pago de forma independiente. |
 | AGIP local | El patrón histórico reconoce el ticket F.5220 con coincidencia de transacción, pero no acredita secuencia ni presentación por sí solo. | Par F.5220 y ticket correlacionado, con secuencia y saldo verificables. Layout de carga integral vigente no certificado. |
 | CCMA | Un VEP mensual archivado y su comprobante externo previamente verificado se pueden reconciliar en lectura local; no acredita imputación. En fixtures se recupera el QR del mismo VEP, se rechaza un QR ajeno y se concilia por ID tras un guardado incierto. | Lectura delegada que confirme período, componentes y movimiento de imputación; para un QR, observación que vincule su huella con el PDF del mismo volante. El caso con comprobante externo debe bloquear un nuevo VEP y todo nuevo aviso. |
@@ -22,6 +22,23 @@ Intel de #94 (además de Linux). Eso sitúa la cancelación antes de ejecutar
 el código del job; no prueba si la causa fue capacidad o la política del
 servicio. Intel y la ejecución local son evidencia adicional, no un pase
 del check ARM64. No bajar el gate ni relanzar en bucle.
+
+## Último cotejo del archivo privado
+
+- No hay pares completos F.2051/acuse, R-606M/acuse ni F.5220/ticket
+  en el directorio privado revisado. No se repitieron cotejos de otros
+  directorios. El caso F.2051 de saldo a favor ya cotejado conserva su
+  resultado previo; el IVA con saldo a pagar no tiene VEP inequívoco.
+- El PDF del VEP mensual coincide en número, período y total con el
+  comprobante externo previamente verificado. El VEP es unificado:
+  los tres renglones nacionales no suman el total por sí solos. El total
+  concilia al incluir el renglón separado de IIBB simplificado ARBA.
+  La revisión local admite ese componente explícito, sin tratarlo como
+  una DDJJ provincial ni inventar un saldo separado. No se cotejó contra
+  una ficha de AM Hub en esta pasada; faltan imputación CCMA y QR oficial.
+- No hay un expediente nuevo completo para correr con datos reales hasta
+  la entrega. La prueba de expedientes, ZIP, borrador, reapertura y
+  deduplicación se ejecuta con fixtures; no crea avisos para el caso real.
 
 ## Próximo ensayo
 

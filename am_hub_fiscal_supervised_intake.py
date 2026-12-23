@@ -11,7 +11,7 @@ import stat
 
 from am_hub_fiscal_card_schedule import preview_existing_scope, plan
 from am_hub_fiscal_supervised_agenda import agenda_revision
-from am_hub_fiscal_iibb_local_check import arba, cm03
+from am_hub_fiscal_iibb_local_check import arba, cm03, check_sifere_receipt
 from am_hub_fiscal_iva_local_check import compare
 from am_hub_fiscal_onboarding import validate_cuit
 
@@ -93,9 +93,17 @@ def assess(case, *, detail="", receipt="", hashes=()):
             correlated = arba(detail,receipt,**pin)[2] == "Conciliado"
             presentation = "document_match"
             status = "review_notice" if correlated else "needs_review"
-        elif case.route == ("IIBB","COMARB") and detail:
-            correlated = cm03(detail,expected_sequence=case.sequence,**pin)[2] == "Conciliado"
-            status = "separate_receipt_required" if correlated else "needs_review"
+        elif case.route == ("IIBB","COMARB"):
+            if detail:
+                correlated = cm03(detail,expected_sequence=case.sequence,**pin)[2] == "Conciliado"
+            if receipt:
+                check_sifere_receipt(receipt, **pin)
+                if correlated:
+                    presentation, status = "document_match", "review_notice"
+                else:
+                    status = "matched_receipt_detail_pending" if not detail else "needs_review"
+            elif detail:
+                status = "separate_receipt_required" if correlated else "needs_review"
         elif case.route == ("IIBB","CABA"):
             if receipt:
                 from am_hub_fiscal_supervised_observation import agip_receipt

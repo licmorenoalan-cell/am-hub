@@ -83,6 +83,21 @@ def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transacti
             "Revisión de saldo", "Transacción impresa en DDJJ")
 
 
+def check_sifere_receipt(receipt, *, expected_cuit, expected_period, expected_transaction):
+    """Identify the archived 5866 ticket; it does not state sequence or balance."""
+    r = normalized(receipt)
+    field(r"^[ \t]*acuse de recibo de dj[ \t]*$", r)
+    field(r"^[ \t]*organismo recaudador:[ \t]*sifere convenio multilateral[ \t]*$", r)
+    field(r"^[ \t]*formulario:[ \t]*5866[ \t]+v600[ \t]+-[ \t]+cm presentacion y[ \t]*\n[ \t]*pago[ \t]*$", r)
+    if re.search(r"\b(rechaz\w*|borrador|en proceso)\b", r):
+        raise ValueError("Acuse SIFERE no aceptado.")
+    ident = field(r"^[ \t]*cuit:[ \t]*(\d{2}-\d{8}-\d|\d{11})[ \t]*$", r)
+    period = field(r"^[ \t]*periodo:[ \t]*(20\d{2}-(?:0[1-9]|1[0-2]))[ \t]*$", r)
+    ref = field(r"^[ \t]*nro\.[ \t]+de transaccion:[ \t]*(\d{9,12})[ \t]*$", r)
+    if (validate_cuit(ident), period, ref) != (validate_cuit(expected_cuit), expected_period, expected_transaction):
+        raise ValueError("Acuse SIFERE fuera de alcance.")
+
+
 def summarize(checks):
     unique = {}
     for route, transaction, result, source in checks:

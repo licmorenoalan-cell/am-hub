@@ -51,6 +51,15 @@ def test_from_assigned_card_to_existing_voucher_review(tax,network,medium):
     assert ref in first.html and "Destinatario no asignado" in first.html
     assert first.files[0] == ("vep-existente.pdf",pdf)
     assert len(first.files) == (2 if medium == "QR" else 1)
+    if tax == "MONOTRIBUTO":
+        unified = dict(components, impositivo="4.12", iibb_simplificado_arba="1.00")
+        assert run(components=unified).files == first.files
+        assert run(components=unified).status["revision"] != first.status["revision"]
+        for changed in (dict(unified,iibb_simplificado_arba="0.00"),
+                        dict(unified,iibb_simplificado_arba="1.01"),
+                        dict(components, otro="0.00")):
+            with pytest.raises(ValueError):
+                run(components=changed)
     before = dict(period=case.period,reference=ref,agenda_revision=case.agenda_revision,folder="Sent",sha256="d"*64)
     assert not run(notice=before).files
     pending = {k:v for k,v in observation["vep"].items() if k != "qr_sha256"}
