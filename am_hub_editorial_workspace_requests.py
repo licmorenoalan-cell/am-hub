@@ -122,7 +122,7 @@ def piece_link(p):
             st.caption("El enlace conserva sus permisos originales.")
 
 
-def preview(repo, p, key, manage_documents=False):
+def preview(repo, p, key, show_documents=True):
     ratio = "9 / 16" if p["format"] in ("Reel", "Story") else "4 / 5" if p["channel"] == "Instagram" else "16 / 9"
     asset_key = key + "_preview"
     show_inline = repo.access.role == "cliente" and calendar_pilot(repo)[1]
@@ -148,7 +148,8 @@ def preview(repo, p, key, manage_documents=False):
             '<div style="white-space:pre-wrap;overflow-wrap:anywhere">' + html.escape(p["copy"]) + "</div>",
             unsafe_allow_html=True,
         )
-    piece_review_documents(repo, p, key, manage=manage_documents)
+    if show_documents:
+        piece_review_documents(repo, p, key)
 
 
 def piece_review_documents(repo, p, key, manage=False):
@@ -968,7 +969,7 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
                     attempt(lambda: decide("Aprobado"))
                 if st.form_submit_button("Pedir cambios"):
                     attempt(lambda: decide("Cambios solicitados", note))
-        preview(repo, p, key, manage_documents=staff)
+        preview(repo, p, key, show_documents=not staff)
         if staff:
             internal_review_panel(repo, p, key)
             from am_hub_editorial_external_approval import form as external_approval_form
@@ -1028,6 +1029,8 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
                 st.caption(f'{v["title"]} · {v["scheduled"][:16].replace("T", " ")} · {v["channel"]} · {v["format"]}')
                 piece_link(v)
                 preview(repo, dict(v, id=p["id"]), key + f"_old{version}")
+        if staff:
+            piece_review_documents(repo, p, key, manage=True)
 
 
 def safe_line(line):
