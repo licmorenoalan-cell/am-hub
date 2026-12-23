@@ -95,9 +95,12 @@ PERMITS = Permits()
 
 
 def end_login(state):
-    state.pop(USED, None)
-    login = state.pop(SESSION, None)
+    # Streamlit's pre-callback guard receives raw SessionState (not its proxy).
+    if USED in state:
+        del state[USED]
+    login = state[SESSION] if SESSION in state else None
     if login:
+        del state[SESSION]
         actor, session, _ = login
         PERMITS.revoke(actor, session)
 
