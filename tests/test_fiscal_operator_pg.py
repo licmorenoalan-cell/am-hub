@@ -19,6 +19,7 @@ def test_shared_lease_is_private_single_use_revocable_and_durable(caplog):
     url = f"postgresql+psycopg://fiscal_fixture:fiscal_fixture@127.0.0.1:{port}/fiscal_fixture"
     owner = create_engine(url, hide_parameters=True)
     with owner.begin() as db:
+        assert db.exec_driver_sql("SELECT to_regnamespace('fiscal_operator_private') IS NULL").scalar_one()
         migration = (Path(__file__).resolve().parents[1]/"deploy/fiscal_operator_permits.sql").read_text()
         for _ in range(2):
             body = migration.split("BEGIN;\n", 1)[1].rsplit("COMMIT;", 1)[0]
@@ -60,6 +61,12 @@ def test_shared_lease_is_private_single_use_revocable_and_durable(caplog):
     restarted = make_runtime()
     left = PostgresPermits(lambda: restarted)
     assert left.current(actor, session, grant)
+    def offline():
+        raise ConnectionError("fixture unavailable")
+    broken = create_engine(url, creator=offline)
+    with pytest.raises(ConnectionError):
+        PostgresPermits(lambda: broken).consume(actor,session,grant)
+    assert right.current(actor,session,grant)
     for a, s, g in [(actor, other, grant), ("other", session, grant),
                     (actor, session, replace(grant,pin="other-card")),
                     (actor, session, replace(grant,revision="other-period")),
@@ -128,3 +135,8 @@ def test_shared_lease_is_private_single_use_revocable_and_durable(caplog):
         assert {status for status,_ in rows} == {"expired","revoked","superseded","consumed"}
         for raw in (actor,session,other,third,fourth,fifth,sixth,"demo-profile","demo-card","demo-revision"):
             assert raw not in caplog.text and all(raw not in row for _,row in rows)
+        db.exec_driver_sql("DROP SCHEMA fiscal_operator_private CASCADE")
+    # An old app/worker can start without this schema; an opted-in store
+    # must not replace it with a local permit or accept a missing table.
+    with pytest.raises(DBAPIError):
+        right.start(actor,new_id())

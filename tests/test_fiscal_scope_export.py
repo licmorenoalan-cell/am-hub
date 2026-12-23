@@ -216,6 +216,23 @@ def test_idle_logout_revokes_before_clearing_state(selection, monkeypatch):
     assert permits.grant is None
 
 
+def test_operator_db_outage_clears_local_authorization():
+    from am_hub_fiscal_operator_scope import GRANT, SESSION, end_login, note_login
+
+    class Offline:
+        def start(self, *_):
+            raise ConnectionError
+
+        def revoke(self, *_):
+            raise ConnectionError
+
+    state = {"auth": True, SESSION: ("operator", "fixture-session", Offline()), GRANT: object()}
+    end_login(state)
+    assert state == {"auth": True}
+    note_login(state, "operator", Offline())
+    assert state == {"auth": True}
+
+
 def test_operator_download_wire_is_private_and_not_replayed(selection, tmp_path):
     from playwright.sync_api import expect, sync_playwright
     from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
