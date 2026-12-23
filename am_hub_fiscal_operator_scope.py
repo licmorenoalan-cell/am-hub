@@ -3,20 +3,15 @@ import base64
 from dataclasses import dataclass
 from hashlib import sha256
 import json
-import logging
 import os
 import secrets
-from threading import Lock
-import time
 
 from am_hub_fiscal_scope_export import CARD_FIELDS, build_projection, matches_scope, pin_for, unique_in_scope
 from am_hub_tax_calendar import metadata
+from am_hub_fiscal_operator_pg import new_id
 
 SESSION = "_fiscal_operator_login"
-USED = "_fiscal_operator_login_used"
-FRESH_SECONDS = 300
-PERMIT_SECONDS = 180
-AUDIT = logging.getLogger("am_hub.fiscal_scope")
+GRANT = "_fiscal_operator_grant"
 
 
 def enabled():
@@ -31,83 +26,34 @@ def card_revision(row):
 @dataclass(frozen=True)
 class Grant:
     id: str
-    actor: str
-    session: str
     pin: str
     revision: str
-    expiry: float
-    account_snapshot: str = ""
+    account_snapshot: str
 
 
-class Permits:
-    def __init__(self, clock=time.monotonic):
-        self.clock = clock
-        self.lock = Lock()
-        self.active = {}  # At most one live grant per operator, per process.
-
-    def _audit(self, grant, event):
-        AUDIT.warning("fiscal_scope %s", json.dumps(dict(event=event, permit=grant.id,
-                      operator=grant.actor, card_pin=grant.pin), ensure_ascii=True))
-
-    def _prune(self, now):
-        for actor, grant in list(self.active.items()):
-            if now >= grant.expiry:
-                del self.active[actor]
-                self._audit(grant, "expired")
-
-    def issue(self, actor, session, fresh_until, row, account_snapshot=""):
-        with self.lock:
-            now = self.clock()
-            self._prune(now)
-            if not actor or not session or not now < fresh_until or actor in self.active:
-                raise PermissionError("No hay inicio reciente o ya existe un permiso activo.")
-            grant = Grant(secrets.token_urlsafe(18), actor, session, pin_for(row),
-                          card_revision(row), min(now + PERMIT_SECONDS, fresh_until), account_snapshot)
-            self._audit(grant, "issued")
-            self.active[actor] = grant
-            return grant
-
-    def current(self, actor, session):
-        with self.lock:
-            self._prune(self.clock())
-            grant = self.active.get(actor)
-            return grant if grant and grant.session == session else None
-
-    def revoke(self, actor, session, reason="revoked"):
-        with self.lock:
-            self._prune(self.clock())
-            grant = self.active.get(actor)
-            if grant and grant.session == session:
-                del self.active[actor]
-                self._audit(grant, reason)
-
-    def consume(self, actor, session, grant, row):
-        with self.lock:
-            self._prune(self.clock())
-            if (not grant or self.active.get(actor) != grant or grant.session != session
-                    or grant.pin != pin_for(row) or grant.revision != card_revision(row)):
-                raise PermissionError("El permiso venció, se usó o cambió la tarjeta.")
-            del self.active[actor]
-            self._audit(grant, "consumed_for_export")
-
-
-PERMITS = Permits()
-
-
-def end_login(state):
-    # Streamlit's pre-callback guard receives raw SessionState (not its proxy).
-    if USED in state:
-        del state[USED]
+def end_login(state, reason="revoked"):
+    if GRANT in state:
+        del state[GRANT]
     login = state[SESSION] if SESSION in state else None
     if login:
         del state[SESSION]
-        actor, session, _ = login
-        PERMITS.revoke(actor, session)
+        actor, session, permits = login
+        try:
+            permits.revoke(actor, session, reason)
+        except Exception:
+            # Never leave a usable local session on a database outage.
+            # The next password login supersedes this lease; DB TTL still applies.
+            pass
 
 
-def note_login(state, actor):
+def note_login(state, actor, permits):
     end_login(state)
-    state[SESSION] = (actor, secrets.token_urlsafe(32), time.monotonic() + FRESH_SECONDS)
+    session = secrets.token_urlsafe(32)
+    try:
+        permits.start(actor, session)
+    except Exception:
+        return
+    state[SESSION] = (actor, session, permits)
 
 
 def eligible(state, row, allowed):
@@ -158,7 +104,7 @@ def browser_delivery(value):
     html(markup, height=42)
 
 
-def render(st, *, row, allowed, active_admin, lookup, load, permits=PERMITS, deliver=browser_delivery):
+def render(st, *, row, allowed, active_admin, lookup, load, deliver=browser_delivery):
     state = st.session_state
     if not eligible(state, row, allowed):
         return
@@ -167,23 +113,20 @@ def render(st, *, row, allowed, active_admin, lookup, load, permits=PERMITS, del
     grant = None
     with st.expander("Permiso temporal de exportación IVA", expanded=False):
         login = state.get(SESSION)
-        if not login or login[0] != actor or permits.clock() >= login[2]:
+        if not login or login[0] != actor:
             st.caption("Para habilitar una exportación, volvé a ingresar con tu usuario y contraseña.")
             return
-        _, session, fresh_until = login
-        grant = permits.current(actor, session)
+        _, session, permits = login
+        grant = state.get(GRANT)
         key = "fiscal_operator_" + pin_for(row)
         if grant and grant.pin != pin_for(row):
             st.caption("Ya hay un permiso en otra tarjeta de esta sesión.")
             return
         if grant and st.button("Revocar permiso", key=key+"_revoke"):
-            permits.revoke(actor, session)
-            st.info("Permiso revocado.")
+            end_login(state)
+            st.info("Permiso cerrado en esta sesión.")
             return
         if not grant:
-            if state.get(USED):
-                st.caption("Esta confirmación de identidad ya se usó. Volvé a ingresar para otra tarjeta.")
-                return
             if st.button("Habilitar una exportación", key=key+"_issue"):
                 try:
                     if not active_admin(actor):
@@ -192,11 +135,12 @@ def render(st, *, row, allowed, active_admin, lookup, load, permits=PERMITS, del
                     if card_revision(selected) != card_revision(row):
                         raise ValueError()
                     snapshot = _account_snapshot(client, *load(client))
-                    permits.issue(actor, session, fresh_until, selected, snapshot)
+                    grant = Grant(new_id(), pin_for(selected), card_revision(selected), snapshot)
+                    permits.issue(actor, session, grant)
                 except Exception:
                     st.warning("No se habilitó: verificá tu sesión y que exista una sola tarjeta vigente.")
                 else:
-                    state[USED] = True
+                    state[GRANT] = grant
                     st.rerun()
             return
         st.caption("Una descarga, hasta 3 minutos. No autoriza operaciones fiscales.")
@@ -214,7 +158,7 @@ def render(st, *, row, allowed, active_admin, lookup, load, permits=PERMITS, del
             if not eligible(state, row, allowed) or not active_admin(actor):
                 raise PermissionError()
             selected = unique_in_scope(lookup(client, period), client, period, card)
-            if permits.current(actor, session) != grant or card_revision(selected) != grant.revision:
+            if not permits.current(actor, session, grant) or card_revision(selected) != grant.revision:
                 raise PermissionError()
             accounts, profiles = load(client)
             final = unique_in_scope(lookup(client, period), client, period, card)
@@ -224,11 +168,15 @@ def render(st, *, row, allowed, active_admin, lookup, load, permits=PERMITS, del
             value, _ = build_projection(client, final, reference, sequence, accounts, profiles)
             if not eligible(state, row, allowed) or not active_admin(actor):
                 raise PermissionError()
-            permits.consume(actor, session, grant, final)
+            if card_revision(final) != grant.revision or pin_for(final) != grant.pin:
+                raise PermissionError()
+            permits.consume(actor, session, grant)
         except Exception:
-            permits.revoke(actor, session, "rejected")
+            end_login(state, "rejected")
             st.warning("No se exportó. El permiso quedó cerrado; revisá el alcance y tu sesión.")
         else:
+            del state[GRANT]
+            del state[SESSION]
             try:
                 deliver(value)
             except Exception:

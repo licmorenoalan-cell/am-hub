@@ -77,13 +77,33 @@ No se usa evidencia de clientes ni conectores.
 
 ## Permiso temporal de operador (candidato local; OFF)
 
-Una vez aprobado el despliegue, la política se instala **una sola vez**:
-`AMHUB_FISCAL_OPERATOR_EXPORT=1` en **AM Hub** y el interruptor
-anterior `AMHUB_FISCAL_ONE_CARD_EXPORT` en OFF. No configurar cliente,
-período, PIN ni credenciales por caso. Con el nuevo interruptor ausente,
-el nuevo flujo no se ofrece. Se requiere el backend PostgreSQL de AM Hub:
-se revalida el rol activo con una consulta que no lee contraseñas; el
-backend CSV no ofrece esta operación separada y falla cerrado.
+La tabla fiscal de eventos instalada no se reutiliza: registra observaciones
+del worker, y no distingue estado vigente, expiración, login ni consumo
+concurrente. El registro aditivo `deploy/fiscal_operator_permits.sql` solo
+contiene huellas, tiempos de PostgreSQL y resultado. No toca tablas existentes.
+Candidato de puesta en marcha (requiere aprobación independiente):
+
+1. Mantener ambos interruptores apagados. Revisar que no exista una colisión
+   de esquema. Aplicar el SQL como propietario dedicado sin login (no como app).
+   No agregar el esquema a PostgREST ni a roles de API.
+2. Crear un login técnico sin roles heredados, privilegio de superusuario,
+   BYPASSRLS, CREATE ni acceso a otras tablas. Conceder solo CONNECT,
+   `USAGE ON SCHEMA fiscal_operator_private` y
+   `EXECUTE ON FUNCTION fiscal_operator_private.transition(text,text,text,text,text)`.
+   Verificar grants efectivos, incluidas membresías/PUBLIC, y prueba negativa
+   de SELECT/INSERT sobre la tabla y de ejecución de la función desde los roles de API.
+   Reservar inspección y retención/borrado de auditoría al propietario autorizado.
+3. Configurar **una vez** `AMHUB_FISCAL_OPERATOR_DATABASE_URL` con identidad
+   acotada y PostgreSQL con TLS verificado. No reutilizar el DSN propietario.
+   Validar topología sin split-brain (misma base primaria para cada instancia),
+   parámetros ocultos en logs, y política de acceso y retención del registro.
+   La consulta de rol activo usa el backend PostgreSQL normal (sin contraseñas);
+   con CSV no se habilita.
+4. Tras la validación local/aislada y la aprobación, activar en AM Hub únicamente
+   `AMHUB_FISCAL_OPERATOR_EXPORT=1`; dejar el flag anterior apagado. No configurar
+   cliente, período, PIN ni credencial por caso. Reversión: apagar el flag,
+   revocar EXECUTE y cerrar las autorizaciones activas en la DB; no borrar
+   la auditoría ni tocar los eventos fiscales.
 
 En **Tareas internas → tarjeta IVA mensual → Permiso temporal de exportación
 IVA**, entrar con usuario y contraseña (la cookie restaurada sola no alcanza).
@@ -93,21 +113,23 @@ tarjeta existente, habilitar, cotejar referencia y secuencia, confirmar y
 exportar. El permiso queda unido a usuario, sesión, tarjeta única, período,
 revisión y foto de la ficha mínima; no habilita archivo de múltiples tarjetas
 ni autoriza despacho.
-Cerrar sesión, revocar explícitamente, vencer, consumir o reiniciar deja sin
-permiso. Si cambia la tarjeta, la ficha deja de ser única o el rol se revoca,
-no se entrega el archivo.
+Cierre de sesión, revocación, vencimiento, consumo o un nuevo login invalidan
+el permiso en PostgreSQL; si se pierde la sesión al reiniciar, no hay forma de
+recuperarlo desde el navegador. Si falla PostgreSQL, no se permite exportar;
+si el cierre no pudo registrarse, la sesión local se borra de todos modos y
+el lease queda limitado por su TTL o un nuevo login. Si cambia tarjeta, ficha
+o rol, no se entrega el archivo.
 
-El registro operativo del servidor incluye evento, operador, ID no reutilizable
-del permiso y huella de tarjeta; no incluye CUIT, contraseña, sesión ni archivo.
-El vencimiento es efectivo por reloj monotónico; el evento de vencimiento se
-registra en la siguiente interacción con el registro. El reclamo es atómico
-en el proceso de Streamlit; no es un registro distribuido ni forense. Antes
-de habilitar, obtener confirmación operativa del **número máximo de procesos
-y réplicas de AM Hub** (incluidos hot reload/despliegues superpuestos y si
-se reparten sesiones entre procesos) y de **qué roles pueden consultar los
-logs, su destino y retención**. La URL de salud y los logs de arranque no
-prueban por sí solos ninguno de estos dos puntos.
-En múltiples réplicas, no habilitar sin un registro compartido aprobado.
+No hay logs de aplicación con contenido fiscal. Auditoría: huella seudónima
+del operador (no anónima), huella del login, ID aleatorio, alcance salado
+por el login de alta entropía, tiempos y resultado. No se guarda el login
+original, CUIT, contraseña, tarjeta ni archivo. El cierre por vencimiento
+es efectivo según reloj de la base; se materializa al consultar el operador
+por última vez o en la siguiente interacción. Emisión, revocación y consumo
+se serializan en PostgreSQL y un ID de login usado no se puede renovar.
+No es un registro forense ni una transacción distribuida con los datos de
+tarjeta: estos y el rol se vuelven a cotejar antes de redimir, sin congelar
+ediciones externas de la ficha. El sistema no despacha operaciones fiscales.
 La descarga solo se entrega a la sesión autenticada, sin URL de medios del
 servidor: presionar **Guardar alcance.json** dentro de esa respuesta.
 La entrega falla cerrada fuera de Streamlit 1.40.2 o si puede entrar en su

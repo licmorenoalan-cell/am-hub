@@ -2941,6 +2941,17 @@ def _establecer_usuario_en_sesion(username, user):
     st.session_state.pop("language_selector", None)
 
 
+@st.cache_resource(show_spinner=False)
+def _fiscal_operator_permit_engine():
+    # No fallback to the application owner or generic API role.
+    dsn = os.getenv("AMHUB_FISCAL_OPERATOR_DATABASE_URL", "")
+    if not dsn:
+        raise RuntimeError("Registro de permisos no configurado.")
+    return create_engine(normalizar_database_url(dsn), pool_pre_ping=True, hide_parameters=True,
+                         connect_args={"connect_timeout": 3, "sslmode": "verify-full",
+                                       "options": "-c statement_timeout=3000"})
+
+
 def _guardar_cookie_sesion(username, user):
     token = _crear_token_sesion(username, user.get("password", ""))
     AUTH_COOKIE_MANAGER.set(
@@ -3098,7 +3109,9 @@ def login():
             if user and str(user.get("password", "")).strip() == password_clean:
                 _establecer_usuario_en_sesion(username_clean, user)
                 if user.get("role") == "admin_general" and fiscal_operator_scope.enabled():
-                    fiscal_operator_scope.note_login(st.session_state, username_clean)
+                    from am_hub_fiscal_operator_pg import PostgresPermits
+                    fiscal_operator_scope.note_login(st.session_state, username_clean,
+                                                     PostgresPermits(_fiscal_operator_permit_engine))
                 st.session_state["auth_persistent"] = bool(mantener_sesion)
                 st.session_state[IDLE_LAST] = time.monotonic()
                 st.session_state.pop(IDLE_EXPIRED, None)

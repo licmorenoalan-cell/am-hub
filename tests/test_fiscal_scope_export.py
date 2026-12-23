@@ -6,9 +6,9 @@ import os
 import socket
 import subprocess
 import sys
+import textwrap
 from time import monotonic, sleep
 from urllib.request import urlopen
-from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -118,57 +118,38 @@ usar_postgres = lambda: False
     assert not app.get("download_button")
 
 
-def test_operator_grant_is_session_bound_expiring_and_single_use(selection, caplog):
-    from am_hub_fiscal_operator_scope import Permits
-    now = [10.]
-    permits = Permits(lambda: now[0])
-    row = selection["cards"][0]
-    grant = permits.issue("admin", "session-1", 100., row)
-    assert permits.current("admin", "session-2") is None
-    with pytest.raises(PermissionError):
-        permits.issue("admin", "session-2", 100., row)
-    for actor, session, card in (
-            ("other", "session-1", row), ("admin", "session-2", row),
-            ("admin", "session-1", dict(row, id="wrong")),
-            ("admin", "session-1", dict(row, estado="Finalizada")),
-            ("admin", "session-1", dict(row, id_externo=encode_metadata({"periodo": "2026-10"})))):
-        with pytest.raises(PermissionError):
-            permits.consume(actor, session, grant, card)
+class UIStore:
+    """Only a UI double; concurrency/ACL/expiry are tested on PostgreSQL."""
+    grant = None
 
-    def redeem(_):
-        try:
-            permits.consume("admin", "session-1", grant, row)
-        except PermissionError:
-            return False
-        return True
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        assert sorted(executor.map(redeem, (1, 2))) == [False, True]
-    grant = permits.issue("admin", "session-1", 20., row)
-    now[0] = 20.
-    with pytest.raises(PermissionError):
-        permits.consume("admin", "session-1", grant, row)
-    grant = permits.issue("admin", "session-1", 50., row)
-    permits.revoke("admin", "session-2")
-    assert permits.current("admin", "session-1") == grant
-    permits.revoke("admin", "session-1")
-    with pytest.raises(PermissionError):
-        permits.consume("admin", "session-1", grant, row)
-    assert "expired" in caplog.text and "consumed_for_export" in caplog.text and "revoked" in caplog.text
-    assert "session-1" not in caplog.text and selection["profiles"][0]["cuit"] not in caplog.text
+    def start(self, *_):
+        pass
+
+    def issue(self, actor, session, grant):
+        self.grant = grant
+
+    def current(self, actor, session, grant):
+        return self.grant == grant
+
+    def revoke(self, *_):
+        self.grant = None
+
+    def consume(self, *_):
+        self.grant = None
 
 
 @pytest.mark.parametrize("profile_changed", [False, True])
 def test_operator_card_entry_fresh_login_and_exact_download(selection, monkeypatch, profile_changed):
-    from am_hub_fiscal_operator_scope import SESSION
     monkeypatch.delenv("AMHUB_FISCAL_OPERATOR_EXPORT", raising=False)
-    app = AppTest.from_string('''
+    import inspect
+    app = AppTest.from_string(textwrap.dedent(inspect.getsource(UIStore)) + '''
 import streamlit as st
 from am_hub_fiscal_operator_scope import render, note_login
 st.session_state.setdefault("auth", True)
 st.session_state.setdefault("role", "admin_general")
 st.session_state.setdefault("username", "operator-demo")
 if st.button("Simular login con clave"):
-    note_login(st.session_state, st.session_state.username)
+    note_login(st.session_state, st.session_state.username, UIStore())
 def deliver(value):
     st.json(value)
 ''' + f"selected = {selection!r}\n" + '''
@@ -196,8 +177,6 @@ render(st, row=selected["cards"][0], allowed=selected["allowed"],
         assert json.loads(app.json[0].value)["period"] == "2026-11"
     app.run()
     assert not app.json and not app.text_input
-    app.session_state[SESSION] = ("operator-demo","nonpersistent",0.)
-    app.run()
     assert len(app.button) == 1
     app.session_state["role"] = "equipo"
     app.run()
@@ -229,15 +208,12 @@ def test_private_delivery_refuses_cached_messages(selection, monkeypatch):
 
 def test_idle_logout_revokes_before_clearing_state(selection, monkeypatch):
     from am_hub_idle_session import EXPIRED, LAST, _guard
-    from am_hub_fiscal_operator_scope import Permits, SESSION
-    permits = Permits(lambda: 650.)
-    row = selection["cards"][0]
-    grant = permits.issue("admin", "session-1", 700., row)
-    monkeypatch.setattr("am_hub_fiscal_operator_scope.PERMITS", permits)
-    state = {"auth": True, LAST: 1., SESSION: ("admin", "session-1", 700.)}
+    from am_hub_fiscal_operator_scope import SESSION
+    permits = UIStore()
+    permits.grant = "demo-grant"
+    state = {"auth": True, LAST: 1., SESSION: ("admin", "session-1", permits)}
     assert not _guard(state, 650.) and state == {EXPIRED: True}
-    with pytest.raises(PermissionError):
-        permits.consume("admin", "session-1", grant, row)
+    assert permits.grant is None
 
 
 def test_operator_download_wire_is_private_and_not_replayed(selection, tmp_path):
@@ -249,12 +225,13 @@ def test_operator_download_wire_is_private_and_not_replayed(selection, tmp_path)
         if not Path(chrome).is_file():
             pytest.skip("Chromium de prueba no instalado.")
         app = tmp_path / "app.py"
-        app.write_text("""
+        import inspect
+        app.write_text(textwrap.dedent(inspect.getsource(UIStore)) + """
 import streamlit as st
 from am_hub_fiscal_operator_scope import note_login, render
 st.session_state.update(auth=True, role="admin_general", username="operator-demo")
 if st.button("Inicio con clave de prueba"):
-    note_login(st.session_state, "operator-demo")
+    note_login(st.session_state, "operator-demo", UIStore())
 """ + f"selected = {selection!r}\n" + """
 render(st, row=selected["cards"][0], allowed=selected["allowed"], active_admin=lambda _: True,
        lookup=lambda *_: selected["cards"], load=lambda _: (selected["clients"], selected["profiles"]))
