@@ -74,3 +74,35 @@ Sin un par oficial correlacionado con secuencia y saldo verificables no se
 acredita presentación ni se prepara aviso. No se verificó un layout vigente
 de carga integral, aceptación de archivos ni la interfaz autenticada actual.
 No se usa evidencia de clientes ni conectores.
+
+## Permiso temporal de operador (candidato local; OFF)
+
+Una vez aprobado el despliegue, la política se instala **una sola vez**:
+`AMHUB_FISCAL_OPERATOR_EXPORT=1` en **AM Hub** y el interruptor
+anterior `AMHUB_FISCAL_ONE_CARD_EXPORT` en OFF. No configurar cliente,
+período, PIN ni credenciales por caso. Con el nuevo interruptor ausente,
+el nuevo flujo no se ofrece. Se requiere el backend PostgreSQL de AM Hub:
+se revalida el rol activo con una consulta que no lee contraseñas; el
+backend CSV no ofrece esta operación separada y falla cerrado.
+
+En **Tareas internas → tarjeta IVA mensual → Permiso temporal de exportación
+IVA**, entrar con usuario y contraseña (la cookie restaurada sola no alcanza).
+En los primeros cinco minutos se puede habilitar un solo permiso, por hasta
+tres minutos y nunca más allá del plazo de autenticación reciente. Elegir la
+tarjeta existente, habilitar, cotejar referencia y secuencia, confirmar y
+exportar. El permiso queda unido a usuario, sesión, tarjeta única, período y
+revisión; no habilita archivo de múltiples tarjetas ni autoriza despacho.
+Cerrar sesión, revocar explícitamente, vencer, consumir o reiniciar deja sin
+permiso. Si cambia la tarjeta, la ficha deja de ser única o el rol se revoca,
+no se entrega el archivo.
+
+El registro operativo del servidor incluye evento, operador, ID no reutilizable
+del permiso y huella de tarjeta; no incluye CUIT, contraseña, sesión ni archivo.
+El vencimiento es efectivo por reloj monotónico; el evento de vencimiento se
+registra en la siguiente interacción con el registro. El reclamo es atómico
+en el proceso de Streamlit; no es un registro distribuido ni forense. Antes
+de habilitar, confirmar que el servicio opera en un proceso, que el acceso
+y retención de logs son apropiados y que el navegador acepta la descarga.
+En múltiples réplicas, no habilitar sin un registro compartido aprobado.
+La descarga solo se entrega a la sesión autenticada, sin URL de medios del
+servidor; no se puede revocar un archivo ya recibido por el navegador.

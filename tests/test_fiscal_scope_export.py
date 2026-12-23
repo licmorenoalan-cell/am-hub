@@ -2,6 +2,7 @@ from pathlib import Path
 import ast
 import csv
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -74,7 +75,8 @@ def test_card_export_entry_and_exact_application_reader(selection,tmp_path,monke
     root = Path(__file__).resolve().parents[1]
     nodes = ast.parse((root/"app.py").read_text()).body
     fn = "\n".join(ast.unparse(n) for n in nodes if isinstance(n,ast.FunctionDef)
-                   and n.name in ("_read_one_fiscal_scope","_lookup_one_fiscal_card"))
+                   and n.name in ("_read_one_fiscal_scope","_lookup_one_fiscal_card",
+                                  "_query_fiscal_card_window","_query_fiscal_account"))
     app = AppTest.from_string('''import streamlit as st
 import os
 from pathlib import Path
@@ -108,3 +110,105 @@ usar_postgres = lambda: False
     app.session_state["role"] = "equipo"
     app.run()
     assert not app.get("download_button")
+
+
+def test_operator_grant_is_session_bound_expiring_and_single_use(selection, caplog):
+    from am_hub_fiscal_operator_scope import Permits
+    now = [10.]
+    permits = Permits(lambda: now[0])
+    row = selection["cards"][0]
+    grant = permits.issue("admin", "session-1", 100., row)
+    assert permits.current("admin", "session-2") is None
+    with pytest.raises(PermissionError):
+        permits.issue("admin", "session-2", 100., row)
+    for actor, session, card in (
+            ("other", "session-1", row), ("admin", "session-2", row),
+            ("admin", "session-1", dict(row, id="wrong")),
+            ("admin", "session-1", dict(row, estado="Finalizada")),
+            ("admin", "session-1", dict(row, id_externo=encode_metadata({"periodo": "2026-10"})))):
+        with pytest.raises(PermissionError):
+            permits.consume(actor, session, grant, card)
+
+    def redeem(_):
+        try:
+            permits.consume("admin", "session-1", grant, row)
+        except PermissionError:
+            return False
+        return True
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(redeem, (1, 2))) == [False, True]
+    grant = permits.issue("admin", "session-1", 20., row)
+    now[0] = 20.
+    with pytest.raises(PermissionError):
+        permits.consume("admin", "session-1", grant, row)
+    grant = permits.issue("admin", "session-1", 50., row)
+    permits.revoke("admin", "session-2")
+    assert permits.current("admin", "session-1") == grant
+    permits.revoke("admin", "session-1")
+    with pytest.raises(PermissionError):
+        permits.consume("admin", "session-1", grant, row)
+    assert "expired" in caplog.text and "consumed_for_export" in caplog.text and "revoked" in caplog.text
+    assert "session-1" not in caplog.text and selection["profiles"][0]["cuit"] not in caplog.text
+
+
+def test_operator_card_entry_fresh_login_and_exact_download(selection, monkeypatch):
+    from am_hub_fiscal_operator_scope import SESSION
+    monkeypatch.delenv("AMHUB_FISCAL_OPERATOR_EXPORT", raising=False)
+    app = AppTest.from_string('''
+import streamlit as st
+from am_hub_fiscal_operator_scope import render, note_login
+st.session_state.setdefault("auth", True)
+st.session_state.setdefault("role", "admin_general")
+st.session_state.setdefault("username", "operator-demo")
+if st.button("Simular login con clave"):
+    note_login(st.session_state, st.session_state.username)
+def deliver(value):
+    st.json(value)
+''' + f"selected = {selection!r}\n" + '''
+render(st, row=selected["cards"][0], allowed=selected["allowed"],
+       active_admin=lambda actor: actor == "operator-demo",
+       lookup=lambda client, period: selected["cards"],
+       load=lambda client: (selected["clients"],selected["profiles"]), deliver=deliver)
+''').run()
+    assert len(app.button) == 1
+    monkeypatch.setenv("AMHUB_FISCAL_OPERATOR_EXPORT", "1")
+    app.run()
+    assert len(app.button) == 1  # A restored cookie alone is insufficient.
+    app.button[0].click().run()
+    next(b for b in app.button if b.label == "Habilitar una exportación").click().run()
+    app.text_input[0].set_value(selection["reference"])
+    app.checkbox[0].check()
+    next(b for b in app.button if b.label == "Exportar alcance privado").click().run()
+    assert len(app.json) == 1 and not app.exception
+    assert json.loads(app.json[0].value)["period"] == "2026-11"
+    app.run()
+    assert not app.json and not app.text_input
+    app.session_state[SESSION] = ("operator-demo","nonpersistent",0.)
+    app.run()
+    assert len(app.button) == 1
+    app.session_state["role"] = "equipo"
+    app.run()
+    assert not app.expander
+
+
+def test_private_delivery_refuses_cached_messages(selection, monkeypatch):
+    from streamlit import config
+    from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
+    from streamlit.runtime.runtime_util import is_cacheable_msg
+    import streamlit.components.v1 as components
+    from am_hub_fiscal_operator_scope import browser_delivery
+
+    wire = []
+    def collect(content, *, height):
+        msg = ForwardMsg()
+        msg.metadata.delta_path.extend([1, 2, 3, 8, 6])
+        msg.delta.new_element.iframe.srcdoc = content
+        wire.append(msg)
+    monkeypatch.setattr(components, "html", collect)
+    value, _ = project(**selection)
+    browser_delivery(value)
+    assert len(wire) == 1 and not is_cacheable_msg(wire[0])
+    monkeypatch.setattr(config, "get_option", lambda key: 1000)
+    with pytest.raises(ValueError, match="sin caché"):
+        browser_delivery(value)
+    assert len(wire) == 1
