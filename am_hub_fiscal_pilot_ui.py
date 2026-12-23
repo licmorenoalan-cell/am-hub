@@ -181,8 +181,10 @@ def render(st):
             from am_hub_fiscal_worker import SuspendedInput
 
             st.caption("Solo prueba: insumo, acuse y borrador son evidencias separadas. No se consulta el portal.")
-            regime = st.selectbox("Régimen de prueba", ["Convenio Multilateral","ARBA local"])
-            scenario = st.selectbox("Caso de revisión de IIBB", ["Saldo a favor","A pagar","Sin acuse"])
+            regime = st.selectbox("Régimen de prueba", ["Convenio Multilateral","ARBA local","AGIP e-SICOL"])
+            scenarios = (["Ticket sin secuencia", "Transacción distinta", "Sin ticket"] if regime == "AGIP e-SICOL"
+                         else ["Saldo a favor", "A pagar", "Sin acuse"])
+            scenario = st.selectbox("Caso de revisión de IIBB", scenarios)
             try:
                 report, notice = rehearsal(regime,scenario)
             except (ValueError, ArithmeticError, SuspendedInput):

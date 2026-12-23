@@ -53,10 +53,24 @@ Con `AMHUB_FISCAL_IIBB_CHAIN_PREVIEW=1` en local: **Liquidaciones →
 Piloto fiscal → Comparar cobertura fiscal por obligación → Ensayar circuito
 IIBB completo**. Conecta tarjeta ficticia, insumo validado, control
 aritmético, acuse independiente, documento del VEP existente y cola de
-borrador con reapertura idempotente. CM03 cubre una jurisdicción de prueba
-y el subconjunto de actividades de art. 2; no calcula una liquidación
-multi-jurisdiccional completa. ARBA usa un lote de percepciones ficticio,
+borrador con reapertura idempotente. En CM03 el ensayo usa dos jurisdicciones,
+un XML por destino y el subconjunto de actividades de art. 2. Contrasta
+alícuotas suministradas, suma de coeficientes, facturación común, suma de bases
+y saldos por jurisdicción con un único acuse ficticio que identifica el conjunto.
+No compensa crédito de una jurisdicción contra deuda de otra: si coexisten o
+hay más de una jurisdicción con saldo a pagar, no prepara un borrador de una
+sola fila. No determina tasas ni valida una presentación real.
+ARBA usa un lote de percepciones ficticio,
 cuya aceptación no prueba que la DDJJ se presentó. El nombre impreso
 R-606M se comprueba antes de alinearlo al identificador interno ARBA-DDJJ.
-AGIP queda fuera de este eslabón hasta validar disposición de entrada
-vigente, acuse y secuencia. No se usa evidencia de clientes ni conectores.
+
+**AGIP local:** la [ficha oficial de e-SICOL](https://www.agip.gob.ar/grandes-contribuyentes/aplicativos/aplicativo-esicol)
+indica acceso por miBA. El [instructivo enlazado por AGIP](https://www.agip.gob.ar/filemanager/source/Grandes%20contribuyentes/Instructivo%20e-SICOL.pdf#page=15)
+distingue el F.5220 del Ticket de Presentación y describe ambos como
+constancia de una declaración presentada. El ensayo contrasta únicamente el
+patrón histórico del ticket (CUIT, período y transacción). Un ticket que coincide
+no identifica por sí solo la secuencia; uno ausente o distinto queda en revisión.
+Sin un par oficial correlacionado con secuencia y saldo verificables no se
+acredita presentación ni se prepara aviso. No se verificó un layout vigente
+de carga integral, aceptación de archivos ni la interfaz autenticada actual.
+No se usa evidencia de clientes ni conectores.
