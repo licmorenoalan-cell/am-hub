@@ -42,6 +42,22 @@ del check ARM64. No bajar el gate ni relanzar en bucle.
 
 ## Próximo ensayo
 
+### Cotejo de respaldos adicionales, sin portal
+
+- Dos pares nuevos F.2051/acuse del período revisado concilian identidad,
+  período, transacción, huella declarada y saldo. El formato muestra saldo
+  técnico a favor del contribuyente, ARCA en cero y, por separado, crédito
+  final de libre disponibilidad. No sumar el saldo técnico al crédito libre.
+- Los dos PDFs AGIP seleccionados son copias byte por byte de la misma DDJJ
+  F.5220 del período esperado, no un par. Falta el ticket independiente.
+- Una F.2051 con saldo a pagar y la impresión de remisión del VEP coinciden
+  en titular e importe de IVA, y el total de la remisión coincide con el del
+  volante enviado a la red. Esa impresión no muestra período ni expiración
+  del volante, ni acredita pago o QR. Falta el acuse F.2051 separado y un
+  respaldo del VEP que fije período y vigencia; no autoriza un borrador real.
+
+### Procedimiento
+
 1. Mantener automatización, correo y escrituras OFF. Usar un solo caso
    archivado cuyo alcance esté autorizado y un directorio privado, sin
    copiar documentos a Git/CI.
