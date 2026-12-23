@@ -80,6 +80,50 @@ do not infer filing or payment from an unsupported layout. The report contains n
 number; document hashes stay private. It never approves a draft, registers
 a payment, writes AM Hub, or repeats a declaration.
 
+#### Revisión desde Liquidaciones en la Mac
+
+En una instancia privada de Streamlit que escuche en `127.0.0.1` (sin túnel,
+proxy público o configuración productiva), `AMHUB_FISCAL_LOCAL_CASE_DIR`
+puede apuntar a un único expediente autorizado fuera del repo. Sin esa
+variable el bloque no existe. Preparar el mismo `alcance.json` descrito arriba
+y dejar los dos comprobantes como `ddjj.pdf` y `acuse.pdf` en el directorio
+privado. No se admite una ruta ingresada por navegador.
+
+Como administración general: **Liquidaciones → Piloto fiscal · simulación →
+Revisar expediente archivado en esta Mac**. Si el par y los totales coinciden,
+guardar `revision-iva.json` en el expediente privado. Registra huellas, corte,
+resultado y próximos pasos; no contiene PDF, CUIT, importes ni transacción.
+Esto no autoriza un trámite, VEP, pago o borrador. El alcance viene de la
+proyección aprobada de la tarjeta; no consulta AM Hub en vivo.
+
+La pantalla admite solo IVA. Para el primer ensayo con evidencia real en la
+pantalla, confirmar y proporcionar la proyección mínima de esa tarjeta
+(ID exacto, ficha/CUIT, período, secuencia, transacción y revisión de agenda).
+CCMA todavía necesita respaldo distinto para cargo, VEP e imputación. SIFERE
+requiere el acuse del mismo identificador además del detalle jurisdiccional.
+
+#### Exportar el alcance de una sola tarjeta IVA
+
+Solo cuando `AMHUB_FISCAL_ONE_CARD_EXPORT=1` y se fijan la cuenta exacta
+(`AMHUB_FISCAL_ONE_CARD_CLIENT`) y el período (`AMHUB_FISCAL_ONE_CARD_PERIOD`),
+una sesión de administración general puede abrir **Tareas internas →
+tarjeta IVA mensual → Exportar
+alcance de esta tarjeta IVA**. Cotejar número de transacción y secuencia
+del archivo ya presentado, confirmar la coincidencia y descargar
+`alcance.json`. Moverlo al directorio privado de la Mac y aplicar modo
+`0600` antes de usarlo. El archivo contiene el CUIT: no compartirlo ni
+subirlo al repositorio.
+
+El backend vuelve a leer solo esa tarjeta y su ficha (columnas permitidas,
+cuenta e ID exactos), exige una sola coincidencia y compara la fecha de la
+tarjeta con el catálogo legal. Una tarjeta de otra cuenta, fecha distinta,
+duplicado o falta de metadatos bloquea la exportación; no se corrige ni se
+actualiza el dato en origen. No se emite una autorización. Para una primera
+prueba luego de aprobar el diff, habilitar únicamente esta vista de lectura,
+exportar el alcance del IVA noviembre ya presentado y cotejar los PDF en
+la Mac, con las banderas de operación fiscal apagadas. No necesita
+migración ni una credencial de base nueva.
+
 ### AGIP, CCMA and anticipos: supervised correlation
 
 - AGIP: the [historical official model](https://www.agip.gob.ar/filemanager/source/Grandes%20contribuyentes/Instructivo%20e-SICOL.pdf#page=30)

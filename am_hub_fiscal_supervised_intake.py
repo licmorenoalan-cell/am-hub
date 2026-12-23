@@ -127,3 +127,30 @@ def inspect(case, directory, *, detail=None, receipt=None):
     if len(hashes) != len(set(hashes)):
         raise ValueError("La DDJJ y el acuse no son documentos distintos.")
     return assess(case, hashes=hashes, **text)
+
+
+def private_case(directory, *, fixture=False):
+    """Read the same one-card scope as the supervised CLI, with no caller-supplied paths."""
+    directory = Path(directory)
+    if (not directory.is_absolute() or directory.resolve() != directory or not directory.is_dir()
+            or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077):
+        raise ValueError("Se requiere una carpeta de trabajo privada.")
+    fd = os.open(directory / "alcance.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                or info.st_mode & 0o077 or not 0 < info.st_size <= 65536):
+            raise ValueError("Alcance no admitido.")
+        raw = stream.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("Alcance no admitido.")
+    from am_hub_fiscal_intake import read_unique_json
+    projection = read_unique_json(raw)
+    fields = {"client","profile","cuit","card","period","route","reference","sequence",
+              "clients","profiles","cards","reviewed_agenda_revision"}
+    if (not isinstance(projection, dict) or set(projection) != fields or not isinstance(projection["route"], list)
+            or not isinstance(projection["reviewed_agenda_revision"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", projection["reviewed_agenda_revision"])):
+        raise ValueError("Alcance incompleto.")
+    projection["route"] = tuple(projection["route"])
+    return select_case(**projection, fixture=fixture)
