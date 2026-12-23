@@ -50,7 +50,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-    steps:
+    steps: &zoho_native_steps
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -83,3 +83,11 @@ jobs:
           set -e
           test "$status" -eq 2
           test "$result" = unsupported_operation
+
+  zoho-native-fixtures-intel:
+    # Independent hosted pool; does not replace the original ARM64 job.
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps: *zoho_native_steps
