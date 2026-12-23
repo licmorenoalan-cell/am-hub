@@ -23,6 +23,10 @@ el código del job; no prueba si la causa fue capacidad o la política del
 servicio. Intel y la ejecución local son evidencia adicional, no un pase
 del check ARM64. No bajar el gate ni relanzar en bucle.
 
+En #95, el head anterior a la corrección del layout histórico corrió
+Linux y ambos jobs macOS con éxito. Comprobar el head nuevo por separado;
+el resultado de otro SHA no aprueba un gate.
+
 ## Último cotejo del archivo privado
 
 - No hay pares completos F.2051/acuse, R-606M/acuse ni F.5220/ticket
@@ -126,3 +130,23 @@ rectificativas no agregan el cuerpo de esas declaraciones.
    pedir el detalle o movimiento oficial que falta, sin usar botones de
    carga, emisión, presentación, pago o correo. Si no está disponible
    no ampliar el alcance. La prueba termina sin ninguna de esas operaciones.
+
+### Criterios de salida para el operador
+
+- **Común:** una sola tarjeta y revisión; fuente y corte explícitos;
+  discordancia o falta de evidencia registrada como pendiente. Cero
+  escrituras en portal, tarjetas, correo y pago durante este piloto.
+- **IVA:** F.2051 y acuse original/rectificativa enlazados, saldo final
+  recalculado; si hay deuda, constancia del vínculo con el VEP exacto y
+  observación separada de vigencia e imputación. Un VEP vencido solo
+  acredita historia, nunca habilita ejecución.
+- **CM03 / ARBA / AGIP:** misma identidad, período, transacción y
+  secuencia; detalle y ticket independientes, saldo conciliado. Si se
+  prueba una importación, anexar su aceptación independiente.
+- **CCMA:** período y componentes conciliados; mismo PDF/QR observado
+  y consulta de imputación separada. Un comprobante de pago externo
+  bloquea otro aviso, incluso sin imputación fiscal confirmada.
+- **Zoho:** en el piloto de lectura, cotejar únicamente evidencia existente
+  autorizada. Para una posterior prueba de escritor separada, exigir
+  destinatario exacto, asunto/HTML y huellas de adjuntos coincidentes
+  en un solo ID; cero envíos. Un resultado incierto nunca habilita repetir POST.
