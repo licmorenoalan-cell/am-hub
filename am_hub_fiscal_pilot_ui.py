@@ -175,6 +175,23 @@ def render(st):
         st.json(result)
         return
     if st.checkbox("Comparar cobertura fiscal por obligación"):
+        if os.getenv("AMHUB_FISCAL_IIBB_CHAIN_PREVIEW") == "1" and st.checkbox("Ensayar circuito IIBB completo"):
+            from am_hub_fiscal_iibb_chain_fixture import rehearsal
+            from am_hub_payment_notice import body_html
+            from am_hub_fiscal_worker import SuspendedInput
+
+            st.caption("Solo prueba: insumo, acuse y borrador son evidencias separadas. No se consulta el portal.")
+            regime = st.selectbox("Régimen de prueba", ["Convenio Multilateral","ARBA local"])
+            scenario = st.selectbox("Caso de revisión de IIBB", ["Saldo a favor","A pagar","Sin acuse"])
+            try:
+                report, notice = rehearsal(regime,scenario)
+            except (ValueError, ArithmeticError, SuspendedInput):
+                st.warning("No concilian los controles del ensayo; no se preparó un aviso.")
+            else:
+                if notice:
+                    st.markdown(body_html(notice),unsafe_allow_html=True)
+                st.json(report)
+            return
         if os.getenv("AMHUB_FISCAL_ROUTE_READINESS_PREVIEW") != "1":
             from am_hub_fiscal_route_acceptance import preview
             from am_hub_fiscal_route_delivery import SCENARIOS, preview_delivery

@@ -46,3 +46,17 @@ portales ni envíos. No incluye el PDF editorial ni otros cambios de producto.
 Los casos reales son controles documentales/de lectura; no prueban que
 esté activa la automatización ni autorizan el siguiente caso. Dejar fiscal
 OFF y no aplicar los esquemas de prueba.
+
+## Ensayo integrado de IIBB
+
+Con `AMHUB_FISCAL_IIBB_CHAIN_PREVIEW=1` en local: **Liquidaciones →
+Piloto fiscal → Comparar cobertura fiscal por obligación → Ensayar circuito
+IIBB completo**. Conecta tarjeta ficticia, insumo validado, control
+aritmético, acuse independiente, documento del VEP existente y cola de
+borrador con reapertura idempotente. CM03 cubre una jurisdicción de prueba
+y el subconjunto de actividades de art. 2; no calcula una liquidación
+multi-jurisdiccional completa. ARBA usa un lote de percepciones ficticio,
+cuya aceptación no prueba que la DDJJ se presentó. El nombre impreso
+R-606M se comprueba antes de alinearlo al identificador interno ARBA-DDJJ.
+AGIP queda fuera de este eslabón hasta validar disposición de entrada
+vigente, acuse y secuencia. No se usa evidencia de clientes ni conectores.
