@@ -178,3 +178,22 @@ infiere un incumplimiento; un tope es una referencia, no un mínimo. El borrador
 informe toma las metas de la copia compartida; informes ya cerrados no se actualizan.
 Las copias anteriores continúan funcionando. No hace falta una migración adicional:
 se usa la misma tabla editorial por cuenta, con un tipo de registro separado.
+# PDF de revisión en una pieza
+
+En **Marketing digital → Calendario → Ver detalle**, abrir **Documentos de revisión
+(PDF)** y guardar el archivo como privado. El mismo bloque está disponible al
+editar una pieza. En una versión ya compartida y todavía en revisión, la
+persona que puede compartir la pieza puede usar **Compartir este PDF con el
+cliente**. Agregar o compartir un PDF no altera el estado, la aprobación,
+la creatividad ni el copy. Una versión nueva no hereda estos documentos;
+los ya compartidos se pueden consultar en la versión histórica correspondiente.
+
+Se reutilizan las tablas privadas de Contenidos sin migración. Hasta tres
+documentos por versión, 12 MB y 30 páginas por archivo. Se rechazan los PDF
+cifrados o con acciones y formularios. Las vistas previas son imágenes de una
+página generadas con Poppler; se declara `poppler-utils` para Streamlit.
+Si Poppler no está disponible o no puede generar la página, se conserva la
+descarga privada desde el detalle. Los PDF no aparecen en el material para
+publicar ni se incrustan en un visor de PDF.
+
+Ensayo local: `python scripts/editorial_local_smoke.py --review-pdf`.

@@ -82,7 +82,7 @@ def main():
         env.update(AM_HUB_DATA_DIR=tmp, AM_HUB_EDITORIAL_LOCAL_DB=str(folder/"editorial.db"),
                    AM_HUB_EDITORIAL_V2="1",
                    STREAMLIT_BROWSER_GATHER_USAGE_STATS="false")
-        if any(flag in sys.argv for flag in ("--role-views", "--marketing", "--reschedule")):
+        if any(flag in sys.argv for flag in ("--role-views", "--marketing", "--reschedule", "--review-pdf")):
             csv_file(folder, "campanias", "id,cliente,campania,estado",
                      [("1","Cuenta Demo C","Pauta de prueba","Entregada"),
                       ("2","Cuenta Demo A","Campaña interna","Borrador")])
@@ -97,6 +97,14 @@ def main():
             repo = Editorial(db, Access("Demo", "staff", ("Cuenta Demo A",)), "Cuenta Demo A")
             item = repo.save_piece(planned_piece("Pieza compartida de prueba", now(), "Instagram", "Feed", "Texto"))
             repo.transition([(item, 1)], "Enviado")
+            if "--review-pdf" in sys.argv:
+                from reportlab.pdfgen import canvas
+
+                pdf = canvas.Canvas(str(folder/"comparativa-prueba.pdf"))
+                for page in (1, 2):
+                    pdf.drawString(72, 700, f"Comparativa ficticia - página {page}")
+                    pdf.showPage()
+                pdf.save()
             if "--reschedule" in sys.argv:
                 visitor = Editorial(db, Access("Cliente QA", "cliente", ("Cuenta Demo A",)), "Cuenta Demo A")
                 visitor.transition([(item, 2)], "Aprobado")
@@ -257,6 +265,52 @@ def main():
                         expect(client.get_by_text("Piloto fiscal · simulación", exact=True)).to_have_count(0)
                         browser.close()
                         print("OK: Liquidaciones → Piloto fiscal, borrador y auditoría descargable; cliente sin piloto.")
+                        return
+                    if "--review-pdf" in sys.argv:
+                        def detail(page, client=False):
+                            goto(page, "Calendario" if client else "Marketing digital")
+                            if not client:
+                                tab(page, "Calendario")
+                            piece = page.get_by_text("Pieza compartida de prueba", exact=True).first
+                            expect(piece).to_be_visible()
+                            # Isolate the matching card from other weekly pieces.
+                            piece.locator("xpath=ancestor::*[@data-testid='stVerticalBlock'][1]").get_by_role(
+                                "button", name="Ver detalle").first.click()
+
+                        admin = sign_in("editorial-admin", 1440)
+                        detail(admin)
+                        admin.get_by_text("Documentos de revisión (PDF)", exact=True).click()
+                        admin.locator('input[type="file"][accept*=".pdf"]').set_input_files(folder/"comparativa-prueba.pdf")
+                        action(admin, "Guardar PDF privado")
+                        panel = admin.get_by_test_id("stExpander").filter(
+                            has=admin.get_by_text("Documentos de revisión (PDF)", exact=True))
+                        share = panel.get_by_role("button", name="Compartir este PDF con el cliente")
+                        expect(share).to_be_attached()
+                        viewer = sign_in("editorial-a", 390)
+                        detail(viewer, client=True)
+                        expect(viewer.get_by_text("Documentos de revisión (PDF)", exact=True)).to_have_count(0)
+                        if not share.is_visible():
+                            panel.get_by_text("Documentos de revisión (PDF)", exact=True).click()
+                        share.click()
+                        viewer = sign_in("editorial-a", 390)
+                        detail(viewer, client=True)
+                        viewer.get_by_text("Documentos de revisión (PDF)", exact=True).click()
+                        action(viewer, "Abrir PDF")
+                        expect(viewer.get_by_role("img", name="Página 1 del PDF")).to_be_visible(timeout=12000)
+                        viewer.get_by_role("combobox", name=re.compile("Página$")).click()
+                        viewer.get_by_role("option", name="2", exact=True).click()
+                        expect(viewer.get_by_role("img", name="Página 2 del PDF")).to_be_visible(timeout=12000)
+                        download = viewer.frame_locator('iframe[srcdoc*="Descargar PDF"]').get_by_role(
+                            "link", name="Descargar PDF")
+                        expect(download).to_be_visible(timeout=12000)
+                        with viewer.expect_download() as dl:
+                            download.click()
+                        assert dl.value.path().read_bytes() == (folder/"comparativa-prueba.pdf").read_bytes()
+                        other = sign_in("editorial-c", 390)
+                        goto(other, "Calendario")
+                        expect(other.get_by_text("Pieza compartida de prueba", exact=True)).to_have_count(0)
+                        browser.close()
+                        print("OK: Marketing digital → Calendario, PDF privado, compartido explícito, 2 páginas y aislamiento.")
                         return
                     if "--reschedule" in sys.argv:
                         for width in (1440, 390):
