@@ -90,8 +90,9 @@ IVA**, entrar con usuario y contraseña (la cookie restaurada sola no alcanza).
 En los primeros cinco minutos se puede habilitar un solo permiso, por hasta
 tres minutos y nunca más allá del plazo de autenticación reciente. Elegir la
 tarjeta existente, habilitar, cotejar referencia y secuencia, confirmar y
-exportar. El permiso queda unido a usuario, sesión, tarjeta única, período y
-revisión; no habilita archivo de múltiples tarjetas ni autoriza despacho.
+exportar. El permiso queda unido a usuario, sesión, tarjeta única, período,
+revisión y foto de la ficha mínima; no habilita archivo de múltiples tarjetas
+ni autoriza despacho.
 Cerrar sesión, revocar explícitamente, vencer, consumir o reiniciar deja sin
 permiso. Si cambia la tarjeta, la ficha deja de ser única o el rol se revoca,
 no se entrega el archivo.
@@ -101,8 +102,22 @@ del permiso y huella de tarjeta; no incluye CUIT, contraseña, sesión ni archiv
 El vencimiento es efectivo por reloj monotónico; el evento de vencimiento se
 registra en la siguiente interacción con el registro. El reclamo es atómico
 en el proceso de Streamlit; no es un registro distribuido ni forense. Antes
-de habilitar, confirmar que el servicio opera en un proceso, que el acceso
-y retención de logs son apropiados y que el navegador acepta la descarga.
+de habilitar, obtener confirmación operativa del **número máximo de procesos
+y réplicas de AM Hub** (incluidos hot reload/despliegues superpuestos y si
+se reparten sesiones entre procesos) y de **qué roles pueden consultar los
+logs, su destino y retención**. La URL de salud y los logs de arranque no
+prueban por sí solos ninguno de estos dos puntos.
 En múltiples réplicas, no habilitar sin un registro compartido aprobado.
 La descarga solo se entrega a la sesión autenticada, sin URL de medios del
-servidor; no se puede revocar un archivo ya recibido por el navegador.
+servidor: presionar **Guardar alcance.json** dentro de esa respuesta.
+La entrega falla cerrada fuera de Streamlit 1.40.2 o si puede entrar en su
+caché de mensajes. No se puede revocar un archivo ya recibido por el navegador.
+
+**Piloto siguiente, solo documental:** usar exclusivamente el par F.2051 y
+acuse histórico ya cotejado y descrito en [la aceptación del worker](fiscal-worker-acceptance.md).
+Comparar una tarjeta exacta (cuando se autorice su exportación) con identidad,
+período, secuencia, transacción y total final a ingresar de ese mismo juego.
+La salida esperada es `document_match`, totales conciliados y saldo a pagar
+informado, con VEP/pago no verificados y aviso bloqueado; el saldo técnico
+no sustituye el importe a ingresar. Si no están ambos documentos o difieren,
+no sustituir por un caso distinto ni consultar el portal para completarlo.

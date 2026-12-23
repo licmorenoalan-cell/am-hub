@@ -36,6 +36,7 @@ class Grant:
     pin: str
     revision: str
     expiry: float
+    account_snapshot: str = ""
 
 
 class Permits:
@@ -54,14 +55,14 @@ class Permits:
                 del self.active[actor]
                 self._audit(grant, "expired")
 
-    def issue(self, actor, session, fresh_until, row):
+    def issue(self, actor, session, fresh_until, row, account_snapshot=""):
         with self.lock:
             now = self.clock()
             self._prune(now)
             if not actor or not session or not now < fresh_until or actor in self.active:
                 raise PermissionError("No hay inicio reciente o ya existe un permiso activo.")
             grant = Grant(secrets.token_urlsafe(18), actor, session, pin_for(row),
-                          card_revision(row), min(now + PERMIT_SECONDS, fresh_until))
+                          card_revision(row), min(now + PERMIT_SECONDS, fresh_until), account_snapshot)
             self._audit(grant, "issued")
             self.active[actor] = grant
             return grant
@@ -114,31 +115,44 @@ def eligible(state, row, allowed):
                 and matches_scope(row, client, period))
 
 
+def _account_snapshot(client, accounts, profiles):
+    if (len(accounts) != 1 or len(profiles) != 1
+            or any(r.get("cliente") != client for r in (accounts[0], profiles[0]))
+            or not profiles[0].get("id") or not profiles[0].get("cuit")):
+        raise PermissionError()
+    return sha256(json.dumps([dict(accounts[0]), dict(profiles[0])], sort_keys=True,
+                             ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
 def delivery_markup(value):
     data = base64.b64encode(json.dumps(value, ensure_ascii=False, indent=2).encode()).decode("ascii")
     # Base64 alphabet only: no client field can inject markup or JavaScript.
-    return f'''<script>
-const a = document.createElement("a");
-a.download = "alcance.json";
-const url = URL.createObjectURL(new Blob([Uint8Array.from(atob("{data}"), c => c.charCodeAt(0))],
-  {{type: "application/json"}}));
-a.href = url; document.body.appendChild(a); a.click(); a.remove();
-setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return f'''<button id="download" type="button">Guardar alcance.json</button><script>
+const button = document.getElementById("download");
+button.addEventListener("click", () => {{
+  button.disabled = true;
+  const a = document.createElement("a");
+  const url = URL.createObjectURL(new Blob([Uint8Array.from(atob("{data}"), c => c.charCodeAt(0))],
+    {{type: "application/json"}}));
+  a.href = url; a.download = "alcance.json";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}}, {{once: true}});
 </script>'''
 
 
 def browser_delivery(value):
     """One uncached response, no Streamlit media URL or server-side file."""
-    from streamlit import config
+    from streamlit import __version__, config
     from streamlit.components.v1 import html
 
     markup = delivery_markup(value)
     # Streamlit 1.40.2 otherwise offers larger ForwardMsgs by hash over HTTP.
     # Leave ample space for the iframe's protobuf envelope and delta path.
     ceiling = min(4096, int(config.get_option("global.minCachedMessageSize")) - 2048)
-    if len(markup.encode("ascii")) >= ceiling:
+    if __version__ != "1.40.2" or len(markup.encode("ascii")) >= ceiling:
         raise ValueError("No se puede garantizar una entrega sin caché.")
-    html(markup, height=0)
+    html(markup, height=42)
 
 
 def render(st, *, row, allowed, active_admin, lookup, load, permits=PERMITS, deliver=browser_delivery):
@@ -174,7 +188,8 @@ def render(st, *, row, allowed, active_admin, lookup, load, permits=PERMITS, del
                     selected = unique_in_scope(lookup(client, period), client, period, card)
                     if card_revision(selected) != card_revision(row):
                         raise ValueError()
-                    permits.issue(actor, session, fresh_until, selected)
+                    snapshot = _account_snapshot(client, *load(client))
+                    permits.issue(actor, session, fresh_until, selected, snapshot)
                 except Exception:
                     st.warning("No se habilitó: verificá tu sesión y que exista una sola tarjeta vigente.")
                 else:
@@ -200,6 +215,9 @@ def render(st, *, row, allowed, active_admin, lookup, load, permits=PERMITS, del
                 raise PermissionError()
             accounts, profiles = load(client)
             final = unique_in_scope(lookup(client, period), client, period, card)
+            if (grant.account_snapshot != _account_snapshot(client, accounts, profiles)
+                    or (accounts, profiles) != load(client)):
+                raise PermissionError()
             value, _ = build_projection(client, final, reference, sequence, accounts, profiles)
             if not eligible(state, row, allowed) or not active_admin(actor):
                 raise PermissionError()
@@ -213,4 +231,4 @@ def render(st, *, row, allowed, active_admin, lookup, load, permits=PERMITS, del
             except Exception:
                 st.warning("No se pudo entregar el archivo de forma privada; el permiso quedó cerrado.")
             else:
-                st.info("Permiso consumido. Revisá la carpeta de descargas de este navegador.")
+                st.info("Permiso consumido. Guardá el archivo desde el botón de esta sesión.")
