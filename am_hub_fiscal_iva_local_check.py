@@ -55,25 +55,38 @@ def compare(ddjj, acknowledgement, *, expected_cuit=None, expected_period=None,
         if expected_sequence is not None:
             checks["secuencia_vinculada"] &= sequence == expected_sequence
         money = r"\$\s*([0-9.]+,\d{2})\s*$"
-        # Some accepted F2051 prints repeat the technical balance on two panels.
-        if re.search(r"^\s*saldo de impuesto a favor de arca\s*" + money, ddjj, re.M):
+        # Extended panel: a technical debit can become a final credit after
+        # applying prior available credit and withholding. Select the layout
+        # by its labelled inputs, and reject mixed or duplicated final rows.
+        labels = (r"^[ \t]*saldo de impuesto a favor de arca\b",
+                  r"^[ \t]*saldo de libre disponibilidad a favor del contribuyente del periodo\b")
+        final_labels = tuple(len(re.findall(label, ddjj, re.M)) for label in labels)
+        expanded = re.search(r"^\s*(?:total del debito fiscal del periodo|saldo a favor de libre disponibilidad del periodo anterior neto de usos)\b", ddjj, re.M)
+        if final_labels[0] or expanded:
             form_hash = re.findall(r"\bf\.\s*2051\s+v\.\s*\d+\s+([0-9a-f]{32})\b", ddjj)
             ack_hash = re.findall(r"verificador de integridad[^\n]*\n\s*\[?([0-9a-f]{32})\]?", ack)
             checks["huella_declarada_coincide"] = len(form_hash) == 1 and form_hash == ack_hash
             def cash(label):
                 return Decimal(field(r"^\s*" + label + r"\s*" + money, ddjj).replace(".", "").replace(",", "."))
-            final_amount = cash("saldo de impuesto a favor de arca")
-            technical = {Decimal(n.replace(".", "").replace(",", ".")) for n in
-                         re.findall(r"^\s*saldo tecnico a favor de arca\s*" + money, ddjj, re.M)}
+            debit_rows, credit_rows = (re.findall(label + r"[ \t]*" + money, ddjj, re.M) for label in labels)
+            if (len(debit_rows), len(credit_rows)) != final_labels or final_labels not in {(1, 0), (0, 1)}:
+                raise ValueError("Resultado final ambiguo.")
+            owes = bool(debit_rows)
+            final_amount = Decimal((debit_rows or credit_rows)[0].replace(".", "").replace(",", "."))
+            technical = [Decimal(n.replace(".", "").replace(",", ".")) for n in
+                         re.findall(r"^\s*saldo tecnico a favor de arca\s*" + money, ddjj, re.M)]
             calculation = cash("total del debito fiscal del periodo") - cash("total del credito fiscal del periodo") - cash(
                 "saldo tecnico a favor del contribuyente del periodo anterior")
-            checks["saldos_en_ddjj"] = (technical == {calculation} and
-                calculation - cash("saldo a favor de libre disponibilidad del periodo anterior neto de usos")
-                - cash("total de retenciones, percepciones y pagos a cuenta neto de restituciones") == final_amount)
+            net = (calculation - cash("saldo a favor de libre disponibilidad del periodo anterior neto de usos")
+                   - cash("total de retenciones, percepciones y pagos a cuenta neto de restituciones"))
+            checks["saldos_en_ddjj"] = (calculation >= 0 and len(technical) in (1, 2)
+                                       and all(v == calculation for v in technical)
+                                       and net == (final_amount if owes else -final_amount))
             verified = all(value for name,value in checks.items() if name != "saldos_en_acuse")
             return {"presentacion": "Acreditada" if verified else "No acreditada",
                     "pago": "Por verificar" if verified else "No evaluado", "controles": checks,
-                    "resultado_ddjj": "Saldo a pagar informado" if verified and final_amount > 0 else "Revisión de totales",
+                    "resultado_ddjj": (("Saldo a pagar informado" if owes else "Saldo a favor informado")
+                                       if verified and final_amount > 0 else "Revisión de totales"),
                     "re_presentar": False, "accion": "Omitir presentación duplicada" if verified else "Revisión humana"}
         totals = [field(prefix + money, ddjj) for prefix in (
             r"^\s*saldo tecnico a favor de arca\s*",
