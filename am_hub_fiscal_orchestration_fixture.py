@@ -108,11 +108,16 @@ def run_fixture(queue: Queue, source: Documents, key: Obligation, mailbox, sched
         return {"estado":status["resultado"],"pago":"No verificado"}
     voucher = record.voucher if payable else None
     if voucher and voucher.medium == "QR":
+        if route not in {("MONOTRIBUTO","NACIONAL"),("AUTONOMOS","NACIONAL")}:
+            raise ValueError("QR fuera del expediente ficticio revisado.")
+        # Freeze the known voucher even if the QR has not been recovered yet.
+        _checkpoint(queue,key,"vep_qr_pending", {"referencia":voucher.ref,
+                    "expiracion":str(voucher.expires), "red":voucher.network,
+                    "pdf":sha256(docs["vep"]).hexdigest()})
         qr = docs.get("qr")
         if qr is None:
             return {"estado":"Recuperar QR del mismo VEP","pago":"No verificado"}
-        if (route not in {("MONOTRIBUTO","NACIONAL"),("AUTONOMOS","NACIONAL")}
-                or not isinstance(qr, bytes) or not qr.startswith(b"\x89PNG\r\n\x1a\nDEMO")
+        if (not isinstance(qr, bytes) or not qr.startswith(b"\x89PNG\r\n\x1a\nDEMO")
                 or sha256(qr).hexdigest() != record.reviewed_qr):
             raise ValueError("QR fuera del expediente ficticio revisado.")
     elif "qr" in docs or record.reviewed_qr:

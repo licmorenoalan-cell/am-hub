@@ -147,6 +147,10 @@ def test_ccma_qr_recovery_stays_with_exact_voucher_and_drafts_once(evidence):
     assert not box.drafts
     qr = b"\x89PNG\r\n\x1a\nDEMO QR de prueba"
     good = replace(record,documents=dict(record.documents,qr=qr),reviewed_qr=sha256(qr).hexdigest())
+    with pytest.raises(ValueError,match="evidencia cambió"):
+        run(Queue(queue.root),replace(good,documents=dict(good.documents,vep=b"%PDF-DEMO VEP distinto")))
+    with pytest.raises(ValueError,match="evidencia cambió"):
+        run(Queue(queue.root),replace(good,voucher=replace(good.voucher,ref="90000003")))
     with pytest.raises(ValueError,match="QR fuera"):
         run(Queue(queue.root),replace(good,documents=dict(good.documents,qr=qr+b" ajeno")))
     assert not box.drafts
