@@ -59,6 +59,13 @@ def render(st):
     else:
         st.session_state.pop("ccma_manual_export", None)
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
+    if os.getenv("AMHUB_FISCAL_LOCAL_CASE_DIR"):
+        from am_hub_fiscal_intake_ui import enabled as local_case_enabled, render as render_local_case
+
+        if local_case_enabled(st) and st.checkbox("Revisar expediente archivado en esta Mac"):
+            st.warning("Este bloque usa documentación real únicamente si configuraste un expediente autorizado local.")
+            render_local_case(st)
+            return
     if os.getenv("AMHUB_FISCAL_CASE_PREVIEW") == "1":
         from am_hub_fiscal_case_view import preview
 

@@ -80,6 +80,28 @@ do not infer filing or payment from an unsupported layout. The report contains n
 number; document hashes stay private. It never approves a draft, registers
 a payment, writes AM Hub, or repeats a declaration.
 
+#### Revisión desde Liquidaciones en la Mac
+
+En una instancia privada de Streamlit que escuche en `127.0.0.1` (sin túnel,
+proxy público o configuración productiva), `AMHUB_FISCAL_LOCAL_CASE_DIR`
+puede apuntar a un único expediente autorizado fuera del repo. Sin esa
+variable el bloque no existe. Preparar el mismo `alcance.json` descrito arriba
+y dejar los dos comprobantes como `ddjj.pdf` y `acuse.pdf` en el directorio
+privado. No se admite una ruta ingresada por navegador.
+
+Como administración general: **Liquidaciones → Piloto fiscal · simulación →
+Revisar expediente archivado en esta Mac**. Si el par y los totales coinciden,
+guardar `revision-iva.json` en el expediente privado. Registra huellas, corte,
+resultado y próximos pasos; no contiene PDF, CUIT, importes ni transacción.
+Esto no autoriza un trámite, VEP, pago o borrador. El alcance viene de la
+proyección aprobada de la tarjeta; no consulta AM Hub en vivo.
+
+La pantalla admite solo IVA. Para el primer ensayo con evidencia real en la
+pantalla, confirmar y proporcionar la proyección mínima de esa tarjeta
+(ID exacto, ficha/CUIT, período, secuencia, transacción y revisión de agenda).
+CCMA todavía necesita respaldo distinto para cargo, VEP e imputación. SIFERE
+requiere el acuse del mismo identificador además del detalle jurisdiccional.
+
 ### AGIP, CCMA and anticipos: supervised correlation
 
 - AGIP: the [historical official model](https://www.agip.gob.ar/filemanager/source/Grandes%20contribuyentes/Instructivo%20e-SICOL.pdf#page=30)
