@@ -76,3 +76,21 @@ del check ARM64. No bajar el gate ni relanzar en bucle.
 4. Aunque se complete la lectura documental, no activar despachos hasta
    acreditar aprobación vigente en servidor y autorización específica
    del adaptador. La matriz no certifica operación desatendida.
+
+## Habilitación por etapas
+
+Primero certificar un caso por ruta en lectura, no una tanda: IVA a pagar
+requiere el acuse y el VEP exactos con estado vigente; CM03, el cuerpo
+jurisdiccional del mismo ticket; ARBA, el par R-606M/acuse, y su ticket de
+lote si se quiere certificar esa importación; AGIP, el ticket separado
+del F.5220 y la secuencia; CCMA, el movimiento de imputación o la deuda
+observada del período exacto, con PDF y QR vinculados si corresponde.
+La evidencia externa de pago frena la preparación aunque falte imputación.
+
+Solo después de una autorización independiente: probar la consulta
+oficial de una obligación ya presentada, activar el registro de permisos
+exactos (PostgreSQL primario, rol acotado y TLS) y verificar el bloqueo
+transaccional antes del despacho. Para Zoho, validar el escritor en un
+único expediente autorizado con destinatario validado, documentación
+revisada y ausencia de aviso demostrada; reconciliar por ID, sin envío.
+Certificar ese camino no autoriza presentar, emitir volantes ni pagar.
