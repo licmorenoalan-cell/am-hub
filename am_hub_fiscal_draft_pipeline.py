@@ -123,15 +123,10 @@ def notice_from_evidence(scope, proof, fields, documents, day):
     return notice, digests
 
 
-def run(path, scope, proof, fields, documents, mailbox, day, *, existing_id=None,
-        absence_reviewed=False, allow_submit=False):
+def _prepare(scope, proof, fields, documents, day):
     validate_cuit(scope.cuit)
     route = scope.tax, scope.jurisdiction
-    if route not in ROUTE_LABELS or (route != ("IVA", "NACIONAL") and
-            (type(mailbox) is not FixtureMailbox or not scope.cuit.startswith("00")
-             or not scope.profile_id.startswith("DEMO-") or scope.email != "fixture@example.com")):
-        raise ValueError("Esta ruta de borrador solo está habilitada en simulación.")
-    if not scope.profile_id or scope != proof.scope or mailbox.config.account_id != scope.account_id:
+    if not scope.profile_id or scope != proof.scope or route not in ROUTE_LABELS:
         raise ValueError("La evidencia o el buzón no corresponden al alcance.")
     if (not proof.accepted or not re.fullmatch(r"\d{8,16}", proof.transaction)
             or fields.get("email") != scope.email or "," in scope.email or not re.fullmatch(
@@ -142,14 +137,70 @@ def run(path, scope, proof, fields, documents, mailbox, day, *, existing_id=None
     key = obligation_id(scope)
     version = sha256(json.dumps([scope.cuit,scope.account_id,fields,proof.transaction,digests,
                                  str(proof.vep_expires)],sort_keys=True).encode()).hexdigest()
+    return key, version, fields, pdfs
+
+
+def _fixture_scope(scope):
+    return (scope.profile_id.startswith("DEMO-") and scope.cuit.startswith("00")
+            and scope.email == "fixture@example.com")
+
+
+def _journal_path(path, *, create):
     path = Path(path)
     if (not path.is_absolute() or path.name != "fiscal-draft-journal.sqlite3" or path.is_symlink()
             or path.parent.stat().st_mode & 0o077):
         raise ValueError("Usá un directorio privado para el diario fiscal.")
-    fd = os.open(path, os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
-    os.close(fd)
+    if create:
+        fd = os.open(path, os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
+        os.close(fd)
     if not path.is_file() or path.stat().st_mode & 0o077:
         raise ValueError("El diario no tiene permisos privados.")
+    return path
+
+
+@dataclass(frozen=True)
+class FixtureDraftReadback:
+    obligation: str
+    version: str
+    message_id: str
+    outcome: str
+
+
+def reconcile_fixture_readback(path, scope, proof, fields, documents, day, result):
+    """Consume simulated reader evidence for an ID already recorded in the journal.
+
+    A real reader handoff needs independent authentication of the result and
+    its exact pinned inputs. This fixture accepts neither real scopes nor bare stdout.
+    """
+    if not _fixture_scope(scope):
+        raise ValueError("Solo se admite reconciliación de prueba.")
+    key, version, _, _ = _prepare(scope, proof, fields, documents, day)
+    if (not isinstance(result, FixtureDraftReadback)
+            or result.outcome != "readback_verified"
+            or (result.obligation, result.version) != (key, version)
+            or not re.fullmatch(r"[0-9]{1,24}", result.message_id)):
+        return False
+    path = _journal_path(path, create=False)
+    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=15)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT version,message,state FROM iva_draft WHERE obligation=?", (key,)).fetchone()
+        if (not row or row[:2] != (version, result.message_id)
+                or row[2] not in {"claimed", "verified", "readback_verified"}):
+            return False
+        if row[2] != "readback_verified":
+            db.execute("UPDATE iva_draft SET state='readback_verified' WHERE obligation=?", (key,))
+        return True
+
+
+def run(path, scope, proof, fields, documents, mailbox, day, *, existing_id=None,
+        absence_reviewed=False, allow_submit=False):
+    if (scope.tax, scope.jurisdiction) != ("IVA", "NACIONAL") and (
+            type(mailbox) is not FixtureMailbox or not _fixture_scope(scope)):
+        raise ValueError("Esta ruta de borrador solo está habilitada en simulación.")
+    if mailbox.config.account_id != scope.account_id:
+        raise ValueError("La evidencia o el buzón no corresponden al alcance.")
+    key, version, fields, pdfs = _prepare(scope, proof, fields, documents, day)
+    path = _journal_path(path, create=True)
     with closing(sqlite3.connect(path, timeout=15)) as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("CREATE TABLE IF NOT EXISTS iva_draft "
@@ -157,6 +208,8 @@ def run(path, scope, proof, fields, documents, mailbox, day, *, existing_id=None
         previous=db.execute("SELECT version,message,state FROM iva_draft WHERE obligation=?", (key,)).fetchone()
         if previous and (previous[0]!=version or (existing_id and previous[1] and str(existing_id)!=previous[1])):
             return "Revisión humana: el expediente o borrador cambió"
+        if previous and previous[1] and previous[2] == "readback_verified" and _fixture_scope(scope):
+            return "Borrador verificado · no enviado"
         message = (previous[1] if previous else None) or (str(existing_id) if existing_id else None)
         if not message and (previous or not allow_submit or not absence_reviewed):
             return "Revisión humana: buscar en Borradores y Enviados; no reintentar"
@@ -174,7 +227,7 @@ def run(path, scope, proof, fields, documents, mailbox, day, *, existing_id=None
         except ZohoDraftError:
             return "Revisión humana: resultado no confirmado; no reintentar creación"
         with db:
-            db.execute("UPDATE iva_draft SET state='verified' WHERE obligation=?", (key,))
+            db.execute("UPDATE iva_draft SET state='verified' WHERE obligation=? AND state!='readback_verified'", (key,))
         return "Borrador verificado · no enviado"
 
 

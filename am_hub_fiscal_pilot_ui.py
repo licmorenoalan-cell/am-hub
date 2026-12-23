@@ -51,6 +51,7 @@ def _manual_ccma_export(st):
 def render(st):
     if st.session_state.get("role") != "admin_general":
         st.session_state.pop("ccma_manual_export", None)
+        st.session_state.pop("fiscal_batch_fixture_review", None)
         st.error("Piloto reservado a administración general.")
         return
     st.subheader(LABEL)
@@ -66,6 +67,13 @@ def render(st):
             st.warning("Este bloque usa documentación real únicamente si configuraste un expediente autorizado local.")
             render_local_case(st)
             return
+    if os.getenv("AMHUB_FISCAL_BATCH_PREVIEW") == "1":
+        if st.checkbox("Revisar lote de avisos por cliente (prueba)"):
+            from am_hub_fiscal_batch_ui import render as render_batch
+
+            render_batch(st)
+            return
+    st.session_state.pop("fiscal_batch_fixture_review", None)
     if os.getenv("AMHUB_FISCAL_CASE_PREVIEW") == "1":
         from am_hub_fiscal_case_view import preview
 

@@ -1,12 +1,15 @@
 from datetime import date
+from hashlib import sha256
+from io import BytesIO
 import json
+from zipfile import ZipFile
 
 from reportlab.lib.pagesizes import landscape, A4
 from reportlab.pdfgen import canvas
 from streamlit.testing.v1 import AppTest
 
 from am_hub_fiscal_card_schedule import demo_config
-from am_hub_fiscal_intake_ui import snapshot
+from am_hub_fiscal_intake_ui import package, snapshot
 from am_hub_fiscal_supervised_intake import select_case
 from test_fiscal_iva_local_check import ACK, DDJJ
 
@@ -65,6 +68,29 @@ with patch.object(ui, "render", lambda s: original(s, fixture=True)):
     next(c for c in app.checkbox if "archivado en esta Mac" in c.label).check().run()
     app.checkbox[-1].check().run()
     assert not app.exception and len(app.get("download_button")) == 1
+    assert app.get("download_button")[0].proto.label == "Descargar expediente privado"
+    # Test the exact bytes sent by the page's download control, not a
+    # separate simulation of the resulting manifest.
+    from unittest.mock import patch
+    import streamlit as st
+    with patch.object(st,"download_button",wraps=st.download_button) as download:
+        app.run()
+        raw = download.call_args.args[1]
+        app.run()
+        assert raw == download.call_args.args[1]
+    with ZipFile(BytesIO(raw)) as zip_file:
+        assert set(zip_file.namelist()) == {"ddjj.pdf","acuse.pdf","revision-iva.json","vista-previa.html"}
+        result = json.loads(zip_file.read("revision-iva.json"))
+        for name in ("ddjj","acuse"):
+            data = zip_file.read(name+".pdf")
+            assert data == (directory/(name+".pdf")).read_bytes()
+            assert sha256(data).hexdigest() == result["document_sha256"][name]
+        html = zip_file.read("vista-previa.html")
+        assert b"no enviar" in html and b"no asignado" in html and b"href=" not in html
+        assert result["zoho_draft_created"] is False and result["notice"] == "not_verified"
+        docs = {"detail":zip_file.read("ddjj.pdf"),"receipt":zip_file.read("acuse.pdf")}
+        assert package(dict(result,reported_balance="Saldo a pagar informado"),docs)[1] is None
+        assert package(dict(result,notice="sent_verified"),docs)[1] is None
     pdf(directory/"acuse.pdf", ACK.replace(pin["reference"], "9999999991"))
     app.run()
     assert not app.get("download_button") and any("bloqueado" in x.value for x in app.warning)

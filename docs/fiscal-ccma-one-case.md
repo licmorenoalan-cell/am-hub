@@ -207,3 +207,28 @@ or returned ID; do not repost. Only evidence accepted: one Drafts ID,
 same mailbox and recipient, matching PDF hash, no Sent copy. Leave
 the draft untouched and revoke the writer's own two ACL grants after
 the trial under separate authorization; do not change any other ACL.
+# Paso posterior a una consulta autorizada: revisión del VEP existente
+
+`am_hub_fiscal_ccma_notice.prepare` conecta el mismo `Case` obtenido de
+una tarjeta exacta con `reconcile_observation`, los bytes archivados del
+VEP y, si corresponde, los del QR de ese mismo volante. Valida identidad,
+impuesto, período, referencia, saldo, medio y huellas. Monotributo exige
+impositivo, previsional y obra social conciliados; Autónomos, el aporte.
+Vencimiento legal y expiración del volante se verifican por separado.
+
+Resultado: vista HTML interna sin destinatario asignado, con el PDF y QR
+revisados, o un bloqueo concreto. Una evidencia de pago o aviso anterior
+bloquea un aviso nuevo y no se confunde con la acreditación fiscal. El QR
+faltante, un VEP en tránsito o documentación vencida no habilitan reemisión.
+No se escribe en la cola ni en Zoho, y repetir los mismos insumos produce
+la misma revisión. El operador debe constatar y documentar la carpeta del
+aviso previo si existe; no se presume ausencia a partir de esta vista.
+
+El lector de navegador continúa restringido al portal ficticio: no se
+conectó a ARCA. Para el ensayo supervisado real falta autorizar exactamente
+una tarjeta/CUIT/período existente, una sesión CCMA delegada, y la consulta
+de saldo/imputación más la recuperación **del mismo VEP** y del QR oficial
+si corresponde. No se presume autorización de descarga a partir de una
+orden anterior de solo saldo. Si se usa una captura local ya autorizada,
+la transcripción del operador debe ligar expresamente sus bytes al VEP;
+el módulo no verifica autenticidad de una captura por sí solo.

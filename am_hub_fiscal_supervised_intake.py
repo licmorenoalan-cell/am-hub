@@ -54,7 +54,7 @@ def select_case(*, client, profile, cuit, card, period, route, reference, sequen
     return Case(card, validate_cuit(cuit), period, observed, row["due"], reference, sequence, revision)
 
 
-def _texts(directory, name, *, layout):
+def _read_pdf(directory, name, *, layout):
     from pypdf import PdfReader
 
     if name != Path(name).name or not name.lower().endswith(".pdf"):
@@ -73,13 +73,13 @@ def _texts(directory, name, *, layout):
     if pdf.is_encrypted or not 1 <= len(pdf.pages) <= 8:
         raise ValueError("PDF no admitido en carpeta privada.")
     return "\n".join((p.extract_text(extraction_mode="layout") if layout else p.extract_text()) or ""
-                     for p in pdf.pages), sha256(raw).hexdigest()
+                     for p in pdf.pages), raw
 
 
 def assess(case, *, detail="", receipt="", hashes=()):
     """Even a matched PDF can only authorize internal review, not a vendor call."""
     status, presentation = "awaiting_evidence", "unverified"
-    correlated = False
+    correlated, outcome_label = False, None
     try:
         pin = dict(expected_cuit=case.cuit, expected_period=case.period, expected_transaction=case.reference)
         if case.route == ("IVA", "NACIONAL") and detail and receipt:
@@ -87,6 +87,7 @@ def assess(case, *, detail="", receipt="", hashes=()):
             presentation = "document_match" if outcome["presentacion"] == "Acreditada" else "unverified"
             correlated = bool(outcome["controles"]["saldos_en_ddjj"] and
                               outcome.get("resultado_ddjj") in {"Saldo a pagar informado","Saldo a favor informado"})
+            outcome_label = outcome.get("resultado_ddjj") if correlated and presentation == "document_match" else None
             status = "review_notice" if presentation == "document_match" and correlated else "needs_review"
         elif case.route == ("IIBB","BUENOS AIRES") and detail and receipt and case.sequence == "original":
             correlated = arba(detail,receipt,**pin)[2] == "Conciliado"
@@ -108,25 +109,29 @@ def assess(case, *, detail="", receipt="", hashes=()):
     return {"route": list(case.route), "legal_due": case.legal_due.isoformat(), "state": status,
             "presentation": presentation, "totals_correlated": correlated,
             "payment": "not_verified", "vep": "not_verified",
-            "draft": "not_authorized", "document_sha256": list(hashes)}
+            "draft": "not_authorized", "document_sha256": list(hashes), "reported_balance": outcome_label}
 
 
 def inspect(case, directory, *, detail=None, receipt=None):
+    return inspect_with_documents(case,directory,detail=detail,receipt=receipt)[0]
+
+
+def inspect_with_documents(case, directory, *, detail=None, receipt=None):
     directory = Path(directory)
     if (directory.resolve() != directory or not directory.is_dir()
             or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077
             or (detail is not None and detail == receipt)):
         raise ValueError("Se requiere una carpeta privada y documentos distintos.")
     if not (case.route in {("IVA","NACIONAL"),("IIBB","BUENOS AIRES"),("IIBB","COMARB"),("IIBB","CABA")}):
-        return assess(case)
-    text, hashes = {}, []
+        return assess(case), {}
+    text, documents = {}, {}
     for field, name in (("detail",detail),("receipt",receipt)):
         if name:
-            text[field], digest = _texts(directory,name,layout=case.route != ("IIBB","BUENOS AIRES"))
-            hashes.append(digest)
+            text[field], documents[field] = _read_pdf(directory,name,layout=case.route != ("IIBB","BUENOS AIRES"))
+    hashes = [sha256(raw).hexdigest() for raw in documents.values()]
     if len(hashes) != len(set(hashes)):
         raise ValueError("La DDJJ y el acuse no son documentos distintos.")
-    return assess(case, hashes=hashes, **text)
+    return assess(case, hashes=hashes, **text), documents
 
 
 def private_case(directory, *, fixture=False):

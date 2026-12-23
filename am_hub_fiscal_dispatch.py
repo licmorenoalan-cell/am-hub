@@ -1,6 +1,6 @@
 """Private IVA queue for a reviewed, already filed obligation."""
 from contextlib import closing
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, date
 from hashlib import sha256
 import json
@@ -9,10 +9,42 @@ from pathlib import Path
 import sqlite3
 from zoneinfo import ZoneInfo
 
-from am_hub_fiscal_draft_pipeline import obligation_id, run, source_documents
+from am_hub_fiscal_draft_pipeline import FixtureMailbox, _fixture_scope, obligation_id, run, source_documents
 from am_hub_payment_notice import MAX_BYTES
 
 ART = ZoneInfo("America/Argentina/Buenos_Aires")
+
+
+@dataclass(frozen=True)
+class FixtureDispatchOrder:
+    card: str
+    card_revision: str
+    obligation: str
+    approved_content: str
+    agenda: int
+
+
+def _fixture_gate(db, order, now, proof):
+    """Read current server-side rows under the same lock as the queue claim."""
+    card = db.execute("SELECT revision,obligation,state FROM fixture_current_card WHERE id=?",
+                      (order.card,)).fetchone()
+    if not card or card[:2] != (order.card_revision,order.obligation):
+        return "Bloqueado: tarjeta o revisión vigente distinta"
+    if card[2] not in {"Pendiente","En curso","En revisión"}:
+        return "Bloqueado: tarjeta cerrada o no habilitada"
+    approval = db.execute("SELECT card,card_revision,content,agenda,opens_at,ends_at,revoked "
+                          "FROM fixture_current_approval WHERE obligation=?",
+                          (order.obligation,)).fetchone()
+    if (not approval or approval[:4] != (order.card,order.card_revision,order.approved_content,order.agenda)
+            or approval[6] != 0
+            or not datetime.fromisoformat(approval[4]) <= now < datetime.fromisoformat(approval[5])):
+        return "Bloqueado: aprobación exacta no vigente"
+    day = now.astimezone(ART).date()
+    if day > proof.due:
+        return "Bloqueado: vencimiento legal superado"
+    if proof.vep_expires is not None and day >= proof.vep_expires:
+        return "Bloqueado: expiración del VEP requiere revisión"
+    return None
 
 
 class Queue:
@@ -141,7 +173,7 @@ class Queue:
             return "offline_review_recorded" if changed else "offline_review_already_recorded"
 
     def tick(self, scope, proof, fields, mailbox, now, *, approved=None, existing_id=None,
-             absence_reviewed=False, agenda_revision=1):
+             absence_reviewed=False, agenda_revision=1, _fixture_order=None):
         # The caller must obtain a current approval for this exact obligation
         # and permission to create a draft separately from fiscal review.
         if now.utcoffset() is None:
@@ -150,6 +182,13 @@ class Queue:
         if not approved or approved != pin:
             return "Bloqueado: falta autorización vigente para esta revisión"
         ident=self._id(scope)
+        if _fixture_order is not None and (
+                type(mailbox) is not FixtureMailbox or not scope.profile_id.startswith("DEMO-")
+                or not scope.cuit.startswith("00") or scope.email != "fixture@example.com"
+                or type(_fixture_order) is not FixtureDispatchOrder or not _fixture_order.card.startswith("DEMO-")
+                or (_fixture_order.obligation,_fixture_order.approved_content,_fixture_order.agenda)
+                != (ident,pin,agenda_revision)):
+            return "Bloqueado: orden de prueba fuera de alcance"
         with closing(sqlite3.connect(self.path)) as c, c:
             c.execute("BEGIN IMMEDIATE")
             row=c.execute("SELECT binding,at,state FROM job WHERE id=?", (ident,)).fetchone()
@@ -157,8 +196,23 @@ class Queue:
                 return "Bloqueado: expediente no programado o fuera de alcance"
             if type(agenda_revision) is not int or self._agenda_revision(c, ident) != agenda_revision:
                 return "Bloqueado: revisión de agenda reemplazada"
+            if (_fixture_scope(scope)
+                and c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fixture_batch_member'").fetchone()
+                and c.execute("SELECT 1 FROM fixture_batch_member WHERE obligation=?", (ident,)).fetchone()):
+                return "Bloqueado: obligación reservada por un lote"
             if now.astimezone(ART) < datetime.fromisoformat(row[1]):
                 return "Programado"
+            if _fixture_order is not None:
+                try:
+                    blocked = _fixture_gate(c,_fixture_order,now,proof)
+                except (sqlite3.Error, ValueError, TypeError):
+                    return "Bloqueado: verificación vigente no disponible"
+                if blocked:
+                    return blocked
+                if row[2] != "scheduled":
+                    # When the prior attempt is uncertain, replay can only
+                    # reconcile a known ID or stop. Never authorize a new save.
+                    absence_reviewed = False
             documents=dict(c.execute("SELECT kind,data FROM artifact WHERE job=?", (ident,)))
             # Fence the schedule before I/O. Restart may reconcile via the draft journal,
             # but cannot move the job after dispatch has been claimed.
