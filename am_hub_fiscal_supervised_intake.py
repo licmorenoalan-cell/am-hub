@@ -65,7 +65,7 @@ def select_case(*, client, profile, cuit, card, period, route, reference, sequen
     return Case(card, validate_cuit(cuit), period, observed, row["due"], reference, sequence, revision)
 
 
-def _read_pdf(directory, name, *, layout, max_pages=8):
+def _read_pdf(directory, name, *, layout, max_pages=8, page_separator="\n"):
     from pypdf import PdfReader
 
     if name != Path(name).name or not name.lower().endswith(".pdf"):
@@ -83,8 +83,11 @@ def _read_pdf(directory, name, *, layout, max_pages=8):
     pdf = PdfReader(BytesIO(raw))
     if pdf.is_encrypted or not 1 <= len(pdf.pages) <= max_pages:
         raise ValueError("PDF no admitido en carpeta privada.")
-    return "\n".join((p.extract_text(extraction_mode="layout") if layout else p.extract_text()) or ""
-                     for p in pdf.pages), raw
+    pages = [(p.extract_text(extraction_mode="layout") if layout else p.extract_text()) or ""
+             for p in pdf.pages]
+    if page_separator == "\f" and any("\f" in page for page in pages):
+        raise ValueError("Separador de página ambiguo.")
+    return page_separator.join(pages), raw
 
 
 def assess(case, *, detail="", receipt="", hashes=()):
@@ -101,7 +104,7 @@ def assess(case, *, detail="", receipt="", hashes=()):
             outcome_label = outcome.get("resultado_ddjj") if correlated and presentation == "document_match" else None
             status = "review_notice" if presentation == "document_match" and correlated else "needs_review"
         elif case.route == ("IIBB","BUENOS AIRES") and detail and receipt and case.sequence == "original":
-            correlated = arba(detail,receipt,**pin)[2] == "Conciliado"
+            correlated = arba(detail,receipt,expected_legal_due=case.legal_due,**pin)[2] == "Conciliado"
             presentation = "document_match"
             status = "review_notice" if correlated else "needs_review"
         elif case.route == ("IIBB","COMARB"):
@@ -146,11 +149,13 @@ def inspect_with_documents(case, directory, *, detail=None, receipt=None):
     text, documents = {}, {}
     for field, name in (("detail",detail),("receipt",receipt)):
         if name:
-            # The reconciler for ARBA/CM03 recognizes one-page layouts only.
-            # Do not ignore possible monetary rows printed on later pages.
+            # ARBA detail may have one verified activities annex; the separate
+            # receipt and CM03 stay one page. Preserve actual page boundaries.
+            annex = case.route == ("IIBB","BUENOS AIRES") and field == "detail"
             text[field], documents[field] = _read_pdf(
                 directory, name, layout=case.route != ("IIBB","BUENOS AIRES"),
-                max_pages=1 if case.route in {("IIBB","BUENOS AIRES"),("IIBB","COMARB")} else 8)
+                max_pages=2 if annex else 1 if case.route in {("IIBB","BUENOS AIRES"),("IIBB","COMARB")} else 8,
+                page_separator="\f" if annex else "\n")
     hashes = [sha256(raw).hexdigest() for raw in documents.values()]
     if len(hashes) != len(set(hashes)):
         raise ValueError("La DDJJ y el acuse no son documentos distintos.")

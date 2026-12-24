@@ -21,9 +21,25 @@ no es un permiso ni una firma.
 | --- | --- |
 | IVA a pagar original | `ddjj.pdf`, `acuse.pdf`, `sct.pdf`, `vep.pdf` e `iva-pago.json` del [cotejo IVA](fiscal-iva-payable-handoff.md); VEP distinto de la DDJJ y vencimiento vigente. |
 | IVA saldo a favor | F.2051 y acuse originales, saldo final no técnico, más observación independiente SCT. Un cero IVA sin layout comprobado no se interpreta. |
-| ARBA crédito o cero | R-606M original y acuse con saldo conciliado y renglón total a pagar cero, más observación independiente ARBA. |
+| ARBA crédito o cero | R-606M original y acuse con saldo conciliado, renglón secundario cero según layout (en el resumen con anexo, excedente cooperativa), más observación independiente ARBA. |
 | CM03 cero | DDJJ original completa y ticket separado; se concilian los seis agregados y se exige toda la tabla monetaria cero, sin compensar jurisdicciones. La observación SIFERE debe coincidir con el inventario exacto de jurisdicciones, revisado por operador. |
 | Monotributo/Autónomos | `ccma.pdf`, VEP ya emitido `vep.pdf`, QR existente `qr.png` si corresponde, y `ccma-review.json`. Se reutiliza el [cotejo CCMA](fiscal-ccma-one-case.md) de componentes, importe, estado, expiración, PDF/QR y captura. |
+
+Cuando el R-606M original trae «ver hoja 2», se admite únicamente el
+resumen de dos páginas con su anexo oficial de actividades. Se exige
+misma identidad, referencia, período, estado original/cerrado y las cuatro
+fechas en ambas hojas; la fecha de envío acredita la presentación, no la
+de expedición de una reimpresión. El vencimiento impreso debe coincidir
+con la agenda revisada. La fila principal repetida en el anexo
+no se suma dos veces. Se concilia el total de ingresos gravados y el
+impuesto determinado con todas las actividades del anexo, sin duplicados.
+Se reconcilia saldo del período menos crédito anterior con saldo acumulado
+con su signo y se requiere saldo excedente cooperativa cero, sin confundirlo
+con un pago acreditado;
+layouts con bases exentas/no gravadas, anexos adicionales o ambiguos
+quedan en revisión. Las dos páginas originales se conservan con una sola
+huella del PDF completo. Acuse separado de una página y saldo corriente
+independiente siguen siendo obligatorios; esto no habilita correo/IIBB.
 
 No se admite rectificativa ni expediente vencido en este paso de aviso.
 ARBA/CM03 a pagar, CM03 con saldo o créditos mixtos, AGIP, otros
