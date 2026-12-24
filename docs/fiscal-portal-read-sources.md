@@ -102,3 +102,34 @@ fue enviado, no crear otro; si hay un ID exacto de borrador autorizado para
 lectura, verificar solamente ese ID, destinatario, HTML y adjuntos con el
 lector existente. Estado desconocido o dudoso bloquea cualquier POST.
 Este ensayo no consulta Zoho, no crea ni modifica borradores y no envía.
+
+### Cotejo histórico de Convenio con #97 (sin portal)
+
+Para el expediente CM03 de noviembre de 2026 ya conciliado, usar el CUIT
+de la sociedad que figura en el acuse archivado; no el de su representante.
+Mantener en la carpeta privada el identificador de la transacción y los dos
+documentos. Esta comprobación no usa el comando de IVA ni vuelve a descargar
+o presentar el CM03.
+
+1. Confirmar primero que la conexión existente de AM Hub tiene los permisos
+   mínimos detallados en la [guía de vinculación](fiscal-exact-card-link.md).
+   Si no se puede comprobar, suspender. No agregar roles, permisos o secretos.
+2. Solo tras aprobación explícita, y si el operador acepta el alcance del
+   interruptor, habilitar `AMHUB_FISCAL_CARD_LINK` para una ventana supervisada.
+   Es un interruptor general para administradores generales activos, no un
+   permiso técnico restringido a un CUIT. Si la aprobación exige limitarlo
+   técnicamente a una sola sociedad, este mecanismo no alcanza: mantenerlo
+   apagado. No habilitar el exportador anterior ni el programador.
+3. En **Liquidaciones → Vincular tarjeta fiscal existente**, ingresar el CUIT
+   de la sociedad, «Convenio Multilateral (CM03)», `2026-11` y `CM03`.
+   Solo `unica` o `historica` con ID y revisión permiten cotejo documental.
+   Guardar únicamente resultado/ID/revisión en el expediente privado. Ante
+   `sin_coincidencia` o `ambigua`, detener; no probar alias, otro CUIT ni
+   crear una tarjeta. Finalizar la ventana y comprobar el cierre.
+
+No hay valores de cliente, período o PIN que editar en Secrets para cada
+consulta. #97 tampoco tiene un interruptor por sesión: si hoy la única vía
+de configuración es el editor general de Streamlit, una ventana temporal
+requiere habilitar y deshabilitar el mismo flag. No abrir ese editor como
+parte de esta prueba. Si no hay una vía autorizada y separada para el flag,
+conservar el cotejo offline y mantener la función apagada.
