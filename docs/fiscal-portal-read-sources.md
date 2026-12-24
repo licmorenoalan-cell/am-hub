@@ -92,10 +92,10 @@ descarga, registrar «no verificado» y terminar la prueba.
   resultado y los pasos, no la observación, PDFs, identificadores ni huellas.
 
 **Enlace posterior, no parte de esta prueba.** Cuando la consulta de tarjeta
-del PR #97 esté disponible y expresamente habilitada, confirmar el mismo
+restringida del PR #99 esté disponible y expresamente habilitada, confirmar el mismo
 CUIT, régimen, período y obligación y comparar el ID/revisión única con
 el alcance revisado. Una respuesta no única o revisión distinta bloquea la
-vinculación. #97 no produce `alcance.json`, no otorga autorización de
+vinculación. #99 no produce `alcance.json`, no otorga autorización de
 despacho y no habilita este modo local. Para un aviso posterior, primero
 reconciliar evidencia de un aviso previo contra la misma obligación: si ya
 fue enviado, no crear otro; si hay un ID exacto de borrador autorizado para
@@ -103,7 +103,7 @@ lectura, verificar solamente ese ID, destinatario, HTML y adjuntos con el
 lector existente. Estado desconocido o dudoso bloquea cualquier POST.
 Este ensayo no consulta Zoho, no crea ni modifica borradores y no envía.
 
-### Cotejo histórico de Convenio con #97 (sin portal)
+### Cotejo histórico de Convenio con #99 (sin portal)
 
 Para el expediente CM03 de noviembre de 2026 ya conciliado, usar el CUIT
 de la sociedad que figura en el acuse archivado; no el de su representante.
@@ -114,22 +114,27 @@ o presentar el CM03.
 1. Confirmar primero que la conexión existente de AM Hub tiene los permisos
    mínimos detallados en la [guía de vinculación](fiscal-exact-card-link.md).
    Si no se puede comprobar, suspender. No agregar roles, permisos o secretos.
-2. Solo tras aprobación explícita, y si el operador acepta el alcance del
-   interruptor, habilitar `AMHUB_FISCAL_CARD_LINK` para una ventana supervisada.
-   Es un interruptor general para administradores generales activos, no un
-   permiso técnico restringido a un CUIT. Si la aprobación exige limitarlo
-   técnicamente a una sola sociedad, este mecanismo no alcanza: mantenerlo
-   apagado. No habilitar el exportador anterior ni el programador.
+2. Solo tras aprobación explícita, y si existe una vía ya autorizada para
+   el registro restringido de permisos de operador, preparar una consulta
+   única según la guía de vinculación. `AMHUB_FISCAL_CARD_LINK` no basta:
+   `AMHUB_FISCAL_CARD_READ_COMMITMENT` vincula operador, CUIT, impuesto,
+   obligación, jurisdicción, período, nonce y ventana máxima de 15 minutos.
+   Exige sesión administrativa activa, login fresco, permiso emitido y
+   consumido una vez antes de leer. Si no hay registro existente o una vía
+   aislada autorizada para el compromiso, mantener OFF: no agregar permisos,
+   SQL, roles, Secrets ni utilizar la conexión general como sustituto.
 3. En **Liquidaciones → Vincular tarjeta fiscal existente**, ingresar el CUIT
-   de la sociedad, «Convenio Multilateral (CM03)», `2026-11` y `CM03`.
-   Solo `unica` o `historica` con ID y revisión permiten cotejo documental.
-   Guardar únicamente resultado/ID/revisión en el expediente privado. Ante
-   `sin_coincidencia` o `ambigua`, detener; no probar alias, otro CUIT ni
-   crear una tarjeta. Finalizar la ventana y comprobar el cierre.
+   de la sociedad, «Convenio Multilateral (CM03)», `2026-11` y `CM03`, usando
+   únicamente el permiso exacto independiente. Solo `unica` o `historica`
+   con ID y revisión permiten cotejo documental. Guardar únicamente
+   resultado/ID/revisión en el expediente privado. Ante `sin_coincidencia`
+   o `ambigua`, detener; no probar alias, otro CUIT ni crear una tarjeta.
+   El permiso se consume incluso si la consulta falla; no reintentar con el
+   mismo permiso ni emitir otro sin consentimiento.
 
 No hay valores de cliente, período o PIN que editar en Secrets para cada
-consulta. #97 tampoco tiene un interruptor por sesión: si hoy la única vía
-de configuración es el editor general de Streamlit, una ventana temporal
-requiere habilitar y deshabilitar el mismo flag. No abrir ese editor como
-parte de esta prueba. Si no hay una vía autorizada y separada para el flag,
-conservar el cotejo offline y mantener la función apagada.
+consulta. La expiración y el consumo cierran el acceso de un solo uso.
+No habilitar el exportador anterior, el programador o un flag de producción
+como parte de este cotejo. Si no se puede verificar la configuración acotada
+sin acceder a Secrets, mantener OFF y conservar el cotejo offline. Ver
+[fiscal-exact-card-link.md](fiscal-exact-card-link.md) como guía vigente.

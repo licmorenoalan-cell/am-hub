@@ -19,7 +19,7 @@
 | IIBB AGIP | Proyección y ensayo de acuse | DDJJ e-SICOL y acuse aceptado del mismo anticipo, no solo listado ni VEP; saldo y pago por separado |
 | Convenio Multilateral | CM03 históricos con transacción impresa y totales conciliados | DDJJ completa del anticipo elegido con jurisdicciones, transacción, secuencia y saldos; acuse vinculado cuando el documento no acredita presentación; constancia por jurisdicción cuando corresponda |
 | Autónomos / Monotributo | Replay CCMA; decisiones con pago, débito y volante ficticios | Extracto CCMA autorizado con fecha de corte, capital/intereses, componentes según régimen, pago imputado o saldo; estado del VEP separado por el mismo concepto/período |
-| Anticipos Ganancias PH | Vinculación de tarjeta y calendario | Ficha, año fiscal y número de anticipo correctos; Cuentas Tributarias con cargo al corte e imputación, VEP separado si existe |
+| Anticipos Ganancias PH | Inventario/fixture de tarjeta y calendario; sin lookup exacto #99 | Ficha, año fiscal y número de anticipo correctos; Cuentas Tributarias con cargo al corte e imputación, VEP separado si existe |
 
 **GO de solo lectura:** completar las cinco puertas para una única ficha y obligación, confirmar el resultado con el responsable y obtener autorización específica antes de activar. **Presentación, emisión de VEP, pago y comunicaciones automáticas permanecen deshabilitados**; requieren otra validación y autorización.
 

@@ -68,7 +68,7 @@ Ninguno otorga acceso a un portal o activa ejecución.
 
 | Etapa | Disponible en el código | Qué falta para operación real |
 | --- | --- | --- |
-| Cliente y obligación | Proyección explícita, calendario y controles de alcance; #99 consulta individual exacta | Consentimiento individual de titular/servicio/período y estado actual de la tarjeta; inventario mínimo verificado, no inferido del nombre |
+| Cliente y obligación | Proyección explícita, calendario y controles de alcance; #99 consulta individual exacta para IVA/IIBB/Monotributo (no Autónomos ni anticipos) | Consentimiento individual de titular/servicio/período y estado actual de la tarjeta; inventario mínimo verificado, no inferido del nombre |
 | Lectura IVA | Cotejo F.2051/acuse offline; #98 propone traspaso de descarga supervisada | Prueba autorizada de solo lectura y descarga del caso ya presentado, guardar acuse exacto; evidencia independiente de cargo/VEP/imputación cuando aplica |
 | IIBB ARBA/CM03 | Validadores offline y propuesta separada de expediente privado ARBA/CM | Caso completo de DDJJ+acuse de misma identidad/secuencia/transacción y detalle correcto; evidencia de aceptación de importación cuando corresponda, cuenta corriente y medio de pago por jurisdicción |
 | Monotributo/Autónomos | CCMA, permisos y componentes ensayados; constancia y VEP/QR no sustituyen imputación | Autorización de consulta exacta, saldo y componentes del período a fecha de corte, observar estado de VEP, QR y movimiento independientes; no sumar deuda histórica ni generar otro volante |
