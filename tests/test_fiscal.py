@@ -2,9 +2,9 @@ import io
 import unittest
 import zipfile
 from decimal import Decimal
-from pathlib import Path
 
 import pandas as pd
+from reportlab.pdfgen import canvas
 
 from am_hub_fiscal import (
     analizar_archivo_fiscal,
@@ -28,20 +28,64 @@ from am_hub_fiscal import (
 )
 
 
+# These fixtures are generated in memory; none accesses user files.
+def pdf_text(*lines):
+    memory = io.BytesIO()
+    doc = canvas.Canvas(memory)
+    frame = doc.beginText(40, 720)
+    for line in lines:
+        frame.textLine(line)
+    doc.drawText(frame)
+    doc.save()
+    return memory.getvalue()
+
+
+def comprobantes_csv(*, emitido, neto, iva, total):
+    role = "Receptor" if emitido else "Emisor"
+    return (
+        f'Fecha de Emisión;Tipo de Comprobante;Punto de Venta;Número Desde;Nro. Doc. {role};'
+        f'Denominación {role};Imp. Neto Gravado Total;Otros Tributos;Total IVA;Imp. Total\n'
+        f'2026-05-15;1;1;1;00000000019;DEMO;{neto};0,00;{iva};{total}\n'
+    ).encode("utf-8")
+
+
+def zip_csv(name, content):
+    memory = io.BytesIO()
+    with zipfile.ZipFile(memory, "w") as archive:
+        archive.writestr(name, content)
+    return memory.getvalue()
+
+
 class FiscalTests(unittest.TestCase):
-    def test_extrae_libro_iva_casa_deser_mayo_2025(self):
-        ruta = Path(
-            "/Users/alanmoreno/Downloads/"
-            "formulario_2083_300_30718935225_1_1102224462.pdf"
-        )
-        if not ruta.exists():
-            self.skipTest("El F.2083 de Casa Deser no está disponible.")
-        libro = extraer_libro_iva_pdf(ruta.read_bytes())
-        self.assertEqual(libro["periodo"], "2025-05")
-        self.assertEqual(libro["transaccion"], "1102224462")
-        self.assertEqual(decimal_ar(libro["compras"]["neto"]), Decimal("12446734.00"))
-        self.assertEqual(decimal_ar(libro["compras"]["iva"]), Decimal("1753864.14"))
-        self.assertEqual(decimal_ar(libro["compras_sin_credito"]), Decimal("5713791.00"))
+    def test_extrae_libro_iva_pdf_f2083_sintetico(self):
+        memoria = io.BytesIO()
+        doc = canvas.Canvas(memoria)
+        doc.drawString(30, 680, "F. 2083 - DEMO SIN VALIDEZ FISCAL")
+        doc.drawString(30, 660, "Periodo: 202605")
+        doc.drawString(30, 640, "Nro. de Transaccion: 9999999991")
+        doc.drawString(30, 620, "Fecha de Presentacion: 15/06/2026")
+        for y, values in (
+            (313.3, ("$ 200,00", "$ 10,00", "$ 42,00")),
+            (293.3, ("$ 20,00", "$ 0,00", "$ 4,20")),
+            (173.3, ("$ 100,00", "$ 0,00", "$ 21,00")),
+            (153.3, ("$ 10,00", "$ 0,00", "$ 2,10")),
+            (109.3, ("$ 30,00",)),
+            (253.3, ("$ 50,00",)),
+        ):
+            for x, value in zip((150, 320, 470), values):
+                doc.drawString(x, y, value)
+        doc.save()
+        libro = extraer_libro_iva_pdf(memoria.getvalue())
+        self.assertEqual(libro["periodo"], "2026-05")
+        self.assertEqual(libro["transaccion"], "9999999991")
+        self.assertEqual(libro["fecha_presentacion"], "15/06/2026")
+        self.assertEqual(libro["ventas"], {"neto":"200.00","exento":"10.00","iva":"42.00"})
+        self.assertEqual(libro["nc_ventas"]["iva"], "4.20")
+        self.assertEqual(libro["compras"]["neto"], "100.00")
+        self.assertEqual(libro["compras"]["iva"], "21.00")
+        self.assertEqual(libro["nc_compras"]["iva"], "2.10")
+        self.assertEqual(libro["compras_sin_credito"], "30.00")
+        self.assertEqual(libro["exportaciones"], "50.00")
 
     def test_resumen_libro_iva_separa_compras_sin_credito(self):
         movimientos = pd.DataFrame([
@@ -214,83 +258,83 @@ class FiscalTests(unittest.TestCase):
         control = evaluar_expediente_fiscal(perfil, registro, pd.DataFrame(), movimientos)
         self.assertTrue(control["listo_para_revision"])
 
-    def test_fuentes_reales_villalobo_mallo_si_estan_disponibles(self):
-        rutas = [
-            Path("/Users/alanmoreno/Downloads/comprobantes_consulta_csv_emitidos_204547631_27408847112_20260817-1917.zip"),
-            Path("/Users/alanmoreno/Downloads/comprobantes_consulta_csv_recibidos_204547662_27408847112_20260817-1917.zip"),
-        ]
-        if not all(ruta.exists() for ruta in rutas):
-            self.skipTest("Los archivos locales de Villalobo Mallo no están disponibles.")
-        analisis = [analizar_archivo_fiscal(ruta.name, ruta.read_bytes()) for ruta in rutas]
-        movimientos = pd.concat([item["movimientos"] for item in analisis], ignore_index=True)
+    def test_fuentes_zip_excel_y_coeficientes_sinteticos(self):
+        emitido = comprobantes_csv(emitido=True, neto="200,00", iva="42,00", total="242,00")
+        recibido = comprobantes_csv(emitido=False, neto="100,00", iva="21,00", total="121,00")
+        ventas = analizar_archivo_fiscal("emitidos.zip", zip_csv("emitidos.csv", emitido))
+        compras = analizar_archivo_fiscal("recibidos.zip", zip_csv("recibidos.csv", recibido))
+        movimientos = pd.concat([ventas["movimientos"], compras["movimientos"]], ignore_index=True)
         resumen = resumir_movimientos(movimientos)
-        self.assertEqual(resumen["ventas_neto"], Decimal("18808448.77"))
-        self.assertEqual(resumen["compras_neto"], Decimal("8180943.08"))
-        self.assertEqual(resumen["iva_debito"], Decimal("2083907.32"))
-        self.assertEqual(resumen["iva_credito"], Decimal("1384768.90"))
+        self.assertEqual(resumen["ventas_neto"], Decimal("200.00"))
+        self.assertEqual(resumen["compras_neto"], Decimal("100.00"))
+        self.assertEqual(resumen["iva_debito"], Decimal("42.00"))
+        self.assertEqual(resumen["iva_credito"], Decimal("21.00"))
+        tabla = pd.read_csv(io.BytesIO(emitido), sep=";", dtype=str)
+        excel = io.BytesIO()
+        tabla.to_excel(excel, index=False, startrow=1)
+        xlsx = excel.getvalue()
+        clasificacion = analizar_archivo_fiscal("Mis Comprobantes Emitidos.xlsx", xlsx)
+        self.assertEqual(clasificacion["categoria"], "comprobantes_emitidos")
+        self.assertEqual(len(clasificacion["movimientos"]), 1)
+        generico = analizar_archivo_fiscal("archivo_generico.xlsx", xlsx, categoria_hint="ventas")
+        self.assertEqual(generico["categoria"], "comprobantes_emitidos")
+        self.assertEqual(seleccionar_fuentes_calculo([ventas, compras, clasificacion, generico]), {0,1})
+        clasificacion = analizar_archivo_fiscal("SrbInclusionesCoeficientesX.xlsx", xlsx)
+        self.assertEqual(clasificacion["categoria"], "coeficientes_recaudacion_bancaria")
+        self.assertTrue(clasificacion["movimientos"].empty)
 
-        coeficientes = Path("/Users/alanmoreno/Downloads/SrbInclusionesCoeficientesX.xlsx")
-        if coeficientes.exists():
-            clasificacion = analizar_archivo_fiscal(coeficientes.name, coeficientes.read_bytes())
-            self.assertEqual(clasificacion["categoria"], "coeficientes_recaudacion_bancaria")
-            self.assertTrue(clasificacion["movimientos"].empty)
+    def test_constancia_cm_y_anual_cm05_sinteticas(self):
+        perfil = extraer_perfil_constancia_pdf(pdf_text(
+            "DEMO SIN VALIDEZ FISCAL",
+            "Apellido y Nombres o Razón Social", "DEMO SRL",
+            "CUIT: 00-00000001-9", "Jurisdicción Sede", "902 - BUENOS AIRES",
+            "Actividad principal: 123456",
+        ))
+        self.assertEqual(perfil["iibb_regimen"], "Convenio Multilateral")
+        self.assertEqual(perfil["iibb_jurisdiccion"], "902 - BUENOS AIRES")
+        self.assertEqual(perfil["actividad_principal"], "123456")
+        # 24 jurisdictions with invented coefficients that sum to one.
+        filas = ["901 DEMO 0,4000 0,4000 0,4000", "902 DEMO 0,6000 0,6000 0,6000"]
+        filas.extend(f"{n} DEMO 0,0000 0,0000 0,0000" for n in range(903,925))
+        anual = extraer_cm05_pdf(pdf_text("CM 05 DEMO", "202500 Original", "00-00000001-9", *filas))
+        self.assertEqual(anual["ejercicio"], "2025")
+        self.assertEqual(anual["periodo_aplicacion"], "2026")
+        self.assertEqual(len(anual["coeficientes"]), 24)
+        self.assertEqual(anual["coeficiente_total"], "1.00")
+        self.assertEqual(anual["coeficientes"][1]["coeficiente_unificado"], "0.6000")
 
-        emitidos_xlsx = Path("/Users/alanmoreno/Downloads/Mis Comprobantes Emitidos - CUIT 27408847112.xlsx")
-        if emitidos_xlsx.exists():
-            clasificacion = analizar_archivo_fiscal(emitidos_xlsx.name, emitidos_xlsx.read_bytes())
-            self.assertEqual(clasificacion["categoria"], "comprobantes_emitidos")
-            self.assertEqual(len(clasificacion["movimientos"]), 53)
-            generico = analizar_archivo_fiscal(
-                "archivo_generico.xlsx", emitidos_xlsx.read_bytes(), categoria_hint="ventas",
-            )
-            self.assertEqual(generico["categoria"], "comprobantes_emitidos")
-
-        constancia_cm = Path("/Users/alanmoreno/Downloads/CInsc_0 (1).pdf")
-        if constancia_cm.exists():
-            perfil = extraer_perfil_constancia_pdf(constancia_cm.read_bytes())
-            self.assertEqual(perfil["iibb_regimen"], "Convenio Multilateral")
-            self.assertEqual(perfil["iibb_jurisdiccion"], "902 - BUENOS AIRES")
-            self.assertEqual(perfil["actividad_principal"], "952100")
-
-        cm05 = Path("/Users/alanmoreno/Downloads/DDJJ_ANUAL_422071950.pdf")
-        if cm05.exists():
-            anual = extraer_cm05_pdf(cm05.read_bytes())
-            self.assertEqual(anual["ejercicio"], "2025")
-            self.assertEqual(anual["periodo_aplicacion"], "2026")
-            self.assertEqual(len(anual["coeficientes"]), 24)
-            self.assertEqual(anual["coeficiente_total"], "1.00")
-            buenos_aires = next(fila for fila in anual["coeficientes"] if fila["codigo"] == "902")
-            self.assertEqual(buenos_aires["coeficiente_unificado"], "0.8152")
-
-    def test_fuentes_reales_casa_deser_si_estan_disponibles(self):
-        rutas = [
-            Path("/Users/alanmoreno/Downloads/comprobantes_consulta_csv_emitidos_204535368_30718935225_20260817-1755.zip"),
-            Path("/Users/alanmoreno/Downloads/comprobantes_consulta_csv_recibidos_204535400_30718935225_20260817-1755.zip"),
-            Path("/Users/alanmoreno/Downloads/RentasCiudad.xls"),
-            Path("/Users/alanmoreno/Downloads/RentasCiudad (2).xls"),
+    def test_fuentes_agip_y_arca_seleccion_sintetica(self):
+        emitido = comprobantes_csv(emitido=True, neto="200,00", iva="42,00", total="242,00")
+        recibido = comprobantes_csv(emitido=False, neto="100,00", iva="21,00", total="121,00")
+        ret = b'CUIT,Fecha Retencion,Monto Retenido,Base Calculo,N Certificado\n00000000019,2026-05-15,3.00,100.00,DEMO-RET'
+        perc = b'CUIT,Fecha Percepcion,Monto Percibido,Base Calculo,N Certificado\n00000000019,2026-05-16,2.00,100.00,DEMO-PERC'
+        fuentes = [
+            analizar_archivo_fiscal("emitidos.zip", zip_csv("emitidos.csv", emitido)),
+            analizar_archivo_fiscal("recibidos.zip", zip_csv("recibidos.csv", recibido)),
+            analizar_archivo_fiscal("RentasCiudad.xls", ret),
+            analizar_archivo_fiscal("RentasCiudad (2).xls", perc),
+            analizar_archivo_fiscal("emitidos.csv", emitido),
         ]
-        if not all(ruta.exists() for ruta in rutas):
-            self.skipTest("Los archivos locales del piloto no están disponibles.")
-        analisis = [analizar_archivo_fiscal(ruta.name, ruta.read_bytes()) for ruta in rutas]
-        movimientos = pd.concat(
-            [analisis[i]["movimientos"] for i in seleccionar_fuentes_calculo(analisis)],
-            ignore_index=True,
-        )
-        resumen = resumir_movimientos(movimientos)
-        self.assertEqual(resumen["ventas_neto"], Decimal("2124917.39"))
-        self.assertEqual(resumen["iva_debito"], Decimal("446232.61"))
-        self.assertEqual(resumen["compras_neto"], Decimal("2557862.77"))
-        self.assertEqual(resumen["iva_credito"], Decimal("531549.25"))
-        self.assertEqual(resumen["iibb_retenciones"], Decimal("180339.05"))
-        self.assertEqual(resumen["iibb_percepciones"], Decimal("7781.46"))
+        usados = seleccionar_fuentes_calculo(fuentes)
+        self.assertEqual(usados, {0,1,2,3})
+        resumen = resumir_movimientos(pd.concat(
+            [fuentes[i]["movimientos"] for i in usados],ignore_index=True
+        ))
+        self.assertEqual(resumen["ventas_neto"], Decimal("200.00"))
+        self.assertEqual(resumen["iva_debito"], Decimal("42.00"))
+        self.assertEqual(resumen["compras_neto"], Decimal("100.00"))
+        self.assertEqual(resumen["iva_credito"], Decimal("21.00"))
+        self.assertEqual(resumen["iibb_retenciones"], Decimal("3.00"))
+        self.assertEqual(resumen["iibb_percepciones"], Decimal("2.00"))
 
-    def test_constancia_arca_prefill_casa_deser_si_esta_disponible(self):
-        ruta = Path("/Users/alanmoreno/Desktop/CONSTANCIA CUIT CASA DESER SRL.pdf")
-        if not ruta.exists():
-            self.skipTest("La constancia local del piloto no está disponible.")
-        perfil = extraer_perfil_constancia_pdf(ruta.read_bytes())
-        self.assertEqual(perfil["cuit"], "30-71893522-5")
-        self.assertEqual(perfil["actividad_principal"], "561019")
+    def test_constancia_arca_prefill_sintetica(self):
+        perfil = extraer_perfil_constancia_pdf(pdf_text(
+            "CONSTANCIA DE INSCRIPCION DEMO SRL CUIT: 00-00000001-9",
+            "Actividad principal: 123456", "IVA 05-2026",
+        ))
+        self.assertEqual(perfil["cuit"], "00-00000001-9")
+        self.assertEqual(perfil["razon_social"], "DEMO SRL")
+        self.assertEqual(perfil["actividad_principal"], "123456")
         self.assertEqual(perfil["condicion_iva"], "Responsable inscripto")
 
 
