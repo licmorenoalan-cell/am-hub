@@ -157,3 +157,22 @@ favor, sin acreditar VEP ni imputación.
   autorizada. Para una posterior prueba de escritor separada, exigir
   destinatario exacto, asunto/HTML y huellas de adjuntos coincidentes
   en un solo ID; cero envíos. Un resultado incierto nunca habilita repetir POST.
+
+### Diagnóstico offline de cobertura de la tarjeta
+
+El inventario de Onboarding permite ver fichas o tareas huérfanas, pero
+no compara un legajo externo con una obligación mensual. Para hacerlo
+sin lecturas de servidor, ejecutar
+`python -m scripts.fiscal_documented_coverage --private-input /ruta/privada/alcance.json`.
+El JSON de modo 0600 contiene `name`, `cuit`, `tax` (etiqueta de
+Onboarding), `period` (AAAA-MM) y las listas de la proyección previamente
+autorizada `clients`, `profiles` y `tasks`. No exportar ni adjuntar el JSON
+a Git. Tomar nombre y CUIT del legajo, no de un contacto de la sociedad.
+
+Un CUIT exacto bajo otro nombre es una alerta para revisión; no genera
+una unión. Sin ficha exacta, régimen explícito y tarjeta única activa
+del período con serie, no hay cobertura confirmada. Una tarjeta cerrada
+o de otro mes no habilita el período solicitado. La salida contiene solo
+estado y cantidad de alternativas, sin identidades, y nunca es permiso
+de ejecución. Si la proyección no está disponible o es parcial, el
+resultado solo describe esa proyección; no prueba ausencia en producción.

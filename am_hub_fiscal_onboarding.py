@@ -92,6 +92,89 @@ def reconciliation_inventory(clients=(), profiles=(), tasks=()):
     return result
 
 
+def reconcile_documented_coverage(name, cuit, tax, period, *, clients, profiles, tasks):
+    """Compare one reviewed legajo to inventory without proposing any writes."""
+    from am_hub_fiscal_card_schedule import CLOSED
+
+    name = str(name or "").strip()
+    if not name or not re.fullmatch(r"20\d{2}-(?:0[1-9]|1[0-2])", period or ""):
+        raise ValueError("Ingresá una razón social y un período AAAA-MM.")
+    cuit = validate_cuit(cuit)
+    tax_id = TAX_OPTIONS.get(tax)
+    if not tax_id or tax_id[0] not in ("IIBB", "IVA", "MONOTRIBUTO"):
+        raise ValueError("Elegí un régimen verificable en la ficha fiscal.")
+
+    def result(code, alternatives=()):
+        # An alternative is a review hint, not an account, card or permission.
+        return dict(estado=code, nombres_a_revisar=tuple(alternatives), autorizado=False)
+
+    def normalized_cuit(profile):
+        try:
+            return validate_cuit(profile.get("cuit"))
+        except ValueError:
+            return None
+
+    exact_clients = [r for r in clients if r.get("cliente") == name]
+    exact_profiles = [r for r in profiles if r.get("cliente") == name]
+    same_cuit = [r for r in profiles if normalized_cuit(r) == cuit]
+    if len(exact_clients) > 1 or len(exact_profiles) > 1 or len(same_cuit) > 1:
+        return result("identidad_duplicada")
+    if exact_profiles and normalized_cuit(exact_profiles[0]) != cuit:
+        return result("cuit_no_coincide")
+    if same_cuit and same_cuit[0].get("cliente") != name:
+        alternate = same_cuit[0].get("cliente")
+        return result("nombre_alternativo_por_cuit", (alternate,) if alternate else ())
+    if not exact_clients:
+        return result("cliente_faltante")
+    if str(exact_clients[0].get("estado") or "").strip().casefold() not in ("activo", "activa"):
+        return result("cliente_no_activo")
+    if not exact_profiles or not exact_profiles[0].get("id"):
+        return result("ficha_faltante")
+    profile = exact_profiles[0]
+    if sum(r.get("id") == profile["id"] for r in profiles) != 1:
+        return result("identidad_duplicada")
+
+    expected_regime = ({"iibb_regimen": "Convenio Multilateral" if tax_id[1] == "CM03" else "Local",
+                        "iibb_jurisdiccion": tax_id[2]} if tax_id[0] == "IIBB" else
+                       {"condicion_iva": "Responsable inscripto" if tax_id[0] == "IVA" else "Monotributo"})
+    if any(not _key(profile.get(k)) for k in expected_regime):
+        return result("regimen_sin_confirmar")
+    if any(_key(profile[k]) != _key(v) for k, v in expected_regime.items()):
+        return result("regimen_no_coincide")
+    matched, other_month, ambiguous = [], [], False
+    for card in tasks:
+        if card.get("cliente") != name:
+            continue
+        meta = metadata(card)
+        identity = _identity(meta)
+        row_period = meta.get("periodo")
+        if identity == tax_id:
+            if not isinstance(row_period, str) or not re.fullmatch(r"20\d{2}-(?:0[1-9]|1[0-2])", row_period):
+                ambiguous = True
+            elif row_period == period:
+                matched.append(card)
+            else:
+                other_month.append(card)
+        elif (meta.get("impuesto") == tax_id[0] and not all(identity)
+              or (not meta and is_fiscal(card))):
+            ambiguous = True
+    if ambiguous or len(matched) > 1:
+        return result("tarjeta_ambigua")
+    if not matched:
+        return result("solo_otro_periodo" if other_month else "obligacion_faltante")
+    card = matched[0]
+    if not card.get("id") or sum(row.get("id") == card["id"] for row in tasks) != 1:
+        return result("tarjeta_ambigua")
+    state = str(card.get("estado") or "").strip().casefold()
+    if not state:
+        return result("tarjeta_ambigua")
+    if state in CLOSED:
+        return result("tarjeta_historica")
+    if str(card.get("recurrente") or "").strip().casefold() not in ("sí", "si", "true", "1") or not card.get("serie_id"):
+        return result("sin_recurrencia")
+    return result("cobertura_identificada")
+
+
 def plan_onboarding(cliente, cuit, taxes, period, clients=(), profiles=(), tasks=(),
                     calendar=None, responsable='AM Consultora', actor='', today=None, client_record=None):
     """Plan only explicitly selected MONTHLY registrations and a confirmed period.
