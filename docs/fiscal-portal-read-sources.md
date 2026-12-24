@@ -36,3 +36,37 @@ comparar los comprobantes en almacenamiento privado (sin imprimir datos);
 si falta identificación o el formato no concilia, no acreditar ni repetir
 el trámite. La primera prueba no presenta, genera VEP, paga, escribe AM Hub
 ni crea borradores. La integración de Zoho se valida aparte.
+
+## Handoff supervisado de IVA
+
+ARCA documenta [IVA Simple / F.2051 en Portal IVA](https://www.arca.gob.ar/iva/iva-simple/confeccion-declaracion.asp)
+y la [consulta de declaraciones presentadas y descarga de comprobantes](https://www.arca.gob.ar/iva/documentos/libro-de-iva-digita-manual-del-usuario.pdf#page=33).
+No se verificó en el [catálogo público](https://www.arca.gob.ar/ws/documentacion/catalogo.asp)
+una API de consulta y descarga del par F.2051/acuse para este estudio.
+El [WS de presentación publicado](https://www.arca.gob.ar/ws/wsddjj/WSPresentaciondeDDJJManualparaelDesarrollador.pdf#page=5)
+no documenta esa lectura y no se usa aquí. En [SIFERE Consultas](https://www.ca.gob.ar/preguntas-frecuentes/sistemas/sifere/sifere-web-consultas),
+separado de DDJJ, se documenta el acceso por navegador; en [ARBA](https://web.arba.gov.ar/sites/default/files/2023-12/instructivo_iibbddjjweb.pdf#page=124)
+y [AGIP](https://www.agip.gob.ar/filemanager/source/Tutoriales/Presentaci%C3%B3n%20e-SICOL%20para%20CPCECBA%20-%20Version%20final%20v2.pdf#page=44)
+se documentan reimpresiones por portal. Ninguna de esas tres rutas tiene
+descarga automática certificada en AM Hub. Zoho sí documenta [GET de contenido y adjuntos](https://www.zoho.com/mail/help/api/);
+el lector supervisado ya probado es independiente y no recibe llamadas de este flujo.
+
+1. Confirmar autorización de consulta y descarga para una única declaración
+   existente: titular, período, transacción y secuencia. Revisar el alcance
+   local `alcance.json` por la vía existente; no es una credencial de ARCA.
+2. En una sesión oficial ya delegada, el operador verifica esos cuatro datos
+   en DDJJ presentadas. No usar «Nueva DDJJ», «Rectificar» ni «VEP». Si el
+   portal no muestra una coincidencia única y ambos controles de consulta o
+   descarga, parar. Si la sesión vence, solo el operador puede reautenticarse.
+3. Descargar únicamente el F.2051 y el acuse. Usar carpeta privada fuera del
+   repo (0700); colocar `ddjj.pdf` y `acuse.pdf` con permisos 0600. Registrar
+   `consulta-iva.json` (0600) con `view` = `Portal IVA / DDJJ presentadas`,
+   `status` = `presentada`, `cuit`, `period`, `reference`, `sequence`,
+   `observed_at` (ISO con zona), `ddjj_sha256` y `acuse_sha256`.
+4. Solo para el proceso local, ejecutar
+   `AMHUB_FISCAL_IVA_PORTAL_HANDOFF=1 python -m scripts.fiscal_supervised_intake --private-dir /ruta/privada --iva-portal-handoff`.
+   Exige observación de hasta 15 minutos, los bytes exactos de cada PDF, y
+   conciliación con el alcance fijado. Apagado por defecto. No guarda, reenvía
+   ni retorna datos identificatorios. Presentación documental no equivale a
+   pago acreditado. El operador declara qué vio; el verificador no certifica
+   que haya accedido en vivo ni la procedencia criptográfica de los PDFs.

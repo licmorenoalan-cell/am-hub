@@ -11,6 +11,8 @@ def main():
     parser.add_argument("--private-dir", type=Path, required=True)
     parser.add_argument("--detail")
     parser.add_argument("--receipt")
+    parser.add_argument("--iva-portal-handoff", action="store_true",
+                        help="Review exact existing Portal IVA PDFs received from the operator")
     parser.add_argument("--observation", action="store_true", help="Read private observacion.json, no PDFs")
     parser.add_argument("--external-receipt", help="Name of an existing local PNG; use recibo-externo.json")
     parser.add_argument("--dossier-as-of", help="Project the same case at YYYY-MM-DD, including overdue cases")
@@ -19,6 +21,17 @@ def main():
     args = parser.parse_args()
     try:
         directory = args.private_dir
+        if args.iva_portal_handoff:
+            from datetime import datetime, timezone
+            import os
+            from am_hub_fiscal_iva_portal_handoff import FLAG, review
+
+            if os.getenv(FLAG) != "1" or any((args.detail, args.receipt, args.observation, args.external_receipt,
+                    args.dossier_as_of, args.confirmed_notice)):
+                raise ValueError
+            print(json.dumps(review(private_case(directory), directory, now=datetime.now(timezone.utc)),
+                             ensure_ascii=False))
+            return
         case = private_case(directory)
         reviews = {}
         if args.external_receipt:
