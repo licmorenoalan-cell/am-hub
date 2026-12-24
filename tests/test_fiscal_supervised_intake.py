@@ -20,7 +20,7 @@ def test_existing_card_pins_month_route_and_due():
 
 
 @pytest.mark.parametrize("route,expected", [
-    (("IVA","NACIONAL"),"awaiting_evidence"), (("IIBB","COMARB"),"separate_receipt_required"),
+    (("IVA","NACIONAL"),"awaiting_evidence"), (("IIBB","COMARB"),"needs_review"),
     (("IIBB","BUENOS AIRES"),"review_notice"), (("IIBB","CABA"),"manual_layout_review"),
     (("MONOTRIBUTO","NACIONAL"),"separate_portal_balance_review"),
     (("AUTONOMOS","NACIONAL"),"separate_portal_balance_review"),
@@ -44,3 +44,32 @@ def test_arba_rejects_wrong_case_or_duplicate_pdf(tmp_path):
     tmp_path.chmod(0o700)
     with pytest.raises(ValueError):
         inspect(case,tmp_path.resolve(),detail="same.pdf",receipt="same.pdf")
+
+
+def test_sifere_receipt_must_match_cm03_and_does_not_imply_payment():
+    case = Case("demo","00000000019","2026-10",("IIBB","COMARB"),date(2026,11,16),
+                "9999999991","original","a"*64)
+    ticket = """Acuse de recibo de DJ
+Organismo Recaudador: SIFERE CONVENIO MULTILATERAL
+Formulario: 5866 v600 - CM PRESENTACION Y
+                  PAGO
+CUIT: 00-00000001-9
+Período: 2026-10
+Nro. de Transacción: 9999999991
+"""
+    assert assess(case,receipt=ticket)["state"] == "matched_receipt_detail_pending"
+    assert assess(case,detail=CM)["state"] == "separate_receipt_required"
+    matched = assess(case,detail=CM,receipt=ticket)
+    assert matched["presentation"] == "document_match" and matched["totals_correlated"]
+    assert matched["payment"] == matched["vep"] == "not_verified" and matched["draft"] == "not_authorized"
+    wrapped = ticket.replace("SIFERE CONVENIO MULTILATERAL", "SIFERE CONVENIO\n MULTILATERAL").replace(
+        "CM PRESENTACION Y\n                  PAGO", "CM PRESENTACION\n Y PAGO")
+    assert assess(case, receipt=wrapped)["state"] == "matched_receipt_detail_pending"
+    assert assess(case, detail=CM, receipt=wrapped) == matched
+    assert assess(case, receipt=wrapped.replace("MULTILATERAL", "LOCAL"))["state"] == "needs_review"
+    for changed in (ticket.replace("2026-10","2026-11"),ticket.replace("9999999991","9999999992"),
+                    ticket + "\nRechazado",ticket + "\nNro. de Transacción: 9999999991",
+                    ticket.replace("00-00000001-9","00-00000002-7")):
+        assert assess(case,detail=CM,receipt=changed)["presentation"] == "unverified"
+    assert assess(case,detail=CM.replace("secuencia: original","secuencia: rectificativa 1"),
+                  receipt=ticket)["presentation"] == "unverified"

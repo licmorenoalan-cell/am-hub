@@ -65,10 +65,18 @@ def reconcile_observation(case, observation):
         raise ValueError("Saldo y estado contradictorios.")
     voucher = "not_verified"
     if (entry := observation["vep"]) is not None:
-        if (not isinstance(entry,dict) or set(entry) != {"reference","status","expires_on","sha256"}
+        vep_fields = {"reference","status","expires_on","sha256"}
+        scoped_qr = (case.route[0] in {"MONOTRIBUTO","AUTONOMOS"} and isinstance(entry,dict)
+                     and set(entry) == vep_fields | {"qr_sha256"} and entry["status"] == "issued")
+        if (not isinstance(entry,dict) or (set(entry) != vep_fields and not scoped_qr)
                 or entry["reference"] != case.reference or entry["status"] not in {"new","issued","expired"}):
             raise ValueError("El volante no corresponde al expediente.")
         hashes.append(evidence(entry["sha256"]))
+        if scoped_qr:
+            digest = evidence(entry["qr_sha256"])
+            if digest in hashes:
+                raise ValueError("VEP, QR y constancia deben ser respaldos distintos.")
+            hashes.append(digest)
         if entry["status"] != "new":
             expires = date.fromisoformat(entry["expires_on"])
             if (entry["status"] == "expired") != (expires < observed_at):

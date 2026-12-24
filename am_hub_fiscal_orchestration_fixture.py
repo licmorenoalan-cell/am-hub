@@ -25,6 +25,7 @@ class Record:
     receipt: Receipt = None
     voucher: Proof = None
     payment: Proof = None
+    reviewed_qr: str = ""
 
 
 class Documents(Protocol):
@@ -63,7 +64,7 @@ def run_fixture(queue: Queue, source: Documents, key: Obligation, mailbox, sched
     record = source.read(key)
     candidate, docs = record.candidate, record.documents
     if (candidate.key != key or candidate.balance is None or candidate.due is None
-            or any(not isinstance(v,bytes) or not v.startswith(b"%PDF-DEMO") for v in docs.values())):
+            or any(not isinstance(v,bytes) or not v.startswith(b"%PDF-DEMO") for k,v in docs.items() if k != "qr")):
         raise ValueError("Expediente de prueba incompatible.")
     inputs = dict(record.inputs)
     if len(inputs) != len(record.inputs) or not all(isinstance(v,Decimal) and v.is_finite() and v>=0
@@ -106,8 +107,25 @@ def run_fixture(queue: Queue, source: Documents, key: Obligation, mailbox, sched
     if status["resultado"] not in ("VEP oficial reutilizable","Sin saldo","Saldo a favor"):
         return {"estado":status["resultado"],"pago":"No verificado"}
     voucher = record.voucher if payable else None
+    if voucher and voucher.medium == "QR":
+        if route not in {("MONOTRIBUTO","NACIONAL"),("AUTONOMOS","NACIONAL")}:
+            raise ValueError("QR fuera del expediente ficticio revisado.")
+        # Freeze the known voucher even if the QR has not been recovered yet.
+        _checkpoint(queue,key,"vep_qr_pending", {"referencia":voucher.ref,
+                    "expiracion":str(voucher.expires), "red":voucher.network,
+                    "pdf":sha256(docs["vep"]).hexdigest()})
+        qr = docs.get("qr")
+        if qr is None:
+            return {"estado":"Recuperar QR del mismo VEP","pago":"No verificado"}
+        if (not isinstance(qr, bytes) or not qr.startswith(b"\x89PNG\r\n\x1a\nDEMO")
+                or sha256(qr).hexdigest() != record.reviewed_qr):
+            raise ValueError("QR fuera del expediente ficticio revisado.")
+    elif "qr" in docs or record.reviewed_qr:
+        raise ValueError("QR sin volante de esa modalidad.")
     _checkpoint(queue,key,"vep", {"referencia":voucher.ref,"expiracion":str(voucher.expires),
-                                  "pdf":sha256(docs["vep"]).hexdigest()} if voucher else {"estado":"No aplica"})
+                                  "pdf":sha256(docs["vep"]).hexdigest(),
+                                  **({"qr":record.reviewed_qr} if record.reviewed_qr else {})}
+                if voucher else {"estado":"No aplica"})
     money = lambda n: f"{n:.2f}".replace(".",",")
     def result():
         return "A pagar" if payable else "Saldo a favor" if candidate.credit else "Sin saldo"

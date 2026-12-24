@@ -39,6 +39,16 @@ def source_documents(scope):
     return {"ddjj", "acuse"} if scope.tax in ("IVA", "IIBB") else {"constancia"}
 
 
+def fixture_qr_allowed(scope):
+    return _fixture_scope(scope) and scope.tax in ("AUTONOMOS", "MONOTRIBUTO") and scope.jurisdiction == "NACIONAL"
+
+
+def document_bytes_allowed(scope, kind, data):
+    return (isinstance(data, bytes) and (data.startswith(b"%PDF-") and len(data) <= MAX_BYTES
+            if kind != "qr" else fixture_qr_allowed(scope) and 8 < len(data) <= 2_000_000
+            and data.startswith(b"\x89PNG\r\n\x1a\n")))
+
+
 def obligation_id(scope):
     # Preserve prior IVA claims. Distinct tax/jurisdiction needs a different key.
     parts = [scope.profile_id, scope.period, scope.tax]
@@ -103,8 +113,9 @@ def notice_from_evidence(scope, proof, fields, documents, day):
                         or proof.unpaid_verified_on is not None):
         raise ValueError("El expediente sin importe a pagar no debe atribuirse un VEP.")
     kinds = source_documents(scope) | ({"vep"} if balance else set())
-    if set(documents) != kinds or any(not isinstance(v, bytes) or not v.startswith(b"%PDF-")
-                                      or len(v) > MAX_BYTES for v in documents.values()):
+    if "qr" in documents and balance and fixture_qr_allowed(scope):
+        kinds.add("qr")
+    if set(documents) != kinds or any(not document_bytes_allowed(scope,k,v) for k,v in documents.items()):
         raise ValueError("Faltan PDFs requeridos o hay un archivo no admitido.")
     digests = tuple(sorted((k, sha256(v).hexdigest()) for k, v in documents.items()))
     if len({d for _, d in digests}) != len(kinds) or digests != proof.reviewed_hashes:
@@ -133,7 +144,8 @@ def _prepare(scope, proof, fields, documents, day):
                 r"\d{4}-(?:0[1-9]|1[0-2])", scope.period)):
         raise ValueError("Falta acuse conciliado o destinatario único aprobado.")
     fields, digests = notice_from_evidence(scope, proof, fields, documents, day)
-    pdfs = [(f"{k.upper()} {ROUTE_LABELS[route]} {scope.period}.pdf", documents[k]) for k in sorted(documents)]
+    pdfs = [(f"{k.upper()} {ROUTE_LABELS[route]} {scope.period}." + ("png" if k == "qr" else "pdf"),
+             documents[k]) for k in sorted(documents)]
     key = obligation_id(scope)
     version = sha256(json.dumps([scope.cuit,scope.account_id,fields,proof.transaction,digests,
                                  str(proof.vep_expires)],sort_keys=True).encode()).hexdigest()

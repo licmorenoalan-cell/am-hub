@@ -232,3 +232,27 @@ si corresponde. No se presume autorización de descarga a partir de una
 orden anterior de solo saldo. Si se usa una captura local ya autorizada,
 la transcripción del operador debe ligar expresamente sus bytes al VEP;
 el módulo no verifica autenticidad de una captura por sí solo.
+# Recuperación y trazabilidad del QR
+
+Para la modalidad QR, una observación revisada de CCMA del mismo volante debe
+incluir `vep.qr_sha256`. La huella declarada por quien adjunta el archivo no
+reemplaza esa revisión. Si no existe QR, se solicita recuperar el del mismo VEP;
+si falta vincularlo en la observación, no se habilita la vista de aviso.
+
+El ensayo de cola local, limitado a Monotributo y Autónomos ficticios, vincula
+referencia, expiración y huellas de PDF/QR a la identidad de obligación
+(perfil, impuesto, jurisdicción y período). Tras reinicio, la misma revisión
+mantiene un solo borrador en el buzón ficticio. Una revisión que cambia el QR
+no usa la aprobación anterior. El PNG no está habilitado para el escritor real.
+
+Reproducir:
+
+```sh
+python -m pytest -q tests/test_fiscal_ccma_notice.py tests/test_fiscal_supervised_observation.py tests/test_fiscal_orchestration_fixture.py tests/test_fiscal_draft_pipeline.py tests/test_fiscal_batch_fixture.py
+```
+
+La prueba no verifica una descarga oficial ni un pago. Para certificar un
+caso vivo faltan autorización de lectura exacta y una observación legítima
+que recupere el PDF y, cuando corresponda, el QR del mismo VEP. Antes de cualquier
+borrador real debe verificarse imputación y aviso previo por separado; si la
+salida del escritor es incierta, conciliar por ID sin un segundo guardado.

@@ -43,7 +43,12 @@ def prepare(case, *, observation, ccma_capture, components, voucher, as_of, noti
         raise ValueError("Faltan componentes de la cuota.")
     values = {key: _amount(value) for key,value in components.items()}
     if case.route[0] == "MONOTRIBUTO":
-        _verify_mono_components(values,balance)
+        # The reviewed unified monthly VEP can include a separately labelled
+        # ARBA simplified-regime amount; don't assign it to federal tax.
+        provincial = values.pop("iibb_simplificado_arba", None)
+        if provincial is not None and not 0 < provincial <= balance:
+            raise ValueError("Componente provincial fuera del total observado.")
+        _verify_mono_components(values,balance - (provincial or 0))
     elif values != {"aporte":balance}:
         raise ValueError("No concilia el aporte de Autónomos.")
     evidence = [Evidence(case,"portal",observed)]
@@ -82,14 +87,17 @@ def prepare(case, *, observation, ccma_capture, components, voucher, as_of, noti
         raise ValueError("El PDF no corresponde al VEP observado.")
     files = [("vep-existente.pdf",raw)]
     qr = voucher["qr"]
+    reviewed_qr = observation["vep"].get("qr_sha256")
     if voucher["medium"] == "QR":
         if qr is None and voucher["qr_sha256"] is None:
             return hold("recover_official_qr_of_same_voucher")
+        if reviewed_qr is None:
+            return hold("review_official_qr_binding")
         if (not isinstance(qr,bytes) or not 8 < len(qr) <= 2_000_000 or not qr.startswith(b"\x89PNG\r\n\x1a\n")
-                or sha256(qr).hexdigest() != voucher["qr_sha256"] or voucher["qr_sha256"] in observed["document_sha256"]):
+                or sha256(qr).hexdigest() != reviewed_qr or voucher["qr_sha256"] != reviewed_qr):
             raise ValueError("El QR archivado no coincide con la referencia revisada.")
         files.append(("qr-del-mismo-vep.png",qr))
-    elif qr is not None or voucher["qr_sha256"] is not None:
+    elif qr is not None or voucher["qr_sha256"] is not None or reviewed_qr is not None:
         raise ValueError("El medio bancario no admite este QR.")
     expires = date.fromisoformat(observation["vep"]["expires_on"])
     money = f"{balance:.2f}".replace(".",",")

@@ -9,8 +9,9 @@ from pathlib import Path
 import sqlite3
 from zoneinfo import ZoneInfo
 
-from am_hub_fiscal_draft_pipeline import FixtureMailbox, _fixture_scope, obligation_id, run, source_documents
-from am_hub_payment_notice import MAX_BYTES
+from am_hub_fiscal_draft_pipeline import (
+    FixtureMailbox, _fixture_scope, document_bytes_allowed, fixture_qr_allowed, obligation_id, run, source_documents,
+)
 
 ART = ZoneInfo("America/Argentina/Buenos_Aires")
 
@@ -78,9 +79,9 @@ class Queue:
         if at.utcoffset() is None or scope != proof.scope or not proof.accepted:
             raise ValueError("Falta alcance, horario con zona o revisión del expediente.")
         required = source_documents(scope)
-        if (not required <= set(documents) <= required | {"vep"}
-                or any(not isinstance(v,bytes) or not v.startswith(b"%PDF-") or len(v)>MAX_BYTES
-                       for v in documents.values())
+        allowed = required | ({"vep","qr"} if fixture_qr_allowed(scope) and "vep" in documents else {"vep"})
+        if (not required <= set(documents) <= allowed
+                or any(not document_bytes_allowed(scope,k,v) for k,v in documents.items())
                 or tuple(sorted((k,sha256(v).hexdigest()) for k,v in documents.items())) != proof.reviewed_hashes):
             raise ValueError("Documentación distinta de la revisión.")
         ident=self._id(scope)
