@@ -36,14 +36,15 @@ def preview(members, start, end, prepared_on):
     window = (*identity(first), start, end)
     key_for_window = _seal(["fixture-draft-batch", window])
     result = {"blocked": {}, "ready": [], "batch": None, "id": key_for_window}
-    notices, manifest, files = [], [], []
+    notices, manifest, files, vouchers = [], [], [], []
     ids = [obligation_id(m.scope) for m in members]
     if len(set(ids)) != len(ids):
         raise ValueError("Hay obligaciones repetidas en el lote.")
     for member in sorted(members, key=lambda m: (m.proof.due, obligation_id(m.scope))):
         scope, proof = member.scope, member.proof
         key = obligation_id(scope)
-        if not _fixture_scope(scope) or identity(scope) != identity(first) or scope.email != first.email:
+        if (not _fixture_scope(scope) or scope.account_id != "1" or identity(scope) != identity(first)
+                or scope.email != first.email):
             raise ValueError("Solo se admite un cliente, buzón y destinatario ficticios por lote.")
         if not start <= proof.due <= end:
             result["blocked"][key] = "Vencimiento legal fuera de ventana"
@@ -61,10 +62,14 @@ def preview(members, start, end, prepared_on):
         result["ready"].append(key)
         notices.append(notice)
         files.extend(pdfs)
+        if proof.vep_number:
+            vouchers.append(proof.vep_number)
         manifest.append({"id": key, "card": member.card_id, "scope": asdict(scope), "version": version,
                          "evidence": asdict(proof)})
     if result["blocked"] or not notices:
         return result
+    if len(vouchers) != len(set(vouchers)):
+        raise ValueError("Más de una obligación reclama el mismo VEP; revisar los alcances.")
     if len(files) > 10 or sum(len(data) for _, data in files) > 25 * 1024 * 1024:
         raise ValueError("El lote supera el límite de adjuntos; requiere una selección independiente.")
     artifact_hashes = [(name, sha256(data).hexdigest()) for name, data in files]
@@ -124,8 +129,9 @@ def _tables(db):
 def dispatch(queue: Queue, members, start, end, prepared_on, scheduled, now, mailbox, *, approved=None,
              absence_reviewed=False):
     """Single batch claim, then only read back an ID once it is known."""
-    if type(queue) is not Queue or type(mailbox) is not FixtureMailbox:
-        raise ValueError("Solo programador y buzón de prueba.")
+    if (type(queue) is not Queue or type(mailbox) is not FixtureMailbox
+            or mailbox.config.account_id != "1"):
+        raise ValueError("Solo programador y buzón de prueba exactos.")
     if scheduled.utcoffset() is None or now.utcoffset() is None:
         raise ValueError("Falta zona horaria.")
     proposal = preview(members, start, end, prepared_on)
