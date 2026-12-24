@@ -3108,7 +3108,10 @@ def login():
 
             if user and str(user.get("password", "")).strip() == password_clean:
                 _establecer_usuario_en_sesion(username_clean, user)
-                if user.get("role") == "admin_general" and fiscal_operator_scope.enabled():
+                from am_hub_fiscal_card_link import login_required as fiscal_card_link_login_required
+                if user.get("role") == "admin_general" and (
+                    fiscal_operator_scope.enabled() or fiscal_card_link_login_required(st.session_state)
+                ):
                     from am_hub_fiscal_operator_pg import PostgresPermits
                     fiscal_operator_scope.note_login(st.session_state, username_clean,
                                                      PostgresPermits(_fiscal_operator_permit_engine))
