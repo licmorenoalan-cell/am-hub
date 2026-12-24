@@ -348,3 +348,12 @@ def test_ui_full_snapshot_alias_successor_is_not_hidden(monkeypatch):
     data = st.dataframe.call_args.args[0]
     assert data[0]["estado"] == "revision_requerida"
     assert "demo-cuenta" not in str(data) and successor["id"] not in str(data)
+
+
+def test_existing_successor_id_must_be_unique_across_complete_inventory():
+    old = card("IIBB")
+    successor = card("IIBB", "2026-12", 2, estado="Finalizada")
+    foreign = dict(successor, cliente="DEMO-AJENO")
+    rows, blocked = project([old, successor, foreign])
+    assert not blocked and rows[0]["estado"] == "revision_requerida"
+    assert rows[0]["tarjeta_existente"] is None and "DEMO-AJENO" not in str(rows)

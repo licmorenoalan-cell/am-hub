@@ -135,7 +135,7 @@ def project_upcoming(client_id, profile_id, card_ids, clients, profiles, cards, 
         elif matches or slots:
             if (len(matches) == len(slots) == 1 and matches[0][0] is slots[0][0]
                     and matches[0][0].get("id") and matches[0][0]["id"] != ident
-                    and sum(r.get("id") == matches[0][0]["id"] for r, _ in own) == 1):
+                    and sum(r.get("id") == matches[0][0]["id"] for r in cards) == 1):
                 data.update(estado="existente", tarjeta_existente=matches[0][0]["id"])
             else:
                 hold("El período existente y la serie/ocurrencia no coinciden.")
