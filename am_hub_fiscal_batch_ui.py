@@ -48,6 +48,13 @@ def _cases(scenario):
 
 
 def render(st):
+    from am_hub_fiscal_coordinated_closure_ui import STATE as closure_state, enabled as closure_enabled, render as render_closure
+
+    if closure_enabled(st) and st.checkbox("Ensayar cierre coordinado por cliente"):
+        st.session_state.pop(STATE,None)
+        render_closure(st)
+        return
+    st.session_state.pop(closure_state,None)
     st.caption("Simulación local. No autoriza trámites, no consulta portales ni Zoho y no modifica tarjetas.")
     st.caption("La revisión del borrador no acredita presentación ni pago.")
     scenario = st.selectbox("Evidencia documental de prueba", OPTIONS)

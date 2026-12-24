@@ -52,20 +52,11 @@ def _checkpoint(queue, key, step, payload):
             raise ValueError("La evidencia cambió; necesita una revisión nueva.")
 
 
-def run_fixture(queue: Queue, source: Documents, key: Obligation, mailbox, scheduled: datetime,
-                now: datetime, *, agenda_revision=1, existing_id=None):
-    route = key.tax,key.jurisdiction
-    if (type(source) is not FixtureDocuments or type(mailbox) is not FixtureMailbox
-            or not key.holder.startswith("DEMO-")
-            or route not in CONTRACTS
-            or now.utcoffset() is None or scheduled.utcoffset() is None):
-        raise ValueError("Solo prueba local y alcance ficticio explícito.")
-    day = now.astimezone(ART).date()
-    record = source.read(key)
-    candidate, docs = record.candidate, record.documents
-    if (candidate.key != key or candidate.balance is None or candidate.due is None
-            or any(not isinstance(v,bytes) or not v.startswith(b"%PDF-DEMO") for k,v in docs.items() if k != "qr")):
-        raise ValueError("Expediente de prueba incompatible.")
+def review_inputs(record):
+    """Shared pure calculation gate for a reviewed synthetic fiscal record."""
+    candidate = record.candidate
+    key = candidate.key
+    route = key.tax, key.jurisdiction
     inputs = dict(record.inputs)
     if len(inputs) != len(record.inputs) or not all(isinstance(v,Decimal) and v.is_finite() and v>=0
                                                     for v in inputs.values()):
@@ -82,6 +73,25 @@ def run_fixture(queue: Queue, source: Documents, key: Obligation, mailbox, sched
         _verify_mono_components(inputs, candidate.balance)
     elif inputs != {"cargo":candidate.balance}:
         raise ValueError("Cargo del período sin conciliar.")
+    return inputs
+
+
+def run_fixture(queue: Queue, source: Documents, key: Obligation, mailbox, scheduled: datetime,
+                now: datetime, *, agenda_revision=1, existing_id=None):
+    route = key.tax,key.jurisdiction
+    if (type(source) is not FixtureDocuments or type(mailbox) is not FixtureMailbox
+            or not key.holder.startswith("DEMO-")
+            or route not in CONTRACTS
+            or now.utcoffset() is None or scheduled.utcoffset() is None):
+        raise ValueError("Solo prueba local y alcance ficticio explícito.")
+    day = now.astimezone(ART).date()
+    record = source.read(key)
+    candidate, docs = record.candidate, record.documents
+    if (candidate.key != key or candidate.balance is None or candidate.due is None
+            or any(not isinstance(v,bytes) or not v.startswith(b"%PDF-DEMO") for k,v in docs.items() if k != "qr")):
+        raise ValueError("Expediente de prueba incompatible.")
+    inputs = review_inputs(record)
+    needs_filing = route in FORMS
     _checkpoint(queue,key,"calculo", {k:str(v) for k,v in inputs.items()})
     scope = Scope(key.holder,"00000000019",key.period,"1","fixture@example.com",*route)
     required = source_documents(scope)

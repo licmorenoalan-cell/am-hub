@@ -14,6 +14,7 @@ from am_hub_fiscal_supervised_agenda import agenda_revision
 from am_hub_fiscal_iibb_local_check import arba, cm03, check_sifere_receipt
 from am_hub_fiscal_iva_local_check import compare
 from am_hub_fiscal_onboarding import validate_cuit
+from am_hub_tax_calendar import metadata
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,16 @@ def select_case(*, client, profile, cuit, card, period, route, reference, sequen
     if (observed != route or row["key"].period != period or
             (sequence == "cuota") != (route[0] not in {"IVA","IIBB"})):
         raise ValueError("Ruta, período o secuencia no corresponden a la tarjeta.")
+    # The projection can include other rows besides the explicitly pinned ID.
+    # Refuse a second row for the same fiscal obligation in this account,
+    # even a closed one: an archived DDJJ must not be linked arbitrarily.
+    selected = next(item for item in cards if item.get("id") == card)
+    scope = ("impuesto", "obligacion", "jurisdiccion", "periodo")
+    key = tuple(metadata(selected).get(field) for field in scope)
+    duplicates = [item for item in cards if item.get("cliente") == selected.get("cliente")
+                  and tuple(metadata(item).get(field) for field in scope) == key]
+    if len(duplicates) != 1:
+        raise ValueError("Más de una tarjeta para el mismo alcance fiscal de la proyección.")
     revision = agenda_revision(dict(card=card,tax=route[0],jurisdiction=route[1],period=period,
                                     legal_due=row["due"].isoformat(),legal_source=row["source"]))
     if reviewed_agenda_revision is not None and revision != reviewed_agenda_revision:
@@ -54,7 +65,7 @@ def select_case(*, client, profile, cuit, card, period, route, reference, sequen
     return Case(card, validate_cuit(cuit), period, observed, row["due"], reference, sequence, revision)
 
 
-def _read_pdf(directory, name, *, layout):
+def _read_pdf(directory, name, *, layout, max_pages=8):
     from pypdf import PdfReader
 
     if name != Path(name).name or not name.lower().endswith(".pdf"):
@@ -70,7 +81,7 @@ def _read_pdf(directory, name, *, layout):
     if len(raw) > 10_000_000 or not raw.startswith(b"%PDF-"):
         raise ValueError("PDF no admitido en carpeta privada.")
     pdf = PdfReader(BytesIO(raw))
-    if pdf.is_encrypted or not 1 <= len(pdf.pages) <= 8:
+    if pdf.is_encrypted or not 1 <= len(pdf.pages) <= max_pages:
         raise ValueError("PDF no admitido en carpeta privada.")
     return "\n".join((p.extract_text(extraction_mode="layout") if layout else p.extract_text()) or ""
                      for p in pdf.pages), raw
@@ -135,7 +146,11 @@ def inspect_with_documents(case, directory, *, detail=None, receipt=None):
     text, documents = {}, {}
     for field, name in (("detail",detail),("receipt",receipt)):
         if name:
-            text[field], documents[field] = _read_pdf(directory,name,layout=case.route != ("IIBB","BUENOS AIRES"))
+            # The reconciler for ARBA/CM03 recognizes one-page layouts only.
+            # Do not ignore possible monetary rows printed on later pages.
+            text[field], documents[field] = _read_pdf(
+                directory, name, layout=case.route != ("IIBB","BUENOS AIRES"),
+                max_pages=1 if case.route in {("IIBB","BUENOS AIRES"),("IIBB","COMARB")} else 8)
     hashes = [sha256(raw).hexdigest() for raw in documents.values()]
     if len(hashes) != len(set(hashes)):
         raise ValueError("La DDJJ y el acuse no son documentos distintos.")

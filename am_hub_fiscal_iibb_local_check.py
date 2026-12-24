@@ -30,6 +30,8 @@ def read_pdf(path, *, layout=False):
 def arba(detail, receipt, *, expected_cuit=None, expected_period=None, expected_transaction=None):
     """First-page R-606M only, original sequence. Do not search amounts anywhere."""
     d, r = normalized(detail), normalized(receipt)
+    if any(re.search(r"\b(rechaz\w*|borrador|en proceso|anulad\w*)\b", text) for text in (d, r)):
+        raise ValueError("DDJJ o comprobante no aceptados.")
     if not all(x in r for x in ("formulario", "declaracion jurada", "nro. de comprobante",
                                 "monto a pagar/ saldo a favor")):
         raise ValueError("No es el comprobante R-606M revisado.")
@@ -61,8 +63,9 @@ def arba(detail, receipt, *, expected_cuit=None, expected_period=None, expected_
 def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transaction=None, expected_sequence=None):
     """CM03 with printed transaction and jurisdictional totals on the same page."""
     d = normalized(detail)
-    if "jurisdicciones incluidas" not in d or "convenio multilateral" not in d:
-        raise ValueError("Falta la DDJJ CM03 con detalle jurisdiccional.")
+    if ("jurisdicciones incluidas" not in d or "convenio multilateral" not in d
+            or re.search(r"\b(rechaz\w*|borrador|en proceso|anulad\w*)\b", d)):
+        raise ValueError("Falta la DDJJ CM03 presentada con detalle jurisdiccional.")
     cuit = validate_cuit(field(r"(?m)^\s*cuit\s*:\s*(" + CUIT + r")\b", d))
     period = field(r"(?m)^\s*anticipo\s*:\s*(\d{6})\s*$", d)
     sequence = field(r"(?m)^\s*secuencia\s*:\s*(original|rectificativa\s+\d+)\s*$", d)
@@ -73,13 +76,26 @@ def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transacti
             or (expected_sequence is not None and sequence != expected_sequence)):
         raise ValueError("La DDJJ no corresponde al expediente autorizado.")
     total = money(field(r"(?m)^\s*total a pagar\s*:\s*" + MONEY + r"\s*$", d))
-    rows = re.findall(r"(?m)^[ \t]*([a-z][a-z .-]*?)[ \t]+" + (MONEY + r"[ \t]+") * 5 + MONEY + r"[ \t]*$", d)
+    table = field(r"(?m)^[ \t]*jurisdicciones incluidas[ \t]*\n([\s\S]*?)(?=^[ \t]*total a pagar[ \t]*:)", d)
+    row_pattern = r"[ \t]*([a-z][a-z .-]*?)[ \t]+" + (MONEY + r"[ \t]+") * 5 + MONEY + r"[ \t]*"
+    rows = []
+    for line in table.splitlines():
+        if re.search(MONEY, line):
+            match = re.fullmatch(row_pattern, line)
+            if not match:
+                raise ValueError("Renglón monetario jurisdiccional incompleto o no reconocido.")
+            rows.append(match.groups())
     # Final aggregate row is also printed; require it and the detail to agree.
     labels = [row[0].strip() for row in rows]
     if len(rows) < 2 or labels[-1] != "totales" or len(set(labels)) != len(labels):
         raise ValueError("No se distingue la fila total de las jurisdicciones.")
-    payable = list(map(lambda row: money(row[-1]), rows))
-    return ("COMARB · CM03", trans, "Conciliado" if sum(payable[:-1]) == payable[-1] == total else
+    # Reconcile all six printed monetary aggregates, not only the last.
+    # This is a table consistency check, not acceptance of a batch or proof
+    # of correctness of the underlying individual tax calculations.
+    printed = [tuple(money(value) for value in row[1:]) for row in rows]
+    sums_match = all(sum(row[index] for row in printed[:-1]) == printed[-1][index]
+                     for index in range(6))
+    return ("COMARB · CM03", trans, "Conciliado" if sums_match and printed[-1][-1] == total else
             "Revisión de saldo", "Transacción impresa en DDJJ")
 
 
@@ -91,7 +107,7 @@ def check_sifere_receipt(receipt, *, expected_cuit, expected_period, expected_tr
     field(r"^[ \t]*organismo recaudador:[ \t]*sifere convenio" + join + r"multilateral[ \t]*$", r)
     field(r"^[ \t]*formulario:[ \t]*5866[ \t]+v600[ \t]+-[ \t]+cm presentacion"
           + join + r"y" + join + r"pago[ \t]*$", r)
-    if re.search(r"\b(rechaz\w*|borrador|en proceso)\b", r):
+    if re.search(r"\b(rechaz\w*|borrador|en proceso|anulad\w*)\b", r):
         raise ValueError("Acuse SIFERE no aceptado.")
     ident = field(r"^[ \t]*cuit:[ \t]*(\d{2}-\d{8}-\d|\d{11})[ \t]*$", r)
     period = field(r"^[ \t]*periodo:[ \t]*(20\d{2}-(?:0[1-9]|1[0-2]))[ \t]*$", r)
