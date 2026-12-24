@@ -15,7 +15,50 @@ from test_fiscal_reviewed_notice import setup, mailbox, folder_bytes, dump
 from test_fiscal_iibb_local_check import ACK
 
 
-LABELS = """Total Impuesto determinado / mínimo:
+SUMMARY_LABELS = """Base imponible exentaImpuesto determinadoAlícuota
+Saldo excedente cooperativa
+Saldo acumulado al cierre (Saldo de la DJ + Saldo a favor anterior)
+Saldo a favor anterior
+Saldo de la DJ (ID - Art. 208 - Deducciones + compensaciones - Otros créditos sin Art. 208)
+Total de Otros créditos
+Crédito por pago CIC
+Honorarios profesionales (posterior año 2003)
+Crédito fiscal COPRET
+Pagos a cuenta registrados (Original)
+DJ Art. 208 CF (T.O.2011)
+Otros créditos
+Datos adicionales
+Total ingresos:
+Total ingresos exentos/gravados Tasa 0%:
+Total ingresos no gravados:
+Total ingresos gravados:
+Ingresos año anterior:
+Total de deducciones computadas para el período
+Compensaciones
+Percepciones aduaneras:
+Percepciones:
+Retenciones banco:
+Retenciones:
+Total Impuesto determinado / mínimo:
+Totales deducciones:
+Fecha de vencimiento:Fecha de expedición:
+Fecha de envío:Fecha de inicio:
+Estado:
+Rectificativa:
+Período:
+Tipo DJ:
+Nro. comprobante:
+Ingreso/s por actividad/es
+Ingresos declaradosCódigo de actividad
+Ap. y nom. o razón social:
+C.U.I.T.:
+Anticipo Impuesto IIBB
+Comprobante Declaración Jurada
+Impuesto sobre los Ingresos Brutos
+AGENCIA DE RECAUDACIÓN
+PROVINCIA DE BUENOS AIRES
+"""
+ANNEX_LABELS = """Total Impuesto determinado / mínimo:
 Fecha de vencimiento:Fecha de expedición:
 Fecha de envío:Fecha de inicio:
 Estado:
@@ -26,6 +69,12 @@ Nro. comprobante:
 Ingreso/s por actividad/es
 Ap. y nom. o razón social:
 C.U.I.T.:
+AGENCIA DE RECAUDACIÓN
+PROVINCIA DE BUENOS AIRES
+Base imponible exentaImpuesto determinadoAlícuotaIngresos declaradosCódigo de actividad
+Anticipo Impuesto IIBB
+Anexo - Detalle Actividades
+Impuesto sobre los Ingresos Brutos
 """
 HEADER = """R-606M
 00-00000001-9
@@ -40,22 +89,21 @@ Cerrada
 29/12/2026
 """
 ACT1 = "123456 $ 100,00 3,50 $ 3,50"
-ACT2 = "234567 $ 150,00 3,50 $ 5,25"
-SUMMARY = (LABELS + "Comprobante Declaración Jurada\n"
-           "Saldo de la DJ (ID - Art. 208 - Deducciones)\n"
-           "Saldo acumulado al cierre (Saldo de la DJ + Saldo a favor anterior)\n"
-           "Saldo excedente cooperativa\nTotal ingresos:\nTotal ingresos gravados:\n"
-           "Total ingresos no gravados:\nTotal ingresos exentos/gravados Tasa 0%:\n"+ HEADER + ACT1 + "\n"
+ACT2 = "234567 $ 150,00 3,50 $ 5,20"
+DEDUCTIONS = ("Deducciones del contribuyenteDeducciones de los agentes\nAgregadas Eliminadas Total\n"
+    "$ 58,70 $ 0,00 $ 0,00 $ 58,70\n$ 58,70 $ 0,00 $ 0,00 $ 58,70\n" + "$ 0,00 $ 0,00 $ 0,00 $ 0,00\n"*3)
+SUMMARY = (SUMMARY_LABELS + HEADER + ACT1 + "\n"
            "Si desea visualizar detalle de actividades secundarias, ver hoja 2\n"
-           "$ 8,75\n$ -50,00\n$ 100,00\n$ -150,00\n$ 0,00\n$ 340,00\n$ 250,00\n$ 0,00\n$ 0,00\n$ 250,00\n")
-ANNEX = LABELS + "Anexo - Detalle Actividades\n" + HEADER + ACT1 + "\n" + ACT2 + "\n$ 8,75\n"
+           "$ 8,70\n" + DEDUCTIONS + "$ 0,00\n$ 58,70\n" + "$ 0,00\n"*6 +
+           "$ -50,00\n$ 100,00\n$ -150,00\n$ 0,00\n$ 340,00\n$ 250,00\n$ 0,00\n$ 0,00\n$ 250,00\n")
+ANNEX = ANNEX_LABELS + HEADER + ACT1 + "\n" + ACT2 + "\n$ 8,70\n"
 ACK_NOV = ACK.replace("2026 / 10","2026 / 11").replace("03/11/2026","03/12/2026")
 
 
 def write_pdf(path, pages):
     buf = BytesIO(); c=canvas.Canvas(buf)
     for page in pages:
-        t=c.beginText(30,800); t.setFont("Helvetica",10); t.setLeading(11)
+        t=c.beginText(30,800); t.setFont("Helvetica",10); t.setLeading(8)
         for line in page.splitlines(): t.textLine(line)
         c.drawText(t); c.showPage()
     c.save(); raw=buf.getvalue(); path.write_bytes(raw); path.chmod(0o600)
@@ -84,14 +132,24 @@ def test_annex_reconciles_original_and_uses_filing_not_issue_date():
     SUMMARY+"\f"+ANNEX.replace(ACT1,""),
     SUMMARY+"\f"+ANNEX.replace(ACT2,ACT1),
     SUMMARY+"\f"+ANNEX.replace("$ 150,00","$ 151,00"),
-    SUMMARY+"\f"+ANNEX.replace("$ 5,25","$ 5,26"),
-    SUMMARY+"\f"+ANNEX.replace("$ 8,75","$ 9,75"),
+    SUMMARY+"\f"+ANNEX.replace("$ 5,20","$ 5,26"),
+    SUMMARY+"\f"+ANNEX.replace("$ 8,70","$ 9,75"),
     SUMMARY+"\f"+ANNEX.replace(ACT2,ACT2+"\nDesconocido $ 0,00"),
     SUMMARY.replace("$ 250,00\n$ 0,00\n$ 0,00\n$ 250,00","$ 251,00\n$ 1,00\n$ 0,00\n$ 250,00")+"\f"+ANNEX,
     SUMMARY.replace(ACT1,ACT1+"\n"+ACT1)+"\f"+ANNEX,
     SUMMARY.replace("$ -50,00\n$ 100,00", "$ -49,00\n$ 100,00")+"\f"+ANNEX,
     SUMMARY.replace("$ -150,00\n$ 0,00", "$ -150,00\n$ 1,00")+"\f"+ANNEX,
     SUMMARY.replace("Saldo excedente cooperativa", "Otro renglón monetario")+"\f"+ANNEX,
+    SUMMARY.replace("$ 8,70\n", "$ 8,70\nUNKNOWN: $ 999,99\n")+"\f"+ANNEX,
+    SUMMARY.replace("$ 8,70\n", "$ 8,70\n$ 999,99\n")+"\f"+ANNEX,
+    SUMMARY.replace("Total ingresos no gravados:\nTotal ingresos gravados:","Total ingresos gravados:\nTotal ingresos no gravados:")+"\f"+ANNEX,
+    "R-606M\n00-00000002-7\nOTRO\n"+SUMMARY+"\f"+ANNEX,
+    SUMMARY+"\f"+"R-606M\n00-00000002-7\nOTRO\n"+ANNEX,
+    SUMMARY+"\f"+ANNEX.replace(ACT2,ACT2.replace("3,50","99,99")),
+    SUMMARY.replace("$ 340,00","$ -340,00")+"\f"+ANNEX,
+    SUMMARY.replace("$ 340,00","$ 3.40,00")+"\f"+ANNEX,
+    SUMMARY.replace("$ 58,70 $ 0,00 $ 0,00 $ 58,70", "$ 59,70 $ 0,00 $ 0,00 $ 58,70",1)+"\f"+ANNEX,
+    SUMMARY.replace("$ 0,00\n$ 58,70\n", "$ 1,00\n$ 58,70\n")+"\f"+ANNEX,
 ])
 def test_unknown_missing_foreign_duplicate_or_wrong_totals_fail_closed(detail):
     with pytest.raises(ValueError): arba(detail,ACK_NOV)
@@ -139,3 +197,19 @@ def test_multipage_requires_current_source_and_target(tmp_path):
     source.write_bytes(meta);source.chmod(0o600);(tmp_path/"notice-target.json").unlink()
     held,packet=review(tmp_path,now=now,fixture=True)
     assert held["state"]=="review_recipient_and_mailbox" and packet is None
+
+
+@pytest.mark.parametrize("changed",[ACK_NOV.replace("mensual","Pendiente"), ACK_NOV.replace("obligacion principal","OTRO TITULAR"),
+    ACK_NOV.replace("r-606m\n", "r-606m\nOtro nombre\n"), "CUIT: 00-00000002-7\n"+ACK_NOV,
+    ACK_NOV.replace("$-150,00","$-1.50,00")])
+def test_official_ack_cannot_contain_pending_or_unidentified_name_or_amount(changed):
+    with pytest.raises(ValueError): arba(SUMMARY+"\f"+ANNEX,changed,observed_on=date(2026,12,24))
+
+
+def test_filing_cannot_predate_period_close_or_observation_but_may_be_late():
+    early=(SUMMARY+"\f"+ANNEX).replace("01/12/2026","26/11/2026").replace("03/12/2026","29/11/2026")
+    with pytest.raises(ValueError): arba(early,ACK_NOV.replace("03/12/2026","29/11/2026"),observed_on=date(2026,12,24))
+    late=(SUMMARY+"\f"+ANNEX).replace("03/12/2026","30/12/2026").replace("04/12/2026","31/12/2026")
+    ack=ACK_NOV.replace("03/12/2026","30/12/2026")
+    with pytest.raises(ValueError): arba(late,ack,observed_on=date(2026,12,24))
+    assert arba(late,ack,observed_on=date(2026,12,31),expected_legal_due=date(2026,12,29))[2]=="Conciliado"

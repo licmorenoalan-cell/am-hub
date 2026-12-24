@@ -4,17 +4,30 @@ import pytest
 
 from am_hub_fiscal_iibb_local_check import arba, cm03, summarize
 
-ACK = """formulario
-declaracion jurada
-nro. de comprobante
-monto a pagar/ saldo a favor
+ACK = """declaracion jurada
+impuesto sobre los ingresos brutos
+datos de la dj
+formulario:
+tipo de dj:
+regimen:
+nro. de comprobante:
+fecha de imputacion:
+c.u.i.t.:
+tipo de presentacion:
+periodo:
+monto a pagar/ saldo a favor:
+constancia de presentacion de dj
+el presente comprobante es valido ante cualquier requerimiento/ presentacion que deba efectuarse
+con el mismo ante terceros.
+agencia de recaudacion
+provincia de buenos aires
 r-606m
 original
-demo
+mensual
 999999990
 03/11/2026
 00-00000001-9
-demo
+obligacion principal
 2026 / 10
 $-150,00
 """
@@ -25,7 +38,7 @@ r-606m
 demo
 999999990
 original
-demo
+cerrada
 15/11/2026
 03/11/2026
 10/2026

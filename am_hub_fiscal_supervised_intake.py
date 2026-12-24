@@ -90,7 +90,7 @@ def _read_pdf(directory, name, *, layout, max_pages=8, page_separator="\n"):
     return page_separator.join(pages), raw
 
 
-def assess(case, *, detail="", receipt="", hashes=()):
+def assess(case, *, detail="", receipt="", hashes=(), observed_on=None):
     """Even a matched PDF can only authorize internal review, not a vendor call."""
     status, presentation = "awaiting_evidence", "unverified"
     correlated, outcome_label = False, None
@@ -104,7 +104,7 @@ def assess(case, *, detail="", receipt="", hashes=()):
             outcome_label = outcome.get("resultado_ddjj") if correlated and presentation == "document_match" else None
             status = "review_notice" if presentation == "document_match" and correlated else "needs_review"
         elif case.route == ("IIBB","BUENOS AIRES") and detail and receipt and case.sequence == "original":
-            correlated = arba(detail,receipt,expected_legal_due=case.legal_due,**pin)[2] == "Conciliado"
+            correlated = arba(detail,receipt,expected_legal_due=case.legal_due,observed_on=observed_on,**pin)[2] == "Conciliado"
             presentation = "document_match"
             status = "review_notice" if correlated else "needs_review"
         elif case.route == ("IIBB","COMARB"):

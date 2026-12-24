@@ -30,14 +30,23 @@ resumen de dos páginas con su anexo oficial de actividades. Se exige
 misma identidad, referencia, período, estado original/cerrado y las cuatro
 fechas en ambas hojas; la fecha de envío acredita la presentación, no la
 de expedición de una reimpresión. El vencimiento impreso debe coincidir
-con la agenda revisada. La fila principal repetida en el anexo
-no se suma dos veces. Se concilia el total de ingresos gravados y el
-impuesto determinado con todas las actividades del anexo, sin duplicados.
-Se reconcilia saldo del período menos crédito anterior con saldo acumulado
-con su signo y se requiere saldo excedente cooperativa cero, sin confundirlo
-con un pago acreditado;
-layouts con bases exentas/no gravadas, anexos adicionales o ambiguos
-quedan en revisión. Las dos páginas originales se conservan con una sola
+con la agenda revisada; la presentación debe ser posterior al cierre del
+período y la expedición no puede superar el corte observado (una
+presentación tardía legítima no se rechaza por su fecha). Se acepta el
+orden exacto de encabezados y campos de este layout, sin filas sobrantes
+ni datos conflictivos. La fila principal repetida en el anexo no se suma
+dos veces. Se concilian las cuatro columnas y cinco filas de deducciones,
+las bases, alícuotas e impuesto de cada actividad conforme a la
+truncación a un decimal constatada en el layout revisado; no se presume
+alícuota fiscal correcta, mínimo ni excepciones legales no documentadas.
+Se concilia saldo del período menos crédito anterior con saldo acumulado
+con su signo y se requiere saldo excedente cooperativa cero;
+layouts con bases exentas/no gravadas, compensaciones, otros créditos,
+formatos monetarios mal agrupados, anexos adicionales o ambiguos quedan en
+revisión. El acuse separado exige encabezado oficial de constancia,
+Original, Mensual y Obligación Principal, no estados pendientes ni texto
+personal adicional fuera del layout. El acuse no imprime nombre: el
+vínculo externo de identidad es por CUIT exacto y transacción, no un alias. Las dos páginas originales se conservan con una sola
 huella del PDF completo. Acuse separado de una página y saldo corriente
 independiente siguen siendo obligatorios; esto no habilita correo/IIBB.
 
