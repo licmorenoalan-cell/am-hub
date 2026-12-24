@@ -157,8 +157,8 @@ def inspect_with_documents(case, directory, *, detail=None, receipt=None):
     return assess(case, hashes=hashes, **text), documents
 
 
-def private_case(directory, *, fixture=False):
-    """Read the same one-card scope as the supervised CLI, with no caller-supplied paths."""
+def private_scope(directory, *, fixture=False):
+    """Read one private, validated projection and its exact account/profile pins."""
     directory = Path(directory)
     if (not directory.is_absolute() or directory.resolve() != directory or not directory.is_dir()
             or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077):
@@ -181,4 +181,11 @@ def private_case(directory, *, fixture=False):
             or not re.fullmatch(r"[0-9a-f]{64}", projection["reviewed_agenda_revision"])):
         raise ValueError("Alcance incompleto.")
     projection["route"] = tuple(projection["route"])
-    return select_case(**projection, fixture=fixture)
+    case = select_case(**projection, fixture=fixture)
+    profile = next(row for row in projection["profiles"] if row.get("id") == projection["profile"])
+    return case, (projection["client"], projection["profile"], profile["cliente"])
+
+
+def private_case(directory, *, fixture=False):
+    """Read the same one-card scope as the supervised CLI, with no caller-supplied paths."""
+    return private_scope(directory, fixture=fixture)[0]

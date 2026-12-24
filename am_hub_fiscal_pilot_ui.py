@@ -62,7 +62,13 @@ def render(st):
         st.session_state.pop("ccma_manual_export", None)
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
     if os.getenv("AMHUB_FISCAL_LOCAL_CASE_DIR"):
-        from am_hub_fiscal_intake_ui import enabled as local_case_enabled, render as render_local_case
+        from am_hub_fiscal_intake_ui import (enabled as local_case_enabled, render as render_local_case,
+                                              notice_review_enabled, render_notice_review)
+
+        if notice_review_enabled(st) and st.checkbox("Revisar aviso privado de expediente archivado"):
+            st.session_state.pop("fiscal_coordinated_closure_review", None)
+            render_notice_review(st)
+            return
 
         if local_case_enabled(st) and st.checkbox("Revisar expediente archivado en esta Mac"):
             st.session_state.pop("fiscal_coordinated_closure_review", None)
