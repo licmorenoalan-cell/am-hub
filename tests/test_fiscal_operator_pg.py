@@ -85,6 +85,8 @@ def test_shared_lease_is_private_single_use_revocable_and_durable(caplog):
         left.start(actor, session)
     assert not right.current(actor,session,grant)
     left.start(actor,other)
+    with pytest.raises(DBAPIError):
+        left.issue(actor,other,grant)
     grant = replace(grant,id=new_id())
     left.issue(actor,other,grant)
     right.revoke(actor,other)
