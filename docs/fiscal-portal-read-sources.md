@@ -70,3 +70,35 @@ el lector supervisado ya probado es independiente y no recibe llamadas de este f
    ni retorna datos identificatorios. Presentación documental no equivale a
    pago acreditado. El operador declara qué vio; el verificador no certifica
    que haya accedido en vivo ni la procedencia criptográfica de los PDFs.
+
+### Aceptación supervisada: una sola DDJJ original ya presentada
+
+Elegir un IVA histórico previamente conciliado cuya descarga de ambos
+documentos haya sido autorizada. Tener el par archivado disponible para el
+cotejo local, sin adjuntarlo a un PR. Si falta la autorización específica,
+la identidad delegada visible, la fila única o el botón inequívoco de
+descarga, registrar «no verificado» y terminar la prueba.
+
+- Antes de descargar, comparar la fila con el alcance revisado. No usar
+  botones de presentación, rectificación, VEP ni pago. No extraer sesión ni
+  extender el ensayo a otras filas o titulares.
+- Cotejar los archivos recién descargados con el par archivado por CUIT,
+  período, transacción y secuencia. Coincidencia byte a byte es útil si el
+  portal sirve los mismos archivos; si difieren, documentar la diferencia
+  y comprobar ambos pares localmente, sin reemplazar los respaldos.
+- Ejecutar el comando anterior. Aceptar solo `portal_pair_reviewed` +
+  `document_match` + `totals_correlated: true`, con pago/VEP no verificados
+  y borrador no autorizado. En cuanto al repositorio, registrar solo el
+  resultado y los pasos, no la observación, PDFs, identificadores ni huellas.
+
+**Enlace posterior, no parte de esta prueba.** Cuando la consulta de tarjeta
+del PR #97 esté disponible y expresamente habilitada, confirmar el mismo
+CUIT, régimen, período y obligación y comparar el ID/revisión única con
+el alcance revisado. Una respuesta no única o revisión distinta bloquea la
+vinculación. #97 no produce `alcance.json`, no otorga autorización de
+despacho y no habilita este modo local. Para un aviso posterior, primero
+reconciliar evidencia de un aviso previo contra la misma obligación: si ya
+fue enviado, no crear otro; si hay un ID exacto de borrador autorizado para
+lectura, verificar solamente ese ID, destinatario, HTML y adjuntos con el
+lector existente. Estado desconocido o dudoso bloquea cualquier POST.
+Este ensayo no consulta Zoho, no crea ni modifica borradores y no envía.
