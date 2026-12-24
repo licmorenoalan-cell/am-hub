@@ -59,10 +59,20 @@ class VerifiedMonthlyCloseByCuitTests(unittest.TestCase):
                     saved = conn.execute(text('SELECT estado,fecha_limite FROM tareas ORDER BY ocurrencia')).all()
                     self.assertEqual(saved, [('Finalizada', due), ('Pendiente', next_due)])
 
-    def test_without_next_official_calendar_recurrence_remains_pending_without_date(self):
+    def test_next_official_calendar_december_recurrence_has_verified_date(self):
         db, engine = self.seed(tax='IVA', suffix=3, due='2026-12-21', period='2026-11')
         new = actualizar_estado_tarea_postgres(engine, 'origin', 'Finalizada', 'test')['generada']
         self.assertEqual(metadata(new)['periodo'], '2026-12')
+        self.assertEqual(metadata(new)['estado'], 'verificado')
+        self.assertEqual((new['estado'], new['fecha_limite'], new['recurrente']), ('Pendiente', '2027-01-19', 'Sí'))
+        with db.connect() as conn:
+            self.assertEqual(conn.execute(text('SELECT COUNT(*) FROM tareas')).scalar_one(), 2)
+
+    def test_without_next_official_calendar_recurrence_remains_pending_without_date(self):
+        db, engine = self.seed(tax='IVA', suffix=3, due='2027-01-19', period='2026-12')
+        new = actualizar_estado_tarea_postgres(engine, 'origin', 'Finalizada', 'test')['generada']
+        self.assertEqual(metadata(new)['periodo'], '2027-01')
+        self.assertEqual(metadata(new)['estado'], 'pendiente')
         self.assertEqual((new['estado'], new['fecha_limite'], new['recurrente']), ('Pendiente', '', 'Sí'))
         with db.connect() as conn:
             self.assertEqual(conn.execute(text('SELECT COUNT(*) FROM tareas')).scalar_one(), 2)
