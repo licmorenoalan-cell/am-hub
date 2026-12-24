@@ -1,7 +1,9 @@
 """Narrow offline checks on reviewed IIBB layouts. Output contains counts only."""
-from decimal import Decimal
-from datetime import datetime
+from decimal import Decimal, ROUND_DOWN
+from datetime import date, datetime
 from pathlib import Path
+from calendar import monthrange
+from zoneinfo import ZoneInfo
 import re
 
 from am_hub_fiscal_iva_local_check import field, normalized
@@ -15,49 +17,259 @@ def money(value):
     return Decimal(value.replace(".", "").replace(",", "."))
 
 
-def read_pdf(path, *, layout=False):
+def read_pdf(path, *, layout=False, arba_detail=False):
     from pypdf import PdfReader
     path = Path(path)
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 10_000_000:
         raise ValueError("Entrada local no admitida.")
     pdf = PdfReader(path)
-    if len(pdf.pages) != 1:
-        raise ValueError("Layout de una página requerido.")
-    page = pdf.pages[0]
-    return (page.extract_text(extraction_mode="layout") if layout else page.extract_text()) or ""
+    if not 1 <= len(pdf.pages) <= (2 if arba_detail else 1):
+        raise ValueError("Cantidad de páginas fuera del layout admitido.")
+    pages = [(page.extract_text(extraction_mode="layout") if layout else page.extract_text()) or ""
+             for page in pdf.pages]
+    if any("\f" in text for text in pages):
+        raise ValueError("Separador de página ambiguo.")
+    return "\f".join(pages)
 
 
-def arba(detail, receipt, *, expected_cuit=None, expected_period=None, expected_transaction=None):
-    """First-page R-606M only, original sequence. Do not search amounts anywhere."""
-    d, r = normalized(detail), normalized(receipt)
-    if any(re.search(r"\b(rechaz\w*|borrador|en proceso|anulad\w*)\b", text) for text in (d, r)):
+# The two-page official summary repeats the first activity in the annex.
+# Never sum that activity twice, or silently ignore an extra page.
+_ARBA_DATE = r"\d{2}/\d{2}/\d{4}"
+_ARBA_HEADER = re.compile(r"(?m)^[ \t]*r-606m[ \t]*\n(" + CUIT + r")[ \t]*\n([^\n]+)\n(\d{9,11})[ \t]*\n"
+    r"original[ \t]*\ncerrada[ \t]*\n(" + _ARBA_DATE + r")[ \t]*\n(" + _ARBA_DATE + r")[ \t]*\n"
+    r"((?:0[1-9]|1[0-2]))/(20\d{2})[ \t]*\n(" + _ARBA_DATE + r")[ \t]*\n(" + _ARBA_DATE + r")[ \t]*$")
+# R606M extraction order, not a guessed semantic row order. This strict
+# template is deliberately limited to the reviewed fully-taxable annex.
+_ARBA_SUMMARY_PREFIX = """base imponible exentaimpuesto determinadoalicuota
+saldo excedente cooperativa
+saldo acumulado al cierre (saldo de la dj + saldo a favor anterior)
+saldo a favor anterior
+saldo de la dj (id - art. 208 - deducciones + compensaciones - otros creditos sin art. 208)
+total de otros creditos
+credito por pago cic
+honorarios profesionales (posterior ano 2003)
+credito fiscal copret
+pagos a cuenta registrados (original)
+dj art. 208 cf (t.o.2011)
+otros creditos
+datos adicionales
+total ingresos:
+total ingresos exentos/gravados tasa 0%:
+total ingresos no gravados:
+total ingresos gravados:
+ingresos ano anterior:
+total de deducciones computadas para el periodo
+compensaciones
+percepciones aduaneras:
+percepciones:
+retenciones banco:
+retenciones:
+total impuesto determinado / minimo:
+totales deducciones:
+fecha de vencimiento:fecha de expedicion:
+fecha de envio:fecha de inicio:
+estado:
+rectificativa:
+periodo:
+tipo dj:
+nro. comprobante:
+ingreso/s por actividad/es
+ingresos declaradoscodigo de actividad
+ap. y nom. o razon social:
+c.u.i.t.:
+anticipo impuesto iibb
+comprobante declaracion jurada
+impuesto sobre los ingresos brutos
+agencia de recaudacion
+provincia de buenos aires"""
+_ARBA_ANNEX_PREFIX = """total impuesto determinado / minimo:
+fecha de vencimiento:fecha de expedicion:
+fecha de envio:fecha de inicio:
+estado:
+rectificativa:
+periodo:
+tipo dj:
+nro. comprobante:
+ingreso/s por actividad/es
+ap. y nom. o razon social:
+c.u.i.t.:
+agencia de recaudacion
+provincia de buenos aires
+base imponible exentaimpuesto determinadoalicuotaingresos declaradoscodigo de actividad
+anticipo impuesto iibb
+anexo - detalle actividades
+impuesto sobre los ingresos brutos"""
+_ARBA_ACK_PREFIX = """declaracion jurada
+impuesto sobre los ingresos brutos
+datos de la dj
+formulario:
+tipo de dj:
+regimen:
+nro. de comprobante:
+fecha de imputacion:
+c.u.i.t.:
+tipo de presentacion:
+periodo:
+monto a pagar/ saldo a favor:
+constancia de presentacion de dj
+el presente comprobante es valido ante cualquier requerimiento/ presentacion que deba efectuarse
+con el mismo ante terceros.
+agencia de recaudacion
+provincia de buenos aires"""
+_ARBA_MONEY = r"\$[ \t\u00a0]*(-?(?:0|[1-9][0-9]{0,12}|[1-9][0-9]{0,2}(?:\.[0-9]{3}){1,4}),[0-9]{2})"
+_ARBA_ACTIVITY = re.compile(r"(\d{6})[ \t]+" + _ARBA_MONEY + r"[ \t]+([0-9]{1,2},[0-9]{2})[ \t]+" + _ARBA_MONEY + r"[ \t]*")
+_ARBA_NOTICE = "si desea visualizar detalle de actividades secundarias, ver hoja 2"
+_DEDUCTION_HEAD = ["deducciones del contribuyentededucciones de los agentes", "agregadas eliminadas total"]
+
+
+def _clean_lines(value):
+    # Whitespace normalization only: preserve labels, line order and values.
+    return "\n".join(re.sub(r"[ \t\u00a0]+", " ", line.strip()) for line in value.strip().splitlines())
+
+
+def _scalar(line):
+    m = re.fullmatch(_ARBA_MONEY,line.strip())
+    if not m:
+        raise ValueError("Renglón monetario ARBA desconocido.")
+    return money(m[1])
+
+
+def _arba_footer(summary):
+    return tuple(money(v) for v in field(r"(?m)^" + (_ARBA_MONEY + r"\n") * 6 + _ARBA_MONEY + r"\s*\Z",summary))
+
+
+def _arba_observed_date(value):
+    if value is None:
+        return datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
+    if type(value) is not date:
+        raise ValueError("Fecha de observación ARBA inválida.")
+    return value
+
+
+def _arba_filing_date(filed, month, year, observed):
+    close = date(int(year),int(month),monthrange(int(year),int(month))[1])
+    if not close < filed <= observed:
+        raise ValueError("Fecha de presentación fuera del período cerrado o de la observación.")
+
+
+def arba_detail_summary(detail, *, observed_on=None):
+    """Historical one page or strictly reviewed two-page full-taxable annex."""
+    pages = [_clean_lines(p) for p in normalized(detail).split("\f")]
+    if len(pages) == 1:
+        if (_ARBA_NOTICE in pages[0] or "anexo - detalle actividades" in pages[0]
+                or _ARBA_HEADER.search(pages[0])):
+            raise ValueError("El detalle requiere su anexo original.")
+        return pages[0], None
+    if len(pages) != 2:
+        raise ValueError("Anexo fuera del layout revisado.")
+    summary, annex = pages
+    headers = [list(_ARBA_HEADER.finditer(p)) for p in pages]
+    if any(len(m) != 1 for m in headers):
+        raise ValueError("Cabecera del resumen o anexo ausente o ambigua.")
+    left, right = (m[0] for m in headers)
+    if (summary[:left.start()].strip()!=_ARBA_SUMMARY_PREFIX or annex[:right.start()].strip()!=_ARBA_ANNEX_PREFIX
+            or summary.count(_ARBA_NOTICE)!=1 or _ARBA_NOTICE in annex):
+        raise ValueError("Orden de rótulos o cabecera documental no reconocido.")
+    a,b=(tuple(v.strip() for v in m.groups()) for m in (left,right))
+    if a!=b:
+        raise ValueError("El anexo pertenece a otra DDJJ, fecha o identidad.")
+    ident,name,reference,started,issued,month,year,filed,due=a
+    validate_cuit(ident)
+    start_date,issue_date,filed_date,_=(datetime.strptime(x,"%d/%m/%Y").date() for x in (started,issued,filed,due))
+    observed=_arba_observed_date(observed_on)
+    _arba_filing_date(filed_date,month,year,observed)
+    if not start_date<=filed_date<=issue_date<=observed:
+        raise ValueError("Fechas de inicio, envío y expedición no concilian.")
+    tail=summary[left.end():].strip().splitlines()
+    # Principal, annex notice, total tax, two exact deduction labels,
+    # five exact four-column deduction rows and exactly seventeen scalars.
+    if len(tail)!=27 or tail[1]!=_ARBA_NOTICE or tail[3:5]!=_DEDUCTION_HEAD:
+        raise ValueError("Renglones del resumen incompletos o desconocidos.")
+    principal=_ARBA_ACTIVITY.fullmatch(tail[0]); total=_scalar(tail[2])
+    ded=[]
+    for line in tail[5:10]:
+        m=re.fullmatch((_ARBA_MONEY+r"[ \t]+")*3+_ARBA_MONEY,line)
+        if not m:
+            raise ValueError("Renglón de deducciones desconocido.")
+        row=tuple(money(x) for x in m.groups())
+        if min(row)<0 or row[0]+row[1]-row[2]!=row[3]:
+            raise ValueError("Deducciones no concilian.")
+        ded.append(row)
+    if any(ded[0][i]!=sum(row[i] for row in ded[1:]) for i in range(4)):
+        raise ValueError("Totales de deducciones no concilian.")
+    scalars=tuple(_scalar(line) for line in tail[10:])
+    (compensation,deductions,*other,period_balance,prior,accumulated,cooperative,prior_year,
+        gross,exempt,nontaxable,taxable)=scalars
+    if (len(other)!=6 or compensation!=0 or any(other) or deductions!=ded[0][3]
+            or min(prior,prior_year,gross,exempt,nontaxable,taxable)<0 or cooperative!=0
+            or gross!=taxable or exempt!=0 or nontaxable!=0
+            or period_balance!=(total-deductions).quantize(Decimal("0.1"),rounding=ROUND_DOWN)
+            or period_balance-prior!=accumulated):
+        raise ValueError("Saldo, bases o ajustes fuera del layout conciliado.")
+    annex_lines=annex[right.end():].strip().splitlines()
+    rows=[_ARBA_ACTIVITY.fullmatch(line) for line in annex_lines[:-1]]
+    if (not principal or len(rows)<2 or not all(rows) or principal.groups()!=rows[0].groups()
+            or _scalar(annex_lines[-1])!=total):
+        raise ValueError("Actividades del anexo incompletas o no reconocidas.")
+    values=[m.groups() for m in rows]
+    if len({row[0] for row in values})!=len(values):
+        raise ValueError("Actividad duplicada en el anexo.")
+    # The reviewed normal-rate layout truncates calculated tax to one
+    # decimal. No minimum, exemptions, other exceptions or signed bases
+    # are interpreted: any difference requires manual evidence.
+    for _,base,rate,tax in values:
+        base,rate,tax=map(money,(base,rate,tax))
+        if base>0 and rate==0:
+            # A positive base at zero rate contradicts this fully-taxable
+            # layout's zero exempt/rate-zero subtotal. A zero-base row with
+            # zero tax does not make a monetary exemption claim.
+            raise ValueError("Base positiva con alícuota cero requiere revisión de exención.")
+        if (min(base,rate,tax)<0 or rate>100 or tax!=(base*rate/100).quantize(Decimal("0.1"),rounding=ROUND_DOWN)):
+            raise ValueError("Base, alícuota e impuesto de actividad no concilian.")
+    if sum(money(row[1]) for row in values)!=taxable or sum(money(row[3]) for row in values)!=total:
+        raise ValueError("Totales de actividades, base gravada o impuesto no concilian.")
+    return summary,(ident,reference,filed,month,year,due)
+
+
+def arba_footer(detail, *, observed_on=None):
+    return _arba_footer(arba_detail_summary(detail,observed_on=observed_on)[0])
+
+
+def arba(detail, receipt, *, expected_cuit=None, expected_period=None, expected_transaction=None,
+         expected_legal_due=None, observed_on=None):
+    """Original R606M with separate official accepted receipt, no writes."""
+    observed=_arba_observed_date(observed_on)
+    d,modern=arba_detail_summary(detail,observed_on=observed)
+    r=_clean_lines(normalized(receipt))
+    if any(re.search(r"\b(rechaz\w*|borrador|en proceso|anulad\w*|pendiente)\b", text) for text in (normalized(detail), r)):
         raise ValueError("DDJJ o comprobante no aceptados.")
-    if not all(x in r for x in ("formulario", "declaracion jurada", "nro. de comprobante",
-                                "monto a pagar/ saldo a favor")):
-        raise ValueError("No es el comprobante R-606M revisado.")
-    if (not re.search(r"comprobante (?:de )?declaracion jurada", d) or
-            not re.search(r"(?m)^saldo de la dj \(id - art\. 208", d)):
-        raise ValueError("Falta detalle R-606M con renglón de saldo de la DDJJ.")
-    ar = field(r"(?m)^r-606m\s*\noriginal\s*\n[^\n]+\n(\d{9,11})\s*\n(\d{2}/\d{2}/\d{4})"
-               r"\s*\n(" + CUIT + r")\s*\n[^\n]+\n(\d{4})\s*/\s*(\d{2})\s*\n" + MONEY + r"\s*$", r)
-    trans, filed, ident, year, month, amount = ar
-    group = field(r"(?m)^\s*r-606m\s*\n(" + CUIT + r")\s*\n[^\n]+\n(\d{9,11})"
-                  r"\s*\noriginal\s*\n[^\n]+\n\d{2}/\d{2}/\d{4}\s*\n(\d{2}/\d{2}/\d{4})"
-                  r"\s*\n(\d{2})/(\d{4})\s*$", d)
-    d_ident, d_trans, d_filed, d_month, d_year = group
-    if ((validate_cuit(ident), trans, month, year) != (validate_cuit(d_ident), d_trans, d_month, d_year)
-            or datetime.strptime(filed, "%d/%m/%Y") != datetime.strptime(d_filed, "%d/%m/%Y")):
+    prefix,sep,values=r.partition("\nr-606m\n")
+    if not sep or prefix!=_ARBA_ACK_PREFIX:
+        raise ValueError("Acuse oficial no reconocido.")
+    ar=re.fullmatch(r"original\nmensual\n(\d{9,11})\n("+_ARBA_DATE+r")\n("+CUIT+r")\nobligacion principal\n(20\d{2}) / ((?:0[1-9]|1[0-2]))\n"+_ARBA_MONEY,values)
+    if not ar:
+        raise ValueError("Datos exactos del acuse no reconocidos.")
+    trans,filed,ident,year,month,amount=ar.groups()
+    _arba_filing_date(datetime.strptime(filed,"%d/%m/%Y").date(),month,year,observed)
+    if not modern and (not re.search(r"comprobante (?:de )?declaracion jurada",d) or
+            not re.search(r"(?m)^saldo de la dj \(id - art\. 208",d)
+            or d.count("r-606m")!=1 or len(re.findall(CUIT,d))!=1):
+        raise ValueError("Cabecera del resumen histórico ambigua.")
+    if modern and expected_legal_due is not None and datetime.strptime(modern[5],"%d/%m/%Y").date()!=expected_legal_due:
+        raise ValueError("El vencimiento impreso no coincide con la agenda revisada.")
+    group=modern[:5] if modern else field(r"(?m)^\s*r-606m\s*\n("+CUIT+r")\s*\n[^\n]+\n(\d{9,11})"
+                  r"\s*\noriginal\s*\ncerrada\s*\n\d{2}/\d{2}/\d{4}\s*\n(\d{2}/\d{2}/\d{4})"
+                  r"\s*\n(\d{2})/(\d{4})\s*$",d)
+    d_ident,d_trans,d_filed,d_month,d_year=group
+    if ((validate_cuit(ident),trans,month,year)!=(validate_cuit(d_ident),d_trans,d_month,d_year)
+            or datetime.strptime(filed,"%d/%m/%Y")!=datetime.strptime(d_filed,"%d/%m/%Y")):
         raise ValueError("Comprobante y DDJJ no coinciden en identidad, período, transacción o fecha.")
-    if ((expected_cuit is not None and validate_cuit(ident) != validate_cuit(expected_cuit))
-            or (expected_period is not None and f"{year}-{month}" != expected_period)
-            or (expected_transaction is not None and trans != expected_transaction)):
+    if ((expected_cuit is not None and validate_cuit(ident)!=validate_cuit(expected_cuit))
+            or (expected_period is not None and f"{year}-{month}"!=expected_period)
+            or (expected_transaction is not None and trans!=expected_transaction)):
         raise ValueError("El comprobante no corresponde al expediente autorizado.")
-    # In this template the last seven monetary-only rows are a fixed footer.
-    # The first is «Saldo de la DJ», next «Total a pagar» and historical bases.
-    footer = field(r"(?m)^" + (MONEY + r"\n") * 6 + MONEY + r"\s*\Z", d)
-    return ("ARBA · R-606M", trans,
-            "Conciliado" if money(footer[0]) == money(amount) else "Revisión de saldo",
-            "Acuse separado")
+    footer=_arba_footer(d)
+    return ("ARBA · R-606M",trans,"Conciliado" if footer[0]==money(amount) else "Revisión de saldo","Acuse separado")
 
 
 def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transaction=None, expected_sequence=None):
@@ -142,7 +354,8 @@ def main():
     results, rejected = [], 0
     for check, paths in [(arba, pair) for pair in args.arba] + [(cm03, [p]) for p in args.cm03]:
         try:
-            results.append(check(*(read_pdf(p, layout=check is cm03) for p in paths)))
+            results.append(check(*(read_pdf(p, layout=check is cm03,
+                arba_detail=check is arba and i==0) for i,p in enumerate(paths))))
         except (ValueError, OSError, ArithmeticError):
             rejected += 1
     print(json.dumps(dict(resultados=summarize(results), no_acreditados=rejected), ensure_ascii=False))

@@ -21,7 +21,7 @@ from am_hub_fiscal_dispatch import ART
 from am_hub_fiscal_draft_pipeline import Evidence, ROUTE_LABELS, Scope, notice_from_evidence
 from am_hub_fiscal_iva_local_check import field, normalized
 from am_hub_fiscal_iva_payable import _private_json, review_bundle
-from am_hub_fiscal_iibb_local_check import MONEY, money
+from am_hub_fiscal_iibb_local_check import MONEY, money, arba_footer
 from am_hub_fiscal_supervised_intake import _read_pdf, assess, private_scope
 from am_hub_fiscal_supervised_observation import _amount
 from am_hub_payment_notice import amount, body_html, calendar_attachments, notice_subject, validate
@@ -100,18 +100,20 @@ def _file_hashes(documents):
     return hashes
 
 
-def _read_filing(case, directory):
+def _read_filing(case, directory, day):
     text, documents = {}, {}
     for label, filename in (("detail", "ddjj"), ("receipt", "acuse")):
+        annex = case.route == ("IIBB", "BUENOS AIRES") and label == "detail"
         text[label], documents[filename] = _read_pdf(
             directory, filename + ".pdf", layout=case.route != ("IIBB", "BUENOS AIRES"),
-            max_pages=8 if case.route[0] == "IVA" else 1)
+            max_pages=8 if case.route[0] == "IVA" else 2 if annex else 1,
+            page_separator="\f" if annex else "\n")
     hashes = _file_hashes(documents)
-    report = assess(case, hashes=tuple(hashes.values()), **text)
+    report = assess(case, hashes=tuple(hashes.values()), observed_on=day, **text)
     return report, normalized(text["detail"]), documents, hashes
 
 
-def _nonpayable(case, detail, filing):
+def _nonpayable(case, detail, filing, day):
     """Conservatively derive only supported, unambiguous final credit/zero rows."""
     if case.route == ("IVA", "NACIONAL"):
         if filing["reported_balance"] != "Saldo a favor informado":
@@ -119,9 +121,8 @@ def _nonpayable(case, detail, filing):
         credit = amount(field(r"^[ \t]*saldo de libre disponibilidad a favor del contribuyente del periodo[ \t]*\$[ \t]*([0-9.]+,\d{2})[ \t]*$", detail))
         return "credit", credit, ()
     if case.route == ("IIBB", "BUENOS AIRES"):
-        footer = field(r"(?m)^" + (MONEY + r"\n") * 6 + MONEY + r"\s*\Z", detail)
-        saldo, payable = money(footer[0]), money(footer[1])
-        if saldo > 0 or payable != 0:
+        saldo, secondary_balance = arba_footer(detail,observed_on=day)[:2]
+        if saldo > 0 or secondary_balance != 0:
             return None
         return ("credit", -saldo, ()) if saldo < 0 else ("zero", Decimal(0), ())
     if case.route == ("IIBB", "COMARB"):
@@ -170,7 +171,7 @@ def _independent_no_debt(case, pin, directory, expected, hashes, day):
 def _source_filing(case, pin, directory, day):
     if case.sequence != "original":
         return "review_sequence", None
-    report, detail, documents, hashes = _read_filing(case, directory)
+    report, detail, documents, hashes = _read_filing(case, directory, day)
     if report["presentation"] != "document_match" or not report["totals_correlated"]:
         return "review_filing", None
     if case.route == ("IVA", "NACIONAL") and report["reported_balance"] == "Saldo a pagar informado":
@@ -182,7 +183,7 @@ def _source_filing(case, pin, directory, day):
         return "documentary_match", ("debt", matched["balance"], matched["attachments"],
                                       matched["vep_ref"], matched["vep_expires"], matched["source_sha256"],
                                       verified["revision"])
-    final = _nonpayable(case, detail, report)
+    final = _nonpayable(case, detail, report, day)
     if final is None:
         return "review_other_or_mixed_balance_layout", None
     state, source = _independent_no_debt(case, pin, directory, final, hashes, day)
