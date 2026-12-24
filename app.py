@@ -19292,6 +19292,48 @@ def _render_papeles_guardados(cliente, periodo, periodo_id):
         st.rerun()
 
 
+def _read_fiscal_card_link(cuit, regime, period):
+    from am_hub_fiscal_card_link import resolve
+    from am_hub_fiscal_scope_export import CARD_FIELDS
+
+    if not usar_postgres():
+        raise ValueError("Origen de solo lectura no disponible.")
+    profiles_table, clients_table, cards_table = (
+        tabla_postgres_para_path(path) for path in (FISCAL_CLIENTES_PATH, CLIENTES_PATH, TAREAS_PATH)
+    )
+    if not all((profiles_table, clients_table, cards_table)):
+        raise ValueError("Origen no configurado.")
+    profile_fields = ("id", "cliente", "cuit", "iibb_regimen", "iibb_jurisdiccion", "condicion_iva")
+    with get_postgres_engine().connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        with conn.begin():
+            conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+
+            def select(table, fields, where, params, limit):
+                query = f'SELECT {_sql_cols(fields)} FROM "{table}" WHERE {where} LIMIT {limit}'
+                return list(conn.execute(sql_text(query), params).mappings())
+
+            compact = f'{cuit[:2]}-{cuit[2:10]}-{cuit[10:]}'
+            exact = select(profiles_table, profile_fields, 'btrim("cuit") IN (:cuit, :compact)',
+                           {"cuit": cuit, "compact": compact}, 2)
+            if len(exact) != 1 or not exact[0]["cliente"] or not exact[0]["id"]:
+                return {"estado": "ambigua" if len(exact) > 1 else "sin_coincidencia"}
+            name = exact[0]["cliente"]
+            profiles = select(profiles_table, profile_fields, '"cliente" = :name OR "id" = :id',
+                              {"name": name, "id": exact[0]["id"]}, 3)
+            if len(profiles) != 1:
+                return {"estado": "ambigua"}
+            clients = select(clients_table, ("cliente", "estado"), '"cliente" = :name', {"name": name}, 2)
+            cards = select(cards_table, (*CARD_FIELDS, "tarea", "categoria", "descripcion"), '"cliente" = :name',
+                           {"name": name}, 1001)
+            if len(cards) > 1000:
+                return {"estado": "ambigua"}
+            result = resolve(cuit, regime, period, clients=clients, profiles=profiles, cards=cards)
+            if "id" in result and len(select(cards_table, ("id",), '"id" = :id',
+                                             {"id": result["id"]}, 2)) != 1:
+                return {"estado": "ambigua"}
+            return result
+
+
 def render_liquidaciones_fiscales(cliente_fijo="", modo="admin"):
     header("Liquidaciones", "Papeles de trabajo de IVA e Ingresos Brutos")
     if st.session_state.get("role") not in ["admin_general", "admin", "equipo", "contador"]:
@@ -19299,7 +19341,10 @@ def render_liquidaciones_fiscales(cliente_fijo="", modo="admin"):
         return
 
     from am_hub_fiscal_pilot_ui import LABEL as pilot_label, render as render_pilot
+    from am_hub_fiscal_card_link import LABEL as link_label, enabled as link_enabled, render as render_link
     flows = ["Aviso DDJJ / VEP", "Liquidación y papel de trabajo"]
+    if modo == "admin" and not cliente_fijo and link_enabled(st.session_state):
+        flows.append(link_label)
     status_label = "Estado de automatización fiscal"
     if st.session_state.get("role") == "admin_general":
         flows.append(pilot_label)
@@ -19307,6 +19352,10 @@ def render_liquidaciones_fiscales(cliente_fijo="", modo="admin"):
         if live_enabled():
             flows.append(status_label)
     flujo = st.radio("Flujo de trabajo", flows, horizontal=True, key="fiscal_flujo")
+    if flujo == link_label:
+        if modo == "admin" and not cliente_fijo:
+            render_link(st, active_admin=_fiscal_operator_active_admin, read=_read_fiscal_card_link)
+        return
     if flujo == pilot_label:
         render_pilot(st)
         return
