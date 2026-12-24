@@ -8,6 +8,7 @@ from am_hub_tax_calendar import encode_metadata, is_fiscal, load_calendar, metad
 from am_hub_fiscal_onboarding import validate_cuit
 import re
 import unicodedata
+from datetime import datetime
 
 FIELDS = ("impuesto", "obligacion", "jurisdiccion")
 PERIOD = r"[0-9]{4}-(0[1-9]|1[0-2])"
@@ -57,7 +58,24 @@ def _field_status(value):
     return "Presente" if isinstance(value, str) and bool(value.strip()) else "Inválido"
 
 
-def diagnose_upcoming_inventory(account_name, cards, *, inventory_complete=False):
+def _diagnostic_id(value, *, _fixture=False):
+    if not isinstance(value, str):
+        return False
+    if _fixture and re.fullmatch(r"DEMO-[A-Z0-9-]{1,60}", value):
+        return True
+    # Exact generated ID shapes, not arbitrary prefixed text or number strings.
+    if re.fullmatch(r"TAR-(?:[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}|ONB-[0-9a-f]{24})", value):
+        return True
+    if re.fullmatch(r"TAR-20[0-9]{18}", value):
+        stamp = value[4:]
+        try:
+            return datetime.strptime(stamp, "%Y%m%d%H%M%S%f").strftime("%Y%m%d%H%M%S%f") == stamp
+        except ValueError:
+            return False
+    return False
+
+
+def diagnose_upcoming_inventory(account_name, cards, *, inventory_complete=False, _fixture=False):
     """List only own fiscal rows requiring identity review, never modify or infer.
 
     The caller must have verified the exact account/profile scope. Normalized
@@ -82,8 +100,7 @@ def diagnose_upcoming_inventory(account_name, cards, *, inventory_complete=False
         occurrence = ("Presente" if _positive_int(row.get("ocurrencia")) is not None
                       else "Falta" if row.get("ocurrencia") in (None, "") else "Inválido")
         ident = row.get("id")
-        safe_id = isinstance(ident, str) and (re.fullmatch(r"TAR-(?:[A-Z]+-)*[0-9a-f]{12,32}", ident)
-                                             or re.fullmatch(r"DEMO-[A-Z0-9-]{1,60}", ident))
+        safe_id = _diagnostic_id(ident, _fixture=_fixture) and sum(r.get("id") == ident for r in cards) == 1
         status = state_of(row)
         reasons = []
         # Exact same global guard as the proyector, plus stricter explicit hints.
@@ -97,7 +114,7 @@ def diagnose_upcoming_inventory(account_name, cards, *, inventory_complete=False
             reasons.append("Serie u ocurrencia no verificables; revisar vinculación.")
         if status not in OPEN | CLOSED:
             reasons.append("Estado administrativo no reconocido.")
-        if not safe_id or sum(r.get("id") == ident for r in cards) != 1:
+        if not safe_id:
             reasons.append("ID de tarjeta no verificable de forma única.")
         if any(is_fiscal(r) or (series == "Presente" and r.get("serie_id") == row.get("serie_id"))
                for r in aliases):

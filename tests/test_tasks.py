@@ -81,8 +81,8 @@ class RecurrenciasTareasTests(unittest.TestCase):
 
         self.assertEqual(nueva["id"], "TAR-2")
         self.assertEqual(nueva["estado"], "Pendiente")
-        self.assertEqual(nueva["fecha_limite"], "")
-        self.assertIn("Vencimiento fiscal pendiente", nueva["comentarios"])
+        self.assertEqual(nueva["fecha_limite"], "2027-01-20")
+        self.assertNotIn("Vencimiento fiscal pendiente", nueva["comentarios"])
         self.assertEqual(nueva["ocurrencia"], "5")
         self.assertNotIn("Presentado", nueva["comentarios"])
         self.assertEqual(
