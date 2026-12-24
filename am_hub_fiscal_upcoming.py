@@ -1,0 +1,151 @@
+"""Read-only planning of the next monthly obligation, not a task writer.
+
+The caller must supply an authorized, complete snapshot of the selected account.
+No access to SQL, mail, fiscal portals, task creation or closure.
+"""
+from am_hub_fiscal_card_schedule import ROUTE, CLOSED, plan
+from am_hub_tax_calendar import encode_metadata, is_fiscal, load_calendar, metadata, resolve
+from am_hub_fiscal_onboarding import validate_cuit
+import re
+import unicodedata
+
+FIELDS = ("impuesto", "obligacion", "jurisdiccion")
+PERIOD = r"[0-9]{4}-(0[1-9]|1[0-2])"
+MONTHLY = {route for route in ROUTE if route[1] in {"MENSUAL", "CM03"}}
+OPEN = {"a priorizar", "pendiente", "en curso", "en revisión", "pausada"}
+
+
+def normalized_name(value):
+    return " ".join(unicodedata.normalize("NFKC", str(value or "")).casefold().split())
+
+
+def state_of(row):
+    return normalized_name(row.get("estado"))
+
+
+def _month_index(period):
+    year, month = map(int, period.split("-"))
+    return year * 12 + month
+
+
+
+def _positive_int(value):
+    if isinstance(value, bool) or not re.fullmatch(r"[1-9][0-9]*(?:\.0+)?", str(value)):
+        return None
+    return int(str(value).split(".")[0])
+
+
+def _route(meta):
+    return tuple(meta.get(field) for field in FIELDS)
+
+
+def project_upcoming(client_id, profile_id, card_ids, clients, profiles, cards, *,
+                     inventory_complete=False, calendar=None, _fixture=False):
+    """Project one monthly successor per selected open anchor, without mutating anything.
+
+    An existing successor (even closed) is never proposed again. Unknown identity,
+    competing series or mismatched occurrence are review blockers. A missing or
+    ambiguous official date is shown as pending, not estimated. No fiscal result
+    is inferred from administrative states.
+    """
+    if inventory_complete is not True:
+        raise ValueError("Se requiere inventario completo de tarjetas de la cuenta, incluso finalizadas.")
+    catalog = load_calendar() if calendar is None else calendar
+    # Reuse the strengthened existing account/profile/card identity validation.
+    anchors, blocked = plan(client_id, profile_id, card_ids, clients, profiles, cards,
+                            calendar=catalog, _fixture=_fixture)
+    account = next(row for row in clients if row.get("id") == client_id)
+    profile = next(row for row in profiles if row.get("id") == profile_id)
+    digit = int(validate_cuit(profile.get("cuit"))[-1])
+    own = [(row, metadata(row)) for row in cards if row.get("cliente") == account["cliente"]]
+    owner = normalized_name(account["cliente"])
+    account_alias = (sum(normalized_name(r.get("cliente")) == owner for r in clients) != 1
+                     or sum(normalized_name(r.get("cliente")) == owner for r in profiles) != 1)
+    task_aliases = [r for r in cards if normalized_name(r.get("cliente")) == owner
+                    and r.get("cliente") != account["cliente"]]
+    rows = []
+    selected = {row["card"] for row in anchors}
+    for item in anchors:
+        ident = item["card"]
+        anchor, meta = next((row, meta) for row, meta in own if row.get("id") == ident)
+        route = _route(meta)
+        series = anchor["serie_id"]
+        occurrence = _positive_int(anchor.get("ocurrencia"))
+        if state_of(anchor) not in OPEN:
+            blocked[ident] = "Estado administrativo de origen no admitido; no se proyecta otra tarjeta."
+            continue
+        if (route not in MONTHLY or anchor.get("frecuencia") != "Mensual"
+                or _positive_int(anchor.get("intervalo")) != 1 or occurrence is None):
+            blocked[ident] = "Cadencia mensual u ocurrencia no verificadas; no se proyecta otra tarjeta."
+            continue
+        # Reuse the official resolver, never assume a date from the current due date.
+        nxt = resolve({"id_externo": encode_metadata(dict(meta, terminacion=digit)),
+                       "frecuencia": "Mensual", "intervalo": 1},
+                      calendar=catalog, next_period=True)
+        target = nxt["contexto"].get("periodo")
+        if not isinstance(target, str) or not re.fullmatch(PERIOD, target) or target <= meta["periodo"]:
+            blocked[ident] = "No se pudo determinar el próximo período."
+            continue
+        data = dict(tarjeta_origen=ident, serie_id=series, ocurrencia=occurrence + 1,
+                    impuesto=route[0], obligacion=route[1], jurisdiccion=route[2],
+                    periodo_origen=meta["periodo"], periodo=target,
+                    estado_administrativo_origen=anchor["estado"],
+                    presentacion="No inferida", pago="No inferido", aviso="No inferido",
+                    fecha_limite=nxt["fecha"], fuente=nxt["contexto"].get("fuente", ""),
+                    motivo_fecha=nxt["motivo"], tarjeta_existente=None,
+                    estado="proyectada" if nxt["fecha"] else "fecha_oficial_pendiente",
+                    crear=False, cerrar=False)
+        route_rows = [(r, m) for r, m in own if _route(m) == route]
+        related = [(r, m) for r, m in own if r.get("serie_id") == series]
+        matches = [(r, m) for r, m in route_rows if m.get("periodo") == target]
+        slots = [(r, m) for r, m in related if _positive_int(r.get("ocurrencia")) == occurrence + 1]
+        def hold(reason):
+            data.update(estado="revision_requerida", motivo=reason)
+        # Check the entire account, including closed and legacy cards.
+        if account_alias or any(is_fiscal(r) or r.get("serie_id") == series for r in task_aliases):
+            hold("Identidad de cuenta ambigua en el inventario; revisar sin fusionar.")
+        elif any(is_fiscal(r) and not all(isinstance(v, str) and v for v in _route(m))
+               for r, m in own):
+            hold("Hay tarjetas fiscales sin identidad estructurada; revisar inventario antes de deduplicar.")
+        elif any(m.get("modo_fecha") or
+                 (m.get("terminacion") is not None and str(m["terminacion"]) != str(digit)) or
+                 not isinstance(m.get("periodo"), str) or not re.fullmatch(PERIOD, m["periodo"])
+                 for r, m in route_rows):
+            hold("Obligación con período o identidad sin verificar.")
+        elif any(_route(m) != route or m.get("modo_fecha") or
+                 _positive_int(r.get("ocurrencia")) is None or
+                 (m.get("terminacion") is not None and str(m["terminacion"]) != str(digit)) or
+                 not isinstance(m.get("periodo"), str) or not re.fullmatch(PERIOD, m["periodo"])
+                 for r, m in related):
+            hold("Serie con identidad o período contradictorios.")
+        elif any(state_of(r) not in OPEN | CLOSED for r, m in route_rows):
+            hold("Estado administrativo desconocido en la obligación.")
+        elif (len({m["periodo"] for r, m in related}) != len(related) or
+              len({_positive_int(r["ocurrencia"]) for r, m in related}) != len(related) or
+              any(_month_index(m["periodo"]) - _positive_int(r["ocurrencia"]) !=
+                  _month_index(meta["periodo"]) - occurrence for r, m in related)):
+            hold("Períodos u ocurrencias de la serie repetidos o incoherentes.")
+        elif sum(m.get("periodo") == meta["periodo"] for r, m in route_rows) != 1:
+            hold("Más de una tarjeta para el período de origen.")
+        elif any(r.get("serie_id") != series and r.get("id") in selected
+                 for r, m in route_rows):
+            hold("Más de una serie de origen seleccionada para la misma obligación.")
+        elif len(matches) > 1 or len(slots) > 1:
+            hold("Obligación o siguiente ocurrencia duplicada.")
+        elif matches or slots:
+            if (len(matches) == len(slots) == 1 and matches[0][0] is slots[0][0]
+                    and matches[0][0].get("id") and matches[0][0]["id"] != ident
+                    and sum(r.get("id") == matches[0][0]["id"] for r in cards) == 1):
+                data.update(estado="existente", tarjeta_existente=matches[0][0]["id"])
+            else:
+                hold("El período existente y la serie/ocurrencia no coinciden.")
+        elif any(m.get("periodo", "") > meta["periodo"] for r, m in related):
+            hold("Existe un período posterior de la serie; revisar el hueco antes de continuar.")
+        elif any(r.get("serie_id") != series and state_of(r) not in CLOSED
+                 for r, m in route_rows):
+            hold("Otra serie abierta para la misma obligación.")
+        elif any(r.get("id") != ident and (m.get("periodo") == meta["periodo"] or
+                 _positive_int(r.get("ocurrencia")) == occurrence) for r, m in related):
+            hold("El período u ocurrencia de origen no es único.")
+        rows.append(data)
+    return rows, blocked

@@ -5801,6 +5801,15 @@ def render_onboarding_cliente():
         st.error("No tenés permisos para acceder al onboarding.")
         return
 
+    if role == "admin_general" and st.checkbox(
+            "Proyectar próximas obligaciones (solo lectura)", key="fiscal_upcoming_preview"):
+        if not usar_postgres():
+            st.warning("La proyección fiscal requiere conexión a la base compartida.")
+            return
+        from am_hub_fiscal_upcoming_ui import render_upcoming_from_store
+        render_upcoming_from_store(st, get_postgres_engine())
+        return
+
     with st.expander("Correo para avisos de revisión · después del alta"):
         review_clients = [c for c in clientes_visibles_para_usuario() if editorial_para_cliente(c)]
         if review_clients:
