@@ -14,11 +14,6 @@ def render_fiscal_onboarding(st, engine, actor='', on_saved=None):
         st.error('No se pudo consultar la base actual. No se guardó ningún cambio. Reintentá cuando vuelva la conexión.')
         return
     clients, profiles, tasks = (snapshot[k] for k in ('clients', 'profiles', 'tasks'))
-    if st.session_state.get("role") == "admin_general":
-        if st.checkbox("Proyectar próximas obligaciones (solo lectura)", key="fiscal_upcoming_preview"):
-            from am_hub_fiscal_upcoming_ui import render_upcoming_preview
-            render_upcoming_preview(st, snapshot)
-            return
     with st.expander('Revisar clientes recuperados de Tareas', expanded=False):
         st.caption('Inventario sin cambios. Los alias y las identidades dudosas requieren revisión; no se fusionan ni se renombran clientes.')
         inventory = reconciliation_inventory(clients, profiles, tasks)

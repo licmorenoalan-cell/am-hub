@@ -1,11 +1,23 @@
-"""Admin-only read-only projection from an already loaded onboarding snapshot."""
+"""Admin-only projection; dedicated read-only snapshot before onboarding bootstrap."""
 from am_hub_fiscal_card_schedule import CLOSED
-from am_hub_fiscal_upcoming import project_upcoming
+from am_hub_fiscal_upcoming import normalized_name, project_upcoming, state_of
 from am_hub_tax_calendar import is_fiscal, metadata
 
 DISPLAY = ("impuesto", "obligacion", "jurisdiccion", "periodo_origen", "periodo",
            "estado_administrativo_origen", "estado", "fecha_limite", "fuente",
            "motivo_fecha", "motivo", "presentacion", "pago", "aviso")
+
+
+def render_upcoming_from_store(st, engine):
+    if st.session_state.get("role") != "admin_general":
+        return
+    from am_hub_fiscal_upcoming_store import snapshot_upcoming
+    try:
+        snapshot = snapshot_upcoming(engine)
+    except Exception:
+        st.warning("No se pudo leer el inventario fiscal de forma consistente. No se realizaron cambios.")
+        return
+    render_upcoming_preview(st, snapshot)
 
 
 def render_upcoming_preview(st, snapshot):
@@ -21,7 +33,7 @@ def render_upcoming_preview(st, snapshot):
         return
     selected = [r for r in clients if r.get("cliente") == name]
     matching = [p for p in profiles if p.get("cliente") == name]
-    same_name = lambda row: " ".join(str(row.get("cliente", "")).casefold().split()) == " ".join(name.casefold().split())
+    same_name = lambda row: normalized_name(row.get("cliente")) == normalized_name(name)
     if (len(selected) != 1 or len(matching) != 1 or not matching[0].get("id")
             or sum(same_name(row) for row in clients) != 1
             or sum(same_name(row) for row in profiles) != 1):
@@ -31,7 +43,7 @@ def render_upcoming_preview(st, snapshot):
     own = [r for r in cards if r.get("cliente") == name]
     eligible = [r for r in own if r.get("id") and is_fiscal(r)
                 and str(r.get("recurrente", "")).strip().casefold() in {"sí", "si", "true", "1"}
-                and str(r.get("estado", "")).strip().casefold() not in CLOSED]
+                and state_of(r) not in CLOSED]
     if not eligible:
         st.info("No hay orígenes fiscales recurrentes abiertos para seleccionar.")
         return
@@ -49,11 +61,12 @@ def render_upcoming_preview(st, snapshot):
                           key="fiscal_upcoming_origins")
     if not keys:
         return
-    # Snapshot sources are already loaded in the existing admin onboarding path.
-    # No new query or data-store adapter; include all states for this exact client.
+    # Preserve all names and states in the read-only inventory so alias/ID
+    # collisions cannot be hidden by the UI selection. Output remains scoped.
     try:
         rows, blocked = project_upcoming(profile["id"], profile["id"], keys,
-            [dict(selected[0], id=profile["id"])], profiles, own, inventory_complete=True)
+            [dict(r, id=profile["id"]) if r is selected[0] else r for r in clients],
+            profiles, cards, inventory_complete=True)
     except ValueError:
         st.warning("No se pudo verificar de forma única la cuenta, ficha y selección.")
         return

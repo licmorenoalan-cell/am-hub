@@ -173,31 +173,30 @@ def test_partial_fiscal_identity_or_malformed_closed_target_fail_closed():
         assert not blocked and rows[0]["estado"] == "revision_requerida"
 
 
-def test_admin_preview_reuses_snapshot_and_does_not_offer_write(monkeypatch):
+def test_admin_preview_uses_dedicated_snapshot_and_does_not_offer_write(monkeypatch):
     from unittest.mock import MagicMock
-    from am_hub_fiscal_upcoming_ui import render_upcoming_preview
-    from am_hub_fiscal_onboarding_ui import render_fiscal_onboarding
+    from am_hub_fiscal_upcoming_ui import render_upcoming_from_store
     from am_hub_fiscal_upcoming import project_upcoming as original
     import am_hub_fiscal_upcoming_ui as ui
-    import am_hub_onboarding_store as store
+    import am_hub_fiscal_upcoming_store as store
+    import am_hub_onboarding_store as writers
 
     old = card("IIBB")
     successor = card("IIBB", "2026-12", 2, estado="Finalizada")
     snapshot = {"clients": [{"cliente": OWNER, "estado": "Activo"}],
                 "profiles": [{"id": FICHA, "cliente": OWNER, "cuit": CUIT}],
-                "tasks": [old, successor], "fingerprint": "fixture"}
+                "tasks": [old, successor]}
     before = deepcopy(snapshot)
     monkeypatch.setattr(ui, "project_upcoming", lambda *a, **kw: original(*a, **kw, _fixture=True))
     reader = MagicMock(return_value=snapshot)
     writer = MagicMock(side_effect=AssertionError("unexpected write"))
-    monkeypatch.setattr(store, "snapshot_onboarding", reader)
-    monkeypatch.setattr(store, "apply_plan", writer)
+    monkeypatch.setattr(store, "snapshot_upcoming", reader)
+    monkeypatch.setattr(writers, "apply_plan", writer)
     st = MagicMock()
     st.session_state = {"role": "admin_general"}
-    st.checkbox.return_value = True
     st.selectbox.return_value = OWNER
     st.multiselect.return_value = [old["id"]]
-    render_fiscal_onboarding(st, object())
+    render_upcoming_from_store(st, object())
     reader.assert_called_once()
     writer.assert_not_called()
     st.button.assert_not_called()
@@ -207,9 +206,10 @@ def test_admin_preview_reuses_snapshot_and_does_not_offer_write(monkeypatch):
     for role in ["admin", "cliente", "equipo", ""]:
         untrusted = MagicMock()
         untrusted.session_state = {"role": role}
-        render_upcoming_preview(untrusted, snapshot)
+        render_upcoming_from_store(untrusted, snapshot)
         untrusted.selectbox.assert_not_called()
         untrusted.dataframe.assert_not_called()
+    reader.assert_called_once()
 
 
 def test_admin_preview_stops_on_name_alias_before_projector(monkeypatch):
@@ -228,3 +228,123 @@ def test_admin_preview_stops_on_name_alias_before_projector(monkeypatch):
     ui.render_upcoming_preview(st, snapshot)
     projector.assert_not_called()
     st.warning.assert_called_once()
+
+
+@pytest.mark.parametrize("state", ["ERROR", "", "INVALIDO", None])
+def test_unknown_administrative_origin_and_successor_are_held(state):
+    old = card("IIBB", estado=state)
+    rows, blocked = project([old])
+    assert not rows and old["id"] in blocked
+    old = card("IIBB")
+    successor = card("IIBB", "2026-12", 2, estado=state)
+    rows, blocked = project([old, successor])
+    assert not blocked and rows[0]["estado"] == "revision_requerida"
+
+
+@pytest.mark.parametrize("alias", ["demo-cuenta", " DEMO-CUENTA ", "ＤＥＭＯ-ＣＵＥＮＴＡ"])
+def test_alias_successor_hidden_under_other_spelling_is_held(alias):
+    old = card("IIBB")
+    successor = card("IIBB", "2026-12", 2, cliente=alias, estado="Finalizada")
+    rows, blocked = project([old, successor])
+    assert not blocked and rows[0]["estado"] == "revision_requerida"
+    assert alias not in str(rows) or alias == OWNER
+
+
+@pytest.mark.parametrize("history", [
+    [card("IIBB", "2026-08", 1), card("IIBB", "2026-09", 1)],
+    [card("IIBB", "2026-08", 1), card("IIBB", "2026-08", 2, id="DEMO-REPEATED")],
+    [card("IIBB", "2026-08", 1), card("IIBB", "2026-09", 3)],
+])
+def test_history_requires_unique_and_consistent_month_occurrence_distance(history):
+    old = card("IIBB", occurrence=4)
+    rows, blocked = project([old, *history])
+    assert not blocked and rows[0]["estado"] == "revision_requerida"
+
+
+def test_sparse_consistent_history_does_not_require_archived_intermediate():
+    old = card("IIBB", occurrence=4)
+    prior = card("IIBB", "2026-08", 1, estado="Finalizada")
+    rows, blocked = project([old, prior])
+    assert not blocked and rows[0]["estado"] == "proyectada" and rows[0]["ocurrencia"] == 5
+
+
+def test_snapshot_read_only_consistent_three_minimal_selects_and_missing_table():
+    from unittest.mock import MagicMock
+    from am_hub_fiscal_upcoming_store import snapshot_upcoming
+    from am_hub_fiscal_upcoming_ui import render_upcoming_from_store
+    engine = MagicMock()
+    engine.dialect.name = "postgresql"
+    conn = engine.connect.return_value.__enter__.return_value
+    conn.execute.return_value.mappings.return_value = []
+    assert snapshot_upcoming(engine) == {"clients": [], "profiles": [], "tasks": []}
+    queries = [str(call.args[0]) for call in conn.execute.call_args_list]
+    assert queries[0] == "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+    assert queries[1].startswith("SET LOCAL statement_timeout")
+    assert len(queries) == 5 and all(q.startswith("SELECT ") for q in queries[2:])
+    assert not any("SELECT *" in q or "email_destinatarios" in q or "contenido_base64" in q for q in queries)
+    conn.commit.assert_not_called()
+    conn.execute.side_effect = RuntimeError("private table missing")
+    st = MagicMock()
+    st.session_state = {"role": "admin_general"}
+    render_upcoming_from_store(st, engine)
+    st.warning.assert_called_once()
+    assert "private table" not in str(st.warning.call_args)
+    st.selectbox.assert_not_called()
+
+
+def test_host_admin_readonly_branch_bypasses_bootstrap_and_writer(monkeypatch):
+    import ast
+    from pathlib import Path
+    from unittest.mock import MagicMock
+    import am_hub_fiscal_upcoming_ui as ui
+    import am_hub_fiscal_onboarding_ui as onboarding
+    from am_hub_onboarding_store import apply_plan
+
+    source = ast.parse(Path("app.py").read_text())
+    node = next(n for n in source.body if isinstance(n, ast.FunctionDef) and n.name == "render_onboarding_cliente")
+    preview = MagicMock()
+    writer = MagicMock(side_effect=AssertionError("unexpected onboarding"))
+    monkeypatch.setattr(ui, "render_upcoming_from_store", preview)
+    monkeypatch.setattr(onboarding, "render_fiscal_onboarding", writer)
+    st = MagicMock()
+    st.session_state = {"role": "admin_general"}
+    st.radio.return_value = "Contabilidad / gestión"
+    st.checkbox.return_value = True
+    ddl = MagicMock(side_effect=AssertionError("unexpected DDL"))
+    engine = MagicMock()
+    contact = MagicMock(side_effect=AssertionError("unexpected contact flow"))
+    ns = dict(st=st, header=MagicMock(), clientes_visibles_para_usuario=contact,
+              usar_postgres=lambda: True, get_postgres_engine=lambda: engine,
+              asegurar_tablas_fiscales=ddl)
+    exec(compile(ast.Module(body=[node], type_ignores=[]), "app.py", "exec"), ns)
+    ns["render_onboarding_cliente"]()
+    preview.assert_called_once_with(st, engine)
+    contact.assert_not_called()
+    ddl.assert_not_called()
+    writer.assert_not_called()
+    for role in ["cliente", "equipo", "lali", "jaz"]:
+        st.session_state["role"] = role
+        ns["render_onboarding_cliente"]()
+    preview.assert_called_once()
+    ddl.assert_not_called()
+    writer.assert_not_called()
+
+
+def test_ui_full_snapshot_alias_successor_is_not_hidden(monkeypatch):
+    from unittest.mock import MagicMock
+    import am_hub_fiscal_upcoming_ui as ui
+    from am_hub_fiscal_upcoming import project_upcoming as original
+    old = card("IIBB")
+    successor = card("IIBB", "2026-12", 2, cliente="demo-cuenta", estado="Finalizada")
+    snapshot = dict(clients=[dict(cliente=OWNER, estado="Activo")],
+                    profiles=[dict(cliente=OWNER, id=FICHA, cuit=CUIT)],
+                    tasks=[old, successor])
+    monkeypatch.setattr(ui, "project_upcoming", lambda *a, **kw: original(*a, **kw, _fixture=True))
+    st = MagicMock()
+    st.session_state = {"role": "admin_general"}
+    st.selectbox.return_value = OWNER
+    st.multiselect.return_value = [old["id"]]
+    ui.render_upcoming_preview(st, snapshot)
+    data = st.dataframe.call_args.args[0]
+    assert data[0]["estado"] == "revision_requerida"
+    assert "demo-cuenta" not in str(data) and successor["id"] not in str(data)
