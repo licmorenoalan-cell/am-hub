@@ -39,6 +39,9 @@ dos veces. Se concilian las cuatro columnas y cinco filas de deducciones,
 las bases, alícuotas e impuesto de cada actividad conforme a la
 truncación a un decimal constatada en el layout revisado; no se presume
 alícuota fiscal correcta, mínimo ni excepciones legales no documentadas.
+Una base positiva a tasa cero contradice el subtotal cero de exentos/tasa
+cero de este layout y requiere revisión; un renglón base e impuesto cero
+no agrega un importe exento ni altera las sumas.
 Se concilia saldo del período menos crédito anterior con saldo acumulado
 con su signo y se requiere saldo excedente cooperativa cero;
 layouts con bases exentas/no gravadas, compensaciones, otros créditos,

@@ -219,6 +219,11 @@ def arba_detail_summary(detail, *, observed_on=None):
     # are interpreted: any difference requires manual evidence.
     for _,base,rate,tax in values:
         base,rate,tax=map(money,(base,rate,tax))
+        if base>0 and rate==0:
+            # A positive base at zero rate contradicts this fully-taxable
+            # layout's zero exempt/rate-zero subtotal. A zero-base row with
+            # zero tax does not make a monetary exemption claim.
+            raise ValueError("Base positiva con alícuota cero requiere revisión de exención.")
         if (min(base,rate,tax)<0 or rate>100 or tax!=(base*rate/100).quantize(Decimal("0.1"),rounding=ROUND_DOWN)):
             raise ValueError("Base, alícuota e impuesto de actividad no concilian.")
     if sum(money(row[1]) for row in values)!=taxable or sum(money(row[3]) for row in values)!=total:

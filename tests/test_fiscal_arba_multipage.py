@@ -213,3 +213,17 @@ def test_filing_cannot_predate_period_close_or_observation_but_may_be_late():
     ack=ACK_NOV.replace("03/12/2026","30/12/2026")
     with pytest.raises(ValueError): arba(late,ack,observed_on=date(2026,12,24))
     assert arba(late,ack,observed_on=date(2026,12,31),expected_legal_due=date(2026,12,29))[2]=="Conciliado"
+
+
+def test_positive_base_at_zero_rate_holds_even_with_coherent_totals():
+    # Keep the accumulated balance and all deduction totals coherent, so
+    # the only reason to hold is the positive base at rate zero.
+    summary=SUMMARY.replace("$ 8,70", "$ 3,50").replace("$ 58,70", "$ 53,50")
+    annex=ANNEX.replace(ACT2,"234567 $ 150,00 0,00 $ 0,00").replace("$ 8,70","$ 3,50")
+    with pytest.raises(ValueError,match="Base positiva con alícuota cero"):
+        arba(summary+"\f"+annex,ACK_NOV,observed_on=date(2026,12,24))
+
+
+def test_zero_base_zero_rate_zero_tax_does_not_change_taxable_totals():
+    annex=ANNEX.replace(ACT2+"\n",ACT2+"\n345678 $ 0,00 0,00 $ 0,00\n")
+    assert arba(SUMMARY+"\f"+annex,ACK_NOV,observed_on=date(2026,12,24))[2]=="Conciliado"
