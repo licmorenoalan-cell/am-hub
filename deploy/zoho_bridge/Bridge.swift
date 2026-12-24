@@ -10,7 +10,20 @@ enum BridgeFailure: String, Error {
     case accountMismatch = "account_mismatch"
 }
 
-private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+enum DraftPreflightStage: String {
+    case keychainClient = "keychain_client"
+    case keychainRefresh = "keychain_refresh"
+    case renewal = "oauth_renewal"
+    case account = "mailbox_identity"
+    case folders = "drafts_folder"
+    case journal = "draft_claim"
+    case details = "readback_details"
+    case attachmentList = "readback_attachment_list"
+    case attachmentBytes = "readback_attachment_bytes"
+    case content = "readback_content"
+}
+
+final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
@@ -19,7 +32,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     }
 }
 
-private func loadKeychainItem(_ service: String) throws -> String {
+func loadKeychainItem(_ service: String) throws -> String {
     var keychain: SecKeychain?
     guard SecKeychainOpen(Binding.keychain, &keychain) == errSecSuccess,
           let keychain else { throw BridgeFailure.keychainUnavailable }
@@ -57,16 +70,22 @@ func checkRenewal(
 
 func renewableAccess(
     load: (String) throws -> String,
+    stage: (DraftPreflightStage) -> Void = { _ in },
     request: (URLRequest) async throws -> (Data, Int)
 ) async throws -> String {
     var renewal = URLRequest(url: URL(string: "https://accounts.zoho.com/oauth/v2/token")!)
     renewal.httpMethod = "POST"
     renewal.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-    renewal.httpBody = try form([
+    stage(.keychainClient)
+    let clientSecret = try load(Binding.clientSecretService)
+    stage(.keychainRefresh)
+    let refreshToken = try load(Binding.refreshService)
+    renewal.httpBody = form([
         ("grant_type", "refresh_token"), ("client_id", Binding.clientID),
-        ("client_secret", load(Binding.clientSecretService)),
-        ("refresh_token", load(Binding.refreshService))
+        ("client_secret", clientSecret),
+        ("refresh_token", refreshToken)
     ])
+    stage(.renewal)
     let (tokenBody, tokenStatus) = try await request(renewal)
     guard tokenStatus == 200, tokenBody.count <= 64_000,
           let tokenDoc = (try? JSONSerialization.jsonObject(with: tokenBody)) as? [String: Any],
@@ -83,6 +102,7 @@ func renewableAccess(
 
     var lookup = URLRequest(url: URL(string: "https://mail.zoho.com/api/accounts")!)
     lookup.setValue("Zoho-oauthtoken " + token, forHTTPHeaderField: "Authorization")
+    stage(.account)
     let (accountBody, accountStatus) = try await request(lookup)
     guard accountStatus == 200, accountBody.count <= 256_000,
           let doc = (try? JSONSerialization.jsonObject(with: accountBody)) as? [String: Any],
@@ -100,7 +120,7 @@ func renewableAccess(
     return token
 }
 
-#if !FIXTURE
+#if !FIXTURE && !READBACK_ONLY
 @main enum Bridge {
     static func main() async {
         let operation = CommandLine.arguments.dropFirst()
@@ -147,7 +167,9 @@ func renewableAccess(
                 let job = try DraftJob.reviewedPayload(JSONSerialization.data(withJSONObject:payload),now:now)
                 guard job.recipient == Binding.address else { throw DraftFailure.approval }
                 let journal = try DraftJournal(path:Binding.journal)
-                let id = try await processDraft(job,journal:journal,load:loadKeychainItem,request:transport)
+                let id = try await processDraft(job,journal:journal,load:loadKeychainItem,stage: { stage in
+                    FileHandle.standardError.write(Data(("draft_stage:" + stage.rawValue + "\n").utf8))
+                },request:transport)
                 print("draft_verified " + id)
                 #elseif DRAFT_CANDIDATE
                 guard Binding.writerEnabled else { throw DraftFailure.disabled }

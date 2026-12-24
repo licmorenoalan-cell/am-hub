@@ -12,6 +12,7 @@ from am_hub_fiscal_orchestration_fixture import FixtureDocuments, Record, run_fi
 from am_hub_fiscal_pilot import Candidate, Obligation, Proof
 from am_hub_zoho_drafts import ZohoDraftError
 from am_hub_fiscal_route_acceptance import CONTRACTS
+from am_hub_fiscal_worker import SuspendedInput
 from am_hub_payment_notice import body_html
 
 
@@ -72,6 +73,127 @@ def test_vep_without_receipt_and_missing_ccma_vep_do_not_create_draft(evidence):
     assert run_fixture(queue,source,iva,mailbox,clock,clock)["estado"]=="Presentación no acreditada"
     assert run_fixture(queue,source,mono,mailbox,clock,clock)["estado"]=="VEP no verificado"
     assert not mailbox.drafts
+
+
+@pytest.mark.parametrize("variant", [
+    "solo_archivado", "en_transito", "expirado", "expira_hoy", "estado_viejo",
+    "otro_titular", "otro_periodo", "otro_impuesto", "otro_importe", "otra_red",
+    "sin_pdf", "pago_externo_sin_imputar",
+])
+def test_iva_payable_evidence_never_drafts_when_a_payment_gate_is_unverified(evidence, variant):
+    queue, clock, iva, _, records = evidence
+    record = records[iva]
+    voucher, day = record.voucher, clock.date()
+    changes = {
+        "solo_archivado": dict(status="recorded"),
+        "en_transito": dict(status="nuevo"),
+        "expirado": dict(expires=day-timedelta(days=1)),
+        "expira_hoy": dict(expires=day),
+        "estado_viejo": dict(checked=day-timedelta(days=1)),
+        "otro_titular": dict(key=replace(iva,holder="DEMO-OTRO")),
+        "otro_periodo": dict(key=replace(iva,period="2026-10")),
+        "otro_impuesto": dict(key=replace(iva,tax="GANANCIAS")),
+        "otro_importe": dict(amount=Decimal("21")),
+        "otra_red": dict(network="Banelco"),
+    }
+    if variant in changes:
+        record = replace(record,voucher=replace(voucher,**changes[variant]))
+    elif variant == "sin_pdf":
+        record = replace(record,documents={k:v for k,v in record.documents.items() if k != "vep"})
+    else:
+        record = replace(record,payment=Proof(iva,"payment","DEMO-EXTERNO",Decimal("20"),day,status="recorded"))
+    source = FixtureDocuments({iva:record})
+    box = FixtureMailbox()
+    restarted = Queue(queue.root)
+    if variant in ("otro_titular", "otro_periodo", "otro_impuesto"):
+        for current in (queue, restarted):
+            with pytest.raises(SuspendedInput, match="evidencia inequívoca"):
+                run_fixture(current,source,iva,box,clock,clock)
+    else:
+        result = run_fixture(queue,source,iva,box,clock,clock)
+        assert result["pago"] == "No verificado"
+        assert run_fixture(restarted,source,iva,box,clock,clock) == result
+    assert not box.drafts
+    with sqlite3.connect(queue.path) as db:
+        assert db.execute("SELECT count(*) FROM fixture_checkpoint WHERE step='borrador'").fetchone() == (0,)
+
+
+def test_iva_payable_valid_voucher_drafts_once_with_exact_attachments_after_restart(evidence):
+    from hashlib import sha256
+    queue, clock, iva, _, records = evidence
+    record = records[iva]
+    source = FixtureDocuments({iva:record})
+    box = FixtureMailbox()
+    expected = {"estado":"Borrador verificado · no enviado","pago":"No verificado"}
+    assert run_fixture(queue,source,iva,box,clock,clock) == expected
+    assert run_fixture(Queue(queue.root),source,iva,box,clock,clock) == expected
+    assert len(box.drafts) == 1
+    fields, attachments = next(iter(box.drafts.values()))
+    assert fields["email"] == "fixture@example.com"
+    assert "90000001" in body_html(fields)
+    assert {sha256(data).hexdigest() for _,data in attachments} == {
+        sha256(data).hexdigest() for data in record.documents.values()}
+
+
+def test_ccma_qr_recovery_stays_with_exact_voucher_and_drafts_once(evidence):
+    from hashlib import sha256
+    queue, clock, _, mono, records = evidence
+    record = records[mono]
+    record = replace(record,candidate=replace(record.candidate,medium="QR",network="ARCA"),
+                     voucher=replace(record.voucher,medium="QR",network="ARCA"))
+    box = FixtureMailbox()
+    run = lambda q,r: run_fixture(q,FixtureDocuments({mono:r}),mono,box,clock,clock)
+    assert run(queue,record)["estado"] == "Recuperar QR del mismo VEP"
+    assert not box.drafts
+    qr = b"\x89PNG\r\n\x1a\nDEMO QR de prueba"
+    good = replace(record,documents=dict(record.documents,qr=qr),reviewed_qr=sha256(qr).hexdigest())
+    with pytest.raises(ValueError,match="evidencia cambió"):
+        run(Queue(queue.root),replace(good,documents=dict(good.documents,vep=b"%PDF-DEMO VEP distinto")))
+    with pytest.raises(ValueError,match="evidencia cambió"):
+        run(Queue(queue.root),replace(good,voucher=replace(good.voucher,ref="90000003")))
+    with pytest.raises(ValueError,match="QR fuera"):
+        run(Queue(queue.root),replace(good,documents=dict(good.documents,qr=qr+b" ajeno")))
+    assert not box.drafts
+    assert run(Queue(queue.root),good)["estado"] == "Borrador verificado · no enviado"
+    assert run(Queue(queue.root),good)["estado"] == "Borrador verificado · no enviado"
+    assert len(box.drafts) == 1
+    _, files = next(iter(box.drafts.values()))
+    assert [(name,data) for name,data in files if name.endswith(".png")] == [
+        ("QR Monotributo 2026-12.png",qr)]
+    replacement = qr + b" otra revision"
+    with pytest.raises(ValueError,match="evidencia cambió"):
+        run(Queue(queue.root),replace(good,documents=dict(good.documents,qr=replacement),
+                                     reviewed_qr=sha256(replacement).hexdigest()))
+    assert len(box.drafts) == 1
+
+
+def test_ccma_qr_timeout_after_save_reconciles_without_second_post(evidence, monkeypatch):
+    from hashlib import sha256
+    queue, clock, _, mono, records = evidence
+    base = records[mono]
+    qr = b"\x89PNG\r\n\x1a\nDEMO exact QR"
+    record = replace(base, candidate=replace(base.candidate, medium="QR", network="ARCA"),
+                     voucher=replace(base.voucher, medium="QR", network="ARCA"),
+                     documents=dict(base.documents, qr=qr), reviewed_qr=sha256(qr).hexdigest())
+    source = FixtureDocuments({mono:record})
+    box = FixtureMailbox()
+    save = box.create_draft
+    attempts = []
+
+    def lost_response(fields, attachments):
+        attempts.append(True)
+        save(fields, attachments)
+        raise ZohoDraftError("Resultado incierto de fixture.")
+
+    monkeypatch.setattr(box, "create_draft", lost_response)
+    assert run_fixture(queue,source,mono,box,clock,clock)["estado"].startswith("Revisión humana")
+    assert run_fixture(Queue(queue.root),source,mono,box,clock,clock)["estado"].startswith("Revisión humana")
+    with pytest.raises(KeyError):
+        run_fixture(Queue(queue.root),source,replace(mono,holder="DEMO-OTRO"),box,clock,clock)
+    result = run_fixture(Queue(queue.root),source,mono,box,clock,clock,existing_id="1")
+    assert result == {"estado":"Borrador verificado · no enviado","pago":"No verificado"}
+    assert len(attempts) == len(box.drafts) == 1
+    assert any(name.endswith(".png") and data == qr for name,data in box.drafts["1"][1])
 
 
 @pytest.mark.parametrize("scenario", ["A pagar","Sin saldo","Saldo a favor","Pago","Falta evidencia"])

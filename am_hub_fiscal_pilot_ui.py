@@ -51,6 +51,7 @@ def _manual_ccma_export(st):
 def render(st):
     if st.session_state.get("role") != "admin_general":
         st.session_state.pop("ccma_manual_export", None)
+        st.session_state.pop("fiscal_batch_fixture_review", None)
         st.error("Piloto reservado a administración general.")
         return
     st.subheader(LABEL)
@@ -66,6 +67,13 @@ def render(st):
             st.warning("Este bloque usa documentación real únicamente si configuraste un expediente autorizado local.")
             render_local_case(st)
             return
+    if os.getenv("AMHUB_FISCAL_BATCH_PREVIEW") == "1":
+        if st.checkbox("Revisar lote de avisos por cliente (prueba)"):
+            from am_hub_fiscal_batch_ui import render as render_batch
+
+            render_batch(st)
+            return
+    st.session_state.pop("fiscal_batch_fixture_review", None)
     if os.getenv("AMHUB_FISCAL_CASE_PREVIEW") == "1":
         from am_hub_fiscal_case_view import preview
 
@@ -167,6 +175,25 @@ def render(st):
         st.json(result)
         return
     if st.checkbox("Comparar cobertura fiscal por obligación"):
+        if os.getenv("AMHUB_FISCAL_IIBB_CHAIN_PREVIEW") == "1" and st.checkbox("Ensayar circuito IIBB completo"):
+            from am_hub_fiscal_iibb_chain_fixture import rehearsal
+            from am_hub_payment_notice import body_html
+            from am_hub_fiscal_worker import SuspendedInput
+
+            st.caption("Solo prueba: insumo, acuse y borrador son evidencias separadas. No se consulta el portal.")
+            regime = st.selectbox("Régimen de prueba", ["Convenio Multilateral","ARBA local","AGIP e-SICOL"])
+            scenarios = (["Ticket sin secuencia", "Transacción distinta", "Sin ticket"] if regime == "AGIP e-SICOL"
+                         else ["Saldo a favor", "A pagar", "Sin acuse"])
+            scenario = st.selectbox("Caso de revisión de IIBB", scenarios)
+            try:
+                report, notice = rehearsal(regime,scenario)
+            except (ValueError, ArithmeticError, SuspendedInput):
+                st.warning("No concilian los controles del ensayo; no se preparó un aviso.")
+            else:
+                if notice:
+                    st.markdown(body_html(notice),unsafe_allow_html=True)
+                st.json(report)
+            return
         if os.getenv("AMHUB_FISCAL_ROUTE_READINESS_PREVIEW") != "1":
             from am_hub_fiscal_route_acceptance import preview
             from am_hub_fiscal_route_delivery import SCENARIOS, preview_delivery

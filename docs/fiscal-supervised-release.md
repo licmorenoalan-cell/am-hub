@@ -91,8 +91,16 @@ privado. No se admite una ruta ingresada por navegador.
 
 Como administración general: **Liquidaciones → Piloto fiscal · simulación →
 Revisar expediente archivado en esta Mac**. Si el par y los totales coinciden,
-guardar `revision-iva.json` en el expediente privado. Registra huellas, corte,
-resultado y próximos pasos; no contiene PDF, CUIT, importes ni transacción.
+descargar `expediente-iva-revision.zip` en el expediente privado. Contiene
+los dos PDF exactos cotejados y `revision-iva.json`, con huellas, corte,
+resultado y próximos pasos. El JSON no contiene CUIT, importes ni transacción;
+los PDF sí contienen datos: mantener el ZIP privado.
+Si la declaración informa saldo a favor se incluye una vista HTML interna,
+sin destinatario ni archivo de correo listo para enviar. Para saldo a pagar
+no se prepara vista de aviso sin evidencia separada de VEP y pago. Si se
+constató un aviso previo no se propone otro. Preparar el ZIP dos veces con
+la misma revisión produce los mismos bytes y no crea un borrador ni una
+entrada de despacho; no verifica por sí solo los avisos que existan en Zoho.
 Esto no autoriza un trámite, VEP, pago o borrador. El alcance viene de la
 proyección aprobada de la tarjeta; no consulta AM Hub en vivo.
 
@@ -132,7 +140,57 @@ exportar el alcance del IVA noviembre ya presentado y cotejar los PDF en
 la Mac, con las banderas de operación fiscal apagadas. No necesita
 migración ni una credencial de base nueva.
 
+Si el host solo permite declarar variables raíz mediante el editor de
+Secrets, no abrirlo desde una sesión asistida: podría exponer credenciales
+ajenas al piloto. El operador del host conserva todas las entradas
+existentes y agrega únicamente las variables no sensibles de este alcance.
+El exportador está inactivo si `AMHUB_FISCAL_ONE_CARD_EXPORT` está ausente
+o no vale `1`. Primero: valor `1`, cuenta y período exactos, sin PIN; solo
+permite resolver la huella y no lee ficha. Segundo: fijar solo esa huella.
+Quitar las variables o devolver el interruptor a `0` revierte la vista.
+El release actual no ofrece una alternativa de sesión para esa resolución
+sin configurar esos parámetros. Mantener apagada la ejecución fiscal.
+
+Para la prueba autorizada, sin cambiar ninguna otra entrada del host:
+
+1. Agregar `AMHUB_FISCAL_ONE_CARD_EXPORT="1"`,
+   `AMHUB_FISCAL_ONE_CARD_CLIENT="<cuenta autorizada>"` (rótulo exacto visible)
+   y `AMHUB_FISCAL_ONE_CARD_PERIOD="<AAAA-MM>"`. No establecer el PIN aún.
+2. En la tarjeta IVA, obtener la huella única. Si el sistema no la resuelve,
+   detenerse: no elegir otro registro ni cambiar la fecha de la tarjeta.
+3. Agregar solo `AMHUB_FISCAL_ONE_CARD_PIN` con esa huella, descargar el
+   alcance privado y cotejar el expediente en la Mac. Deshabilitar la vista
+   (`AMHUB_FISCAL_ONE_CARD_EXPORT="0"`) y retirar los valores del piloto.
+
 ### AGIP, CCMA and anticipos: supervised correlation
+
+### Control fresco antes del despacho (ensayo aislado)
+
+La cola verifica de nuevo ID, revisión de tarjeta y obligación en el mismo
+bloqueo SQLite con el que reclama el trabajo. La aprobación debe ligar esa
+tarjeta y revisión al contenido exacto y revisión de agenda, estar vigente
+y no revocada. Una tarjeta cerrada, datos ausentes o un cambio impiden
+reclamar el trabajo. Un reclamo previo no habilita una nueva escritura.
+Esta ruta acepta únicamente datos y buzón ficticios. Las tablas de estado
+vigente las crea el ensayo, no la aplicación ni una migración de producción.
+
+El registro transaccional de aprobación PostgreSQL del worker ya valida su
+propia revisión y agenda, pero no consulta la tarjeta AM Hub. Para llevar
+este control a operación real hace falta una vía autorizada y mínima que
+pueda consultar esa tarjeta y su aprobación y reclamar en una sola
+transacción del servidor. No usar el archivo exportado como fuente vigente.
+
+En PostgreSQL aislado, `current_card_fixture.sql` agrega esa comprobación
+al registro de prueba existente. `execute(..., fixture_registry=True,
+current_card=(id,revision))` valida filas demo de tarjeta/aprobación,
+bloquea ambas antes de tomar la obligación y reclama en la misma transacción
+que anota el intento en el diario. Una revocación que gana el bloqueo se
+observa antes del claim. Si el claim gana y se confirma, una revocación
+posterior no puede deshacer un efecto externo ya iniciado. Un segundo
+ejecutor no emite otro POST ni consulta el borrador tras fallar el control.
+Repro local: `python -m tests.review_pg_current_card_fixture /ruta/al/socket`,
+solo PostgreSQL desechable por socket privado modo 0700, puerto 55441,
+rol sintético `fixture_owner`, sin TCP. No aplicar este SQL a producción.
 
 - AGIP: the [historical official model](https://www.agip.gob.ar/filemanager/source/Grandes%20contribuyentes/Instructivo%20e-SICOL.pdf#page=30)
   gives F.5220, IIBB 5100, CUIT, month and transaction. Match only

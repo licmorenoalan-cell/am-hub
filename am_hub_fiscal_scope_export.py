@@ -20,10 +20,14 @@ def enabled(role, username):
 
 
 def _matches_window(row):
+    return matches_scope(row, os.getenv("AMHUB_FISCAL_ONE_CARD_CLIENT"), os.getenv("AMHUB_FISCAL_ONE_CARD_PERIOD"))
+
+
+def matches_scope(row, client, period):
     meta = metadata(row)
     return (bool(row.get("id") and row.get("cliente"))
-            and row["cliente"] == os.getenv("AMHUB_FISCAL_ONE_CARD_CLIENT")
-            and bool(meta.get("periodo")) and meta["periodo"] == os.getenv("AMHUB_FISCAL_ONE_CARD_PERIOD")
+            and row["cliente"] == client
+            and bool(meta.get("periodo")) and meta["periodo"] == period
             and (meta.get("impuesto"),meta.get("obligacion"),meta.get("jurisdiccion"))
             == ("IVA","MENSUAL","NACIONAL"))
 
@@ -39,7 +43,11 @@ def available(role, username, row):
 
 
 def unique_card(cards, client, expected):
-    matches = [r for r in cards if _matches_window(r) and r["cliente"] == client]
+    return unique_in_scope(cards, client, os.getenv("AMHUB_FISCAL_ONE_CARD_PERIOD"), expected)
+
+
+def unique_in_scope(cards, client, period, expected):
+    matches = [r for r in cards if matches_scope(r, client, period)]
     if len(matches) != 1 or matches[0]["id"] != expected:
         raise ValueError("La tarjeta IVA no es única o cambió.")
     return matches[0]
@@ -55,6 +63,15 @@ def project(*, role, username, allowed, client, card, reference, sequence, clien
     if (clients[0].get("cliente") != client or profiles[0].get("cliente") != client
             or pin_for(item) != os.getenv("AMHUB_FISCAL_ONE_CARD_PIN")):
         raise ValueError("La tarjeta o ficha no coincide con la selección.")
+    return build_projection(client, item, reference, sequence, clients, profiles, calendar=calendar, fixture=fixture)
+
+
+def build_projection(client, item, reference, sequence, clients, profiles, *, calendar=None, fixture=False):
+    if (len(clients) != 1 or len(profiles) != 1
+            or any(rows[0].get("cliente") != client for rows in (clients, profiles))
+            or item["cliente"] != client):
+        raise ValueError("La tarjeta o ficha no coincide con la selección.")
+    card = item["id"]
     account = {k: clients[0][k] for k in CLIENT_FIELDS}
     profile = {k: profiles[0][k] for k in PROFILE_FIELDS}
     selected = {k: item[k] for k in CARD_FIELDS}

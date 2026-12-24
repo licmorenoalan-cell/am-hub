@@ -195,12 +195,13 @@ final class DraftJournal {
 
 func processDraft(_ job: DraftJob, journal: DraftJournal, load: (String) throws -> String,
                   now: () -> Date = Date.init,
+                  stage: (DraftPreflightStage) -> Void = { _ in },
                   request: (URLRequest) async throws -> (Data, Int)) async throws -> String {
     func requireCurrentApproval() throws {
         guard Double(job.expiresAt) > now().timeIntervalSince1970 else { throw DraftFailure.approval }
     }
     try requireCurrentApproval()
-    let token = try await renewableAccess(load: load, request: request)
+    let token = try await renewableAccess(load: load, stage: stage, request: request)
     let base = "https://mail.zoho.com/api/accounts/" + Binding.accountID
     func call(_ path: String, body: Data? = nil, mime: String = "application/json",
               limit: Int = 512_000) async throws -> Data {
@@ -226,12 +227,14 @@ func processDraft(_ job: DraftJob, journal: DraftJournal, load: (String) throws 
         guard matches(id, #"\A[0-9]{1,24}\z"#) else { throw DraftFailure.verify }
         return id
     }
+    stage(.folders)
     let folders = try await unpack(call("/folders")) as? [[String:Any]] ?? []
     let drafts = folders.filter { $0["folderType"] as? String == "Drafts" }
     guard drafts.count == 1 else { throw DraftFailure.verify }
     let folder = try number(drafts[0]["folderId"])
     let message: String
     try requireCurrentApproval()
+    stage(.journal)
     if let existing = try journal.claim(job) {
         message = existing
     } else {
@@ -267,6 +270,7 @@ func processDraft(_ job: DraftJob, journal: DraftJournal, load: (String) throws 
         }
     }
     let path = "/folders/" + folder + "/messages/" + (try number(message))
+    stage(.details)
     let details = try await unpack(call(path + "/details")) as? [String:Any] ?? [:]
     func address(_ value: Any?, matches expected: String) -> Bool {
         guard let value = value as? String else { return false }
@@ -282,6 +286,7 @@ func processDraft(_ job: DraftJob, journal: DraftJournal, load: (String) throws 
               details[key] == nil || ["","not provided"].contains((details[key] as? String ?? "?").lowercased())
           })
     else { throw DraftFailure.verify }
+    stage(.attachmentList)
     let info = try await unpack(call(path + "/attachmentinfo")) as? [String:Any] ?? [:]
     let attachments = info["attachments"] as? [[String:Any]] ?? []
     guard attachments.count == job.pdfs.count else { throw DraftFailure.verify }
@@ -290,11 +295,14 @@ func processDraft(_ job: DraftJob, journal: DraftJournal, load: (String) throws 
     for pdf in job.pdfs {
         let match = attachments.first { $0["attachmentName"] as? String == pdf.name }
         let ident = try number(match?["attachmentId"])
+        stage(.attachmentBytes)
         let got = try await call(path + "/attachments/" + ident,limit:pdf.bytes.count)
         guard got.count == pdf.bytes.count, digest(got) == pdf.sha256 else { throw DraftFailure.verify }
     }
-    // Exact check deliberately rejects provider HTML rewriting rather than weakening the seal.
+    // The same strict comparison used by the independent readback-only tool.
+    stage(.content)
     let content = try await unpack(call(path + "/content")) as? [String:Any]
-    guard content?["content"] as? String == job.html else { throw DraftFailure.verify }
+    guard let observed = content?["content"] as? String,
+          matchesReadbackHTML(observed,job.html) else { throw DraftFailure.verify }
     return message
 }

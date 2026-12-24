@@ -152,10 +152,44 @@ timer y conexión al inventario siguen apagados. No se renovó Zoho en
 esta prueba.
 
 ```sh
-swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,DraftApproval,FixtureApprovalBackend,FixtureBinding,FixtureCheck}.swift -lsqlite3 -o "$directorio_de_prueba/fixture"
+swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,DraftApproval,FixtureApprovalBackend,FixtureBinding,FixtureCheck,ReadbackOnly}.swift -lsqlite3 -o "$directorio_de_prueba/fixture"
 "$directorio_de_prueba/fixture"
 ```
 
 Referencias: [ACL del Llavero](https://developer.apple.com/documentation/security/access-control-lists),
 [modelos de Llavero en macOS](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
 y [renovación OAuth oficial de Zoho](https://www.zoho.com/developer/oauth/web-server-apps/refresh-access-token.html).
+### Diagnóstico de lectura del cuerpo
+
+`readback_unverified_html` indica que la lectura llegó a comparar
+`data.content`; las comprobaciones anteriores de carpeta, metadatos y SHA
+del PDF pasaron. No distingue por sí solo un campo faltante, contenido
+distinto o una diferencia de representación.
+
+El [ejemplo oficial de Get Email Content](https://www.zoho.com/mail/help/api/get-email-content.html)
+muestra el cuerpo dentro de `data.content` e incluye un prefijo de metadatos y
+contenedores HTML. No documenta una regla completa de sanitización ni
+garantiza que devuelva los mismos bytes enviados. No se inspeccionó la
+respuesta real de este borrador después del único intento autorizado.
+
+El código nuevo conserva la coincidencia exacta y, en segundo lugar,
+compara el cuerpo completo en un subconjunto estricto. Solo tolera
+contenedores externos balanceados, spans tipográficos de alcance acotado y
+representaciones equivalentes de entidades. Conserva texto, separaciones,
+estructura de tabla y valores exactos de los enlaces. No elimina saltos,
+firmas, párrafos ni contenido adicional para forzar una coincidencia.
+Si el HTML no entra en el subconjunto, queda sin verificar.
+
+Ensayo local sin acceso al Llavero ni red:
+
+```sh
+test_dir=$(mktemp -d)
+swiftc -D FIXTURE deploy/zoho_bridge/{Bridge,Draft,FixtureBinding,ReadbackOnly,ReadbackFixture}.swift -lsqlite3 -o "$test_dir/readback-fixture"
+"$test_dir/readback-fixture"
+```
+
+El ejecutable instalado no cambia. Para probar esta revisión con el borrador
+existente habría que compilar y verificar un candidato nuevo, identificar
+firma y huella, y autorizar una sola lectura supervisada del mismo ID con
+el acceso puntual a las mismas dos entradas OAuth. No registrar cuerpo,
+adjuntos ni respuestas crudas. No mover el diario a verificado si falla.

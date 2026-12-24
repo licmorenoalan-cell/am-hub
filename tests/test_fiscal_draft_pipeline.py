@@ -1,10 +1,14 @@
 from dataclasses import replace
 from datetime import date
 from hashlib import sha256
+from html import escape
+import sqlite3
+from contextlib import contextmanager
 
 import pytest
 
-from am_hub_fiscal_draft_pipeline import Scope, Evidence, notice_from_evidence, run
+from am_hub_fiscal_draft_pipeline import (Scope, Evidence, FixtureDraftReadback, _prepare,
+                                          notice_from_evidence, reconcile_fixture_readback, run)
 from am_hub_payment_notice import body, body_html, calendar_attachments, calendar_outputs, notice_subject
 from am_hub_zoho_drafts import ZohoConfig, ZohoDraftClient, ZohoDraftError
 from test_zoho_drafts import Response, Session
@@ -106,6 +110,43 @@ def test_create_then_verify_and_retry_without_second_draft_post(setup):
         assert run(*args,ZohoDraftClient(config,s),day,allow_submit=True,absence_reviewed=True).startswith("Borrador verificado")
     posts=[kw["json"] for (method,url),kw in s.calls if method=="POST" and url.endswith("/messages")]
     assert len(posts)==1 and posts[0]["mode"]=="draft" and len(posts[0]["attachments"])==2
+
+
+def test_reconcile_independent_reader_after_process_cut_without_second_post(setup, monkeypatch):
+    args, config, day, create, _ = setup
+    path, scope, proof, fields, docs = args
+    at = datetime.combine(day, datetime.min.time(), ART)
+    queue = Queue(path.parent)
+    queue.stage(scope, proof, fields, docs, at)
+    pin = queue._binding(scope, proof, fields)
+    attempted = Session(create)
+    writer = ZohoDraftClient(config, attempted)
+
+    def cut(*_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(writer, "verify_draft", cut)
+    with pytest.raises(KeyboardInterrupt):
+        queue.tick(scope, proof, fields, writer, at, approved=pin, absence_reviewed=True)
+    assert sum(m == "POST" and u.endswith("/messages") for (m, u), _ in attempted.calls) == 1
+
+    key, version, _, _ = _prepare(scope, proof, fields, docs, day)
+    result = FixtureDraftReadback(key, version, "456", "readback_verified")
+    for changes in ({"message_id": "789"}, {"version": "old"}, {"obligation": "other"},
+                    {"outcome": "readback_failed"}):
+        assert not reconcile_fixture_readback(*args, day, replace(result, **changes))
+    assert not reconcile_fixture_readback(*args, day, "readback_verified")
+    assert reconcile_fixture_readback(*args, day, result)
+    assert reconcile_fixture_readback(*args, day, result)
+
+    blocked_network = Session([])
+    resumed = Queue(path.parent)
+    assert resumed.tick(scope, proof, fields, ZohoDraftClient(config, blocked_network), at,
+                        approved=pin, absence_reviewed=True) == "Borrador verificado · no enviado"
+    assert not blocked_network.calls
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM iva_draft").fetchall() == [
+            (key, version, "456", "readback_verified")]
 
 
 def test_timeout_requires_exact_reference_and_never_reposts(setup):
@@ -232,6 +273,123 @@ def test_zoho_readback_checks_calendar_href_not_just_link_label():
         client=ZohoDraftClient(config,Session(replies+[Response({"data":{"content":bad}})]))
         with pytest.raises(ZohoDraftError,match="enlaces de calendario"):
             client.verify_draft("456",fields,[pdf])
+
+
+def test_combined_notice_readback_and_durable_restart(tmp_path):
+    from am_hub_fiscal_portable_journal import execute
+
+    # Only the unprivileged claim/readback SQL branch. Real SQLite transactions
+    # with new connections on restart; no PostgreSQL roles or external network.
+    class Cursor:
+        def __init__(self, cursor):
+            self.cursor = cursor
+
+        def execute(self, sql, params):
+            self.cursor.execute(sql.replace("%s", "?"), params)
+
+        def __getattr__(self, name):
+            return getattr(self.cursor, name)
+
+    class Connection:
+        def __init__(self, db):
+            self.db = db
+
+        @contextmanager
+        def cursor(self):
+            yield Cursor(self.db.cursor())
+
+    @contextmanager
+    def connect():
+        db = sqlite3.connect(tmp_path / "claim.sqlite")
+        try:
+            with db:
+                yield Connection(db)
+        finally:
+            db.close()
+
+    with connect() as db:
+        db.db.execute("CREATE TABLE draft_claim (obligation TEXT PRIMARY KEY, revision TEXT NOT NULL,"
+                      "state TEXT NOT NULL, message_id TEXT)")
+
+    common = dict(periodo="2026-11", resultado="A pagar", monto="130,45",
+                  marca_calendario="20261215T030000Z")
+    items = [dict(common, impuesto="IVA", vencimiento="18/12/2026", numero_vep="3333"),
+             dict(common, impuesto="IIBB", vencimiento="21/12/2026", numero_vep="4444"),
+             dict(common, impuesto="Ganancias", resultado="Sin saldo", monto="0",
+                  vencimiento="", numero_vep="")]
+    fields = dict(cliente="Cliente ficticio", email="fixture@example.com", formato_aviso="tabla_vep", avisos=items)
+    pdfs = [("iva.pdf", b"%PDF-demo-IVA"), ("iibb.pdf", b"%PDF-demo-IIB"), ("ganancias.pdf", b"%PDF-demo-GAN")]
+    config = ZohoConfig("fixture", "fixture", "fixture", "123", "sender@example.com")
+    message_id = "9876543210123456789"
+    html = body_html(fields)
+    urls = [escape(calendar_outputs(dict(row, cliente=fields["cliente"], email=fields["email"]))[0],
+                   quote=True) for row in items[:2]]
+    rows = html.split("<tbody>")[1].split("</tbody>")[0].split("</tr>")
+    for row, label, due, url, stamp in zip(rows[:2], ("IVA","Ingresos brutos"),
+            ("18/12/2026","21/12/2026"), urls, ("20261218","20261221")):
+        assert f"<td>{label}</td>" in row and f"<td>{due}</td>" in row
+        assert f'href="{url}"' in row and stamp in url
+    assert "Sin saldo" in rows[2] and "href=" not in rows[2]
+    assert all(f'scope="col">{label}<' in html
+               for label in ("Impuesto", "Importe", "N.º de VEP", "Vencimiento", "Calendario"))
+    ical = calendar_attachments(fields)
+    assert len(ical) == 2
+    files = pdfs + ical
+
+    create = Session([
+        Response({"access_token": "fixture"}),
+        Response({"data": [dict(name="Contable", content="Depto. Contable")]}),
+        *[Response({"data": dict(attachmentName=name, attachmentPath="fixture", storeName="fixture")})
+          for name, _ in files],
+        Response({"data": {"messageId": message_id}}),
+    ])
+    writer = ZohoDraftClient(config, create)
+
+    def cut(identifier):
+        assert identifier == message_id
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        execute(connect, "fixture-combinado", "revision-1",
+                lambda: writer.create_draft(fields, pdfs)["message_id"], cut)
+    posts = [kw["json"] for (method, url), kw in create.calls if method == "POST" and url.endswith("/messages")]
+    assert len(posts) == 1 and posts[0]["mode"] == "draft"
+    assert posts[0]["toAddress"] == fields["email"] and posts[0]["content"] == html + "<br>Depto. Contable"
+
+    def readback(*, recipient=fields["email"], content=html, attachments=files):
+        return Session([
+            Response({"access_token": "fixture"}),
+            Response({"data": [dict(folderType="Drafts", folderId="33")]}),
+            Response({"data": dict(folderId="33", messageId=message_id, subject=notice_subject(fields),
+                                   toAddress=recipient, fromAddress=config.from_address)}),
+            Response({"data": {"attachments": [dict(attachmentName=name, attachmentId=str(i))
+                                               for i, (name, _) in enumerate(files, 1)]}}),
+            *[Download(payload) for _, payload in attachments],
+            Response({"data": {"content": content + "<br>Depto. Contable"}}),
+        ])
+
+    def no_post():
+        pytest.fail("El reinicio no debe volver a guardar el borrador")
+
+    swapped = html.replace(urls[0], "temporary").replace(urls[1], urls[0]).replace("temporary", urls[1])
+    for kwargs, error in [
+        (dict(recipient="other@example.com"), "destinatarios"),
+        (dict(content=swapped), "enlaces de calendario"),
+        (dict(content=html.replace("130,45", "130,46", 1)), "contenido del borrador"),
+        (dict(attachments=[(pdfs[0][0], b"%PDF-demo-XYZ"), *files[1:]]), "contenido descargado"),
+    ]:
+        reader = ZohoDraftClient(config, readback(**kwargs))
+        with pytest.raises(ZohoDraftError, match=error):
+            execute(connect, "fixture-combinado", "revision-1", no_post,
+                    lambda identifier: reader.verify_draft(identifier, fields, pdfs))
+    session = readback()
+    reader = ZohoDraftClient(config, session)
+    assert execute(connect, "fixture-combinado", "revision-1", no_post,
+                   lambda identifier: reader.verify_draft(identifier, fields, pdfs)) == "draft_verified"
+    assert all(method == "GET" or url.endswith("/oauth/v2/token") for (method, url), _ in session.calls)
+    assert any(f"/messages/{message_id}/details" in url for (_, url), _ in session.calls)
+    with connect() as db:
+        assert db.db.execute("SELECT state,message_id FROM draft_claim").fetchall() == [("created", message_id)]
 
 
 def test_payable_queue_to_zoho_http_contract_and_restart(setup):

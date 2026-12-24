@@ -8,6 +8,7 @@ if _demo_st.query_params.get("demo") == "interactive" or _demo_st.session_state.
 
 from am_hub_core import AREAS_PLAN, normalizar_area_plan, opciones_area_plan
 from am_hub_idle_session import EXPIRED as IDLE_EXPIRED, LAST as IDLE_LAST, render as enforce_idle_session
+import am_hub_fiscal_operator_scope as fiscal_operator_scope
 from pathlib import Path
 import os
 import time
@@ -2929,6 +2930,7 @@ def _validar_token_sesion(token: str, users=None, ahora=None):
 
 
 def _establecer_usuario_en_sesion(username, user):
+    fiscal_operator_scope.end_login(st.session_state)
     st.session_state["logged_in"] = True
     st.session_state["auth"] = True
     st.session_state["username"] = str(username).strip()
@@ -2937,6 +2939,17 @@ def _establecer_usuario_en_sesion(username, user):
     st.session_state["cliente"] = str(user.get("cliente", "")).strip()
     st.session_state["language"] = normalize_language(user.get("idioma", "es"))
     st.session_state.pop("language_selector", None)
+
+
+@st.cache_resource(show_spinner=False)
+def _fiscal_operator_permit_engine():
+    # No fallback to the application owner or generic API role.
+    dsn = os.getenv("AMHUB_FISCAL_OPERATOR_DATABASE_URL", "")
+    if not dsn:
+        raise RuntimeError("Registro de permisos no configurado.")
+    return create_engine(normalizar_database_url(dsn), pool_pre_ping=True, hide_parameters=True,
+                         connect_args={"connect_timeout": 3, "sslmode": "verify-full",
+                                       "options": "-c statement_timeout=3000"})
 
 
 def _guardar_cookie_sesion(username, user):
@@ -3095,6 +3108,10 @@ def login():
 
             if user and str(user.get("password", "")).strip() == password_clean:
                 _establecer_usuario_en_sesion(username_clean, user)
+                if user.get("role") == "admin_general" and fiscal_operator_scope.enabled():
+                    from am_hub_fiscal_operator_pg import PostgresPermits
+                    fiscal_operator_scope.note_login(st.session_state, username_clean,
+                                                     PostgresPermits(_fiscal_operator_permit_engine))
                 st.session_state["auth_persistent"] = bool(mantener_sesion)
                 st.session_state[IDLE_LAST] = time.monotonic()
                 st.session_state.pop(IDLE_EXPIRED, None)
@@ -3110,6 +3127,7 @@ def login():
 
 def logout_button():
     if st.sidebar.button(ui("Cerrar sesión"), use_container_width=True):
+        fiscal_operator_scope.end_login(st.session_state)
         _borrar_cookies_sesion()
         for k in [
             "logged_in",
@@ -12831,11 +12849,19 @@ def mostrar_destino_tarea_creativa(row, role, username):
 
 
 def _lookup_one_fiscal_card(client):
-    from am_hub_fiscal_scope_export import CARD_FIELDS, _matches_window, enabled
+    from am_hub_fiscal_scope_export import enabled
 
     if (not enabled(st.session_state.get("role"), st.session_state.get("username"))
             or not client or client != os.environ.get("AMHUB_FISCAL_ONE_CARD_CLIENT")):
         raise PermissionError("Acceso no autorizado.")
+    return _query_fiscal_card_window(client, os.environ.get("AMHUB_FISCAL_ONE_CARD_PERIOD"))
+
+
+def _query_fiscal_card_window(client, period):
+    from am_hub_fiscal_scope_export import CARD_FIELDS, matches_scope
+
+    if not client or not period:
+        raise ValueError("Falta cuenta o período fiscal.")
     rows = []
     if usar_postgres():
         table = tabla_postgres_para_path(TAREAS_PATH)
@@ -12845,7 +12871,7 @@ def _lookup_one_fiscal_card(client):
             query = sql_text(f'SELECT {_sql_cols(CARD_FIELDS)} FROM "{table}" WHERE "cliente" = :client '
                              'AND "id_externo" LIKE :fiscal')
             for row in conn.execute(query, {"client":client,"fiscal":"fiscal:v1:%"}).mappings():
-                if _matches_window(row):
+                if matches_scope(row, client, period):
                     rows.append(dict(row))
                     if len(rows) == 2:
                         break
@@ -12854,7 +12880,7 @@ def _lookup_one_fiscal_card(client):
 
         with TAREAS_PATH.open(encoding="utf-8-sig", newline="") as stream:
             for row in csv.DictReader(stream):
-                if _matches_window(row):
+                if matches_scope(row, client, period):
                     rows.append({k:row.get(k,"") for k in CARD_FIELDS})
                     if len(rows) == 2:
                         break
@@ -12862,7 +12888,7 @@ def _lookup_one_fiscal_card(client):
 
 
 def _read_one_fiscal_scope(client, card):
-    from am_hub_fiscal_scope_export import CLIENT_FIELDS, PROFILE_FIELDS, enabled, pin_for, unique_card
+    from am_hub_fiscal_scope_export import enabled, pin_for, unique_card
 
     if not enabled(st.session_state.get("role"), st.session_state.get("username")):
         raise PermissionError("Acceso no autorizado.")
@@ -12871,6 +12897,12 @@ def _read_one_fiscal_scope(client, card):
     candidates = _lookup_one_fiscal_card(client)
     if pin_for(unique_card(candidates, client, card)) != os.environ.get("AMHUB_FISCAL_ONE_CARD_PIN"):
         raise PermissionError("Tarjeta fuera del alcance configurado.")
+    return (*_query_fiscal_account(client), _lookup_one_fiscal_card(client))
+
+
+def _query_fiscal_account(client):
+    from am_hub_fiscal_scope_export import CLIENT_FIELDS, PROFILE_FIELDS
+
     specs = ((CLIENTES_PATH, CLIENT_FIELDS), (FISCAL_CLIENTES_PATH, PROFILE_FIELDS))
     result = []
     if usar_postgres():
@@ -12896,7 +12928,28 @@ def _read_one_fiscal_scope(client, card):
                             if len(found) == 2:
                                 break
             result.append(found)
-    return (*result, _lookup_one_fiscal_card(client))
+    return tuple(result)
+
+
+def _fiscal_operator_active_admin(username):
+    # Read only the exact account and role; load_users() reads credentials and
+    # may initialize schema, so it is deliberately not used here.
+    if not username or st.session_state.get("username") != username:
+        return False
+    cols = ("username", "role", "activo")
+    if usar_postgres():
+        table = tabla_postgres_para_path(USUARIOS_PATH)
+        if not table:
+            return False
+        with get_postgres_engine().connect() as conn:
+            rows = list(conn.execute(sql_text(f'SELECT {_sql_cols(cols)} FROM "{table}" '
+                                              'WHERE "username" = :username LIMIT 2'),
+                                     {"username": username}).mappings())
+    else:
+        # The CSV contains passwords; there is no separated role-only reader.
+        return False
+    return (len(rows) == 1 and rows[0]["role"] == "admin_general"
+            and str(rows[0]["activo"]).strip().lower() in ("sí", "si", "yes", "true", "1", "activo"))
 
 
 def render_tareas_internas(cliente_fijo="", modo="admin"):
@@ -15708,7 +15761,14 @@ def render_tareas_internas(cliente_fijo="", modo="admin"):
                                     ),
                                 )
 
-                            if (role == "admin_general" and modo == "admin"
+                            if role == "admin_general" and modo == "admin" and fiscal_operator_scope.enabled():
+                                scope_clients = todos_clientes
+                                if cliente_fijo:
+                                    scope_clients = [c for c in scope_clients if c == cliente_fijo]
+                                fiscal_operator_scope.render(st, row=row, allowed=scope_clients,
+                                    active_admin=_fiscal_operator_active_admin,
+                                    lookup=_query_fiscal_card_window, load=_query_fiscal_account)
+                            elif (role == "admin_general" and modo == "admin"
                                     and os.environ.get("AMHUB_FISCAL_ONE_CARD_EXPORT") == "1"):
                                 from am_hub_fiscal_scope_export import available, render as render_fiscal_scope
 

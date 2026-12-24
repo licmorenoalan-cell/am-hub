@@ -21,6 +21,10 @@ def _guard(state, now, pulse=None):
         return True
     last = get(LAST)
     if last is None or now - last >= IDLE_SECONDS:
+        # The fiscal grant lives outside widget state; invalidate it before
+        # clearing the authenticated session, not just on explicit logout.
+        from am_hub_fiscal_operator_scope import end_login
+        end_login(state)
         state.clear()
         state[EXPIRED] = True
         return False

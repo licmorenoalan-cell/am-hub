@@ -207,3 +207,52 @@ or returned ID; do not repost. Only evidence accepted: one Drafts ID,
 same mailbox and recipient, matching PDF hash, no Sent copy. Leave
 the draft untouched and revoke the writer's own two ACL grants after
 the trial under separate authorization; do not change any other ACL.
+# Paso posterior a una consulta autorizada: revisión del VEP existente
+
+`am_hub_fiscal_ccma_notice.prepare` conecta el mismo `Case` obtenido de
+una tarjeta exacta con `reconcile_observation`, los bytes archivados del
+VEP y, si corresponde, los del QR de ese mismo volante. Valida identidad,
+impuesto, período, referencia, saldo, medio y huellas. Monotributo exige
+impositivo, previsional y obra social conciliados; Autónomos, el aporte.
+Vencimiento legal y expiración del volante se verifican por separado.
+
+Resultado: vista HTML interna sin destinatario asignado, con el PDF y QR
+revisados, o un bloqueo concreto. Una evidencia de pago o aviso anterior
+bloquea un aviso nuevo y no se confunde con la acreditación fiscal. El QR
+faltante, un VEP en tránsito o documentación vencida no habilitan reemisión.
+No se escribe en la cola ni en Zoho, y repetir los mismos insumos produce
+la misma revisión. El operador debe constatar y documentar la carpeta del
+aviso previo si existe; no se presume ausencia a partir de esta vista.
+
+El lector de navegador continúa restringido al portal ficticio: no se
+conectó a ARCA. Para el ensayo supervisado real falta autorizar exactamente
+una tarjeta/CUIT/período existente, una sesión CCMA delegada, y la consulta
+de saldo/imputación más la recuperación **del mismo VEP** y del QR oficial
+si corresponde. No se presume autorización de descarga a partir de una
+orden anterior de solo saldo. Si se usa una captura local ya autorizada,
+la transcripción del operador debe ligar expresamente sus bytes al VEP;
+el módulo no verifica autenticidad de una captura por sí solo.
+# Recuperación y trazabilidad del QR
+
+Para la modalidad QR, una observación revisada de CCMA del mismo volante debe
+incluir `vep.qr_sha256`. La huella declarada por quien adjunta el archivo no
+reemplaza esa revisión. Si no existe QR, se solicita recuperar el del mismo VEP;
+si falta vincularlo en la observación, no se habilita la vista de aviso.
+
+El ensayo de cola local, limitado a Monotributo y Autónomos ficticios, vincula
+referencia, expiración y huellas de PDF/QR a la identidad de obligación
+(perfil, impuesto, jurisdicción y período). Tras reinicio, la misma revisión
+mantiene un solo borrador en el buzón ficticio. Una revisión que cambia el QR
+no usa la aprobación anterior. El PNG no está habilitado para el escritor real.
+
+Reproducir:
+
+```sh
+python -m pytest -q tests/test_fiscal_ccma_notice.py tests/test_fiscal_supervised_observation.py tests/test_fiscal_orchestration_fixture.py tests/test_fiscal_draft_pipeline.py tests/test_fiscal_batch_fixture.py
+```
+
+La prueba no verifica una descarga oficial ni un pago. Para certificar un
+caso vivo faltan autorización de lectura exacta y una observación legítima
+que recupere el PDF y, cuando corresponda, el QR del mismo VEP. Antes de cualquier
+borrador real debe verificarse imputación y aviso previo por separado; si la
+salida del escritor es incierta, conciliar por ID sin un segundo guardado.

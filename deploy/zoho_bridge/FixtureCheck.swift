@@ -86,6 +86,17 @@ import CryptoKit
         catch DraftFailure.approval {}
 
         let job = try grant(original)
+        var blockedStages: [String] = []
+        do {
+            _ = try await renewableAccess(load: { service in
+                if service == Binding.refreshService { throw BridgeFailure.keychainUnavailable }
+                return "fixture-only"
+            }, stage: { blockedStages.append($0.rawValue) }, request: { _ in
+                fatalError("transport reached with a blocked credential")
+            })
+            fatalError("credential failure ignored")
+        } catch BridgeFailure.keychainUnavailable {}
+        precondition(blockedStages == ["keychain_client","keychain_refresh"])
         let one = SingleDraftScope(obligation:job.obligation, revision:job.revision,
                                    recipient:job.recipient, contentSeal:job.contentSeal)
         try one.require(job)
@@ -171,7 +182,7 @@ import CryptoKit
             fatalError("revoked claim accepted")
         } catch DraftFailure.approval {}
         print("4 transactional claim cases passed")
-        for scenario in ["valid","uncertain","wrong_pdf","wrong_readback_recipient"] {
+        for scenario in ["valid","wrapped","uncertain","wrong_pdf","wrong_readback_recipient","wrong_html"] {
             let dir = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
                 .appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,
@@ -214,7 +225,8 @@ import CryptoKit
                 case ("GET","mail.zoho.com","/api/accounts/12345/folders/33/messages/42/attachments/89"):
                     return (scenario == "wrong_pdf" ? Data(repeating:0,count:pdf.count) : pdf,200)
                 case ("GET","mail.zoho.com","/api/accounts/12345/folders/33/messages/42/content"):
-                    return try reply(["content":job.html])
+                    return try reply(["content":scenario == "wrapped" ? "<div>"+job.html+"</div>"
+                        : scenario == "wrong_html" ? job.html+"<p>Additional text</p>" : job.html])
                 default: fatalError("unexpected transport operation")
                 }
             }
@@ -224,12 +236,18 @@ import CryptoKit
                         revision:job.revision,agenda:2,now:now,key:key)
                     let validated = try DraftJob.validated(envelope,now:now,publicKey:key.publicKey.rawRepresentation)
                     try FixtureApprovalBackend(path:approvalsPath).revalidate(validated,agenda:2,now:now,key:key)
+                    var stages: [String] = []
                     let id = try await processDraft(validated,journal:DraftJournal(path:path),
-                                                    load:{_ in "fixture-only"},request:transport)
-                    precondition(scenario == "valid" && id == "42")
+                                                    load:{_ in "fixture-only"},
+                                                    stage:{stages.append($0.rawValue)},request:transport)
+                    precondition(["valid","wrapped"].contains(scenario) && id == "42")
+                    precondition(stages == ["keychain_client","keychain_refresh","oauth_renewal",
+                                            "mailbox_identity","drafts_folder","draft_claim",
+                                            "readback_details","readback_attachment_list",
+                                            "readback_attachment_bytes","readback_content"])
                 } catch let error as DraftFailure {
                     precondition(scenario == "uncertain" ? error == .reconcile
-                        : scenario != "valid" && error == .verify,
+                        : !["valid","wrapped"].contains(scenario) && error == .verify,
                         "\(scenario): \(error), uploads=\(uploads), saves=\(saves)")
                 }
             }

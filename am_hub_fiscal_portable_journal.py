@@ -9,16 +9,34 @@ class DraftConflict(RuntimeError):
 
 
 def claim(connect, obligation, revision, *, authorized_at=None, agenda=None, after_insert=None,
-          fixture_registry=False):
+          fixture_registry=False, current_card=None):
     """Commit a pending claim before network I/O, even across containers."""
+    if current_card is not None and (
+            not fixture_registry or type(current_card) is not tuple or len(current_card) != 2
+            or not isinstance(current_card[0],str) or not current_card[0].startswith("DEMO-")
+            or not isinstance(current_card[1],str) or not re.fullmatch("[a-f0-9]{64}",current_card[1])):
+        raise DraftConflict("draft_order_scope_mismatch")
     with connect() as conn, conn.cursor() as cur:
         payload = None
         if fixture_registry:
             cur.execute("SET LOCAL ROLE fixture_fiscal_dispatch")
-            cur.execute("SELECT fiscal_approval_fixture.take(%s,%s,%s)", (obligation, revision, agenda))
+            if current_card is None:
+                cur.execute("SELECT fiscal_approval_fixture.take(%s,%s,%s)", (obligation, revision, agenda))
+            else:
+                cur.execute("SELECT fiscal_approval_fixture.take_current(%s,%s,%s,%s,%s)",
+                            (*current_card,obligation,revision,agenda))
             approval = cur.fetchone()[0]
             cur.execute("RESET ROLE")
             if approval is None:
+                if current_card is not None:
+                    # Missing authorization or a prior claim both fail closed.
+                    # Do not use the historic claim as permission to access Mail.
+                    existing = cur.execute(
+                        "SELECT 1 FROM draft_claim WHERE obligation=%s AND revision=%s",
+                        (obligation,revision)).fetchone()
+                    if existing:
+                        return "uncertain", None
+                    raise DraftConflict("draft_order_not_authorized")
                 # On replay, at most reconcile the existing draft ID.
                 cur.execute(
                     "SELECT d.revision,d.state,d.message_id FROM draft_claim d "
@@ -30,6 +48,8 @@ def claim(connect, obligation, revision, *, authorized_at=None, agenda=None, aft
                 return existing[1], existing[2]
             payload = approval["manifest"]
             if (approval["obligation"], approval["revision"], approval["agenda"]) != (obligation, revision, agenda):
+                raise DraftConflict("draft_order_scope_mismatch")
+            if current_card is not None and (approval["card"],approval["card_revision"]) != current_card:
                 raise DraftConflict("draft_order_scope_mismatch")
         elif authorized_at is not None:
             # SELECT FOR UPDATE shares a lock with revocation/agenda update.
@@ -73,9 +93,9 @@ def finish(connect, obligation, revision, state, message_id=None):
 
 
 def execute(connect, obligation, revision, save, verify, *, authorized_at=None, agenda=None,
-            fixture_registry=False):
+            fixture_registry=False, current_card=None):
     state, message_id = claim(connect, obligation, revision,authorized_at=authorized_at,agenda=agenda,
-                              fixture_registry=fixture_registry)
+                              fixture_registry=fixture_registry,current_card=current_card)
     if state in {"pending","uncertain"}:
         return "draft_needs_manual_reconciliation"
     if state == "create":
