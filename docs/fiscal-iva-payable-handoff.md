@@ -74,3 +74,8 @@ El primer envío real, pago o cierre de tarjeta queda fuera de alcance.
 La prueba actual termina antes de cualquier acción de correo, y conserva
 el estado `new_draft_allowed: false` incluso en el mejor caso. No implica que
 el escritor de Zoho esté listo para casos reales ni que el saldo esté pagado.
+
+La siguiente etapa de aviso (sin permiso de correo) se detalla en
+[expediente → revisión privada de aviso](fiscal-reviewed-notice.md):
+alcance, destinatario/buzón, contenido y adjuntos vinculados, y observación
+independiente de Borradores/Enviados antes de una autorización de escritor.

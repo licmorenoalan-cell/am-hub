@@ -154,3 +154,41 @@ def render(st, *, fixture=False):
     else:
         st.warning("Vista de aviso bloqueada: falta cotejar el VEP y el pago. Solo se habilita la documentación.")
     st.download_button("Descargar expediente privado", archive, f"expediente-{suffix}-revision.zip", "application/zip")
+
+
+def notice_review_enabled(st):
+    state = st.session_state
+    return (os.getenv("AMHUB_FISCAL_LOCAL_NOTICE_REVIEW") == "1"
+            and state.get("role") == "admin_general" and state.get("logged_in") is True
+            and state.get("auth") is True and bool(state.get("username"))
+            and st.get_option("server.address") == "127.0.0.1"
+            and bool(os.getenv("AMHUB_FISCAL_LOCAL_CASE_DIR")))
+
+
+def render_notice_review(st, *, fixture=False):
+    """Only a private loopback review of one pre-pinned folder, no live writes."""
+    if not notice_review_enabled(st):
+        st.error("Vista de aviso reservada a una revisión local autenticada.")
+        return
+    from am_hub_fiscal_reviewed_notice import private_archive, review
+
+    st.subheader("Revisar aviso por expediente fiscal archivado")
+    st.caption("Un único expediente en esta Mac. No consulta portales ni Zoho, no crea borradores, no envía.")
+    if not st.checkbox("Revisar la documentación y el alcance de destinatario archivados"):
+        return
+    try:
+        result, packet = review(Path(os.environ["AMHUB_FISCAL_LOCAL_CASE_DIR"]),
+                                now=datetime.now(ART),fixture=fixture)
+        data = private_archive(result,packet) if packet is not None else None
+    except Exception:
+        st.error("Revisión no verificable. Cotejá los respaldos y el mismo alcance privado.")
+        return
+    st.json(result)
+    if data is None:
+        st.warning("Aviso bloqueado. No generar otro documento ni borrador.")
+        return
+    st.caption("El ZIP contiene datos fiscales privados y el destinatario previsto; guardalo solo en la carpeta privada autorizada.")
+    st.write("Destinatario previsto: " + packet.scope.email)
+    st.write("Asunto sugerido: " + packet.subject)
+    st.info("Vista sin firma ni autorización de correo. Revisar por separado el buzón o escritor según el estado.")
+    st.download_button("Descargar revisión privada · no enviar",data,"revision-aviso-privado.zip","application/zip")

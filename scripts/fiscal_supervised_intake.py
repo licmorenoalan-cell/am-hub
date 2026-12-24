@@ -13,6 +13,7 @@ def main():
     parser.add_argument("--receipt")
     parser.add_argument("--iva-portal-handoff", action="store_true",
                         help="Review exact existing Portal IVA PDFs received from the operator")
+    parser.add_argument("--notice-review-at", help="Review exact offline notice packet; no mail or write")
     parser.add_argument("--iva-payable-as-of", help="Review archived payable IVA, SCT and the existing VEP; no writes")
     parser.add_argument("--observation", action="store_true", help="Read private observacion.json, no PDFs")
     parser.add_argument("--external-receipt", help="Name of an existing local PNG; use recibo-externo.json")
@@ -22,6 +23,16 @@ def main():
     args = parser.parse_args()
     try:
         directory = args.private_dir
+        if args.notice_review_at:
+            from datetime import datetime
+            from am_hub_fiscal_reviewed_notice import review
+
+            if any((args.detail, args.receipt, args.observation, args.external_receipt,
+                    args.dossier_as_of, args.confirmed_notice, args.iva_portal_handoff, args.iva_payable_as_of)):
+                raise ValueError
+            status, _ = review(directory, now=datetime.fromisoformat(args.notice_review_at))
+            print(json.dumps(status, ensure_ascii=False))
+            return
         if args.iva_payable_as_of:
             from datetime import date
             from am_hub_fiscal_iva_payable import review

@@ -139,6 +139,8 @@ def test_scope_and_hash_mismatch_rejected(scope,where,change):
     ("Fecha de expiración","Vencimiento"),
     ("$40,00","$40,00\nImporte total: $40,00"),
     ("$40,00","$40,00 otro importe"),
+    ("$40,00","$40,00\nImporte total: NO LEÍDO"),
+    ("31/12/2026","31/12/2026\nFecha de expiración: ilegible"),
 ])
 def test_even_operator_hash_cannot_override_explicit_vep_conflict(scope,change):
     case,folder,evidence,save = scope

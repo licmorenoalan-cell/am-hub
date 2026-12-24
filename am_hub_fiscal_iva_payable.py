@@ -49,6 +49,15 @@ def _pdf_vep(text):
     value = normalized(text)
     if not re.search(r"(?m)^[ \t]*(?:volante electronico de pago|vep)[ \t]*$", value):
         raise ValueError("Falta identificación expresa de VEP.")
+    labels = (
+        r"impuesto", r"cuit(?: del contribuyente)?", r"periodo(?: fiscal)?",
+        r"(?:importe total|total a pagar|importe a pagar)",
+        r"(?:nro\.?\s*(?:de\s+)?vep|vep\s+nro\.?)", r"fecha de expiracion",
+    )
+    # A malformed duplicate cannot be ignored just because the value does
+    # not match a strict money/date pattern. Count explicit labels first.
+    if any(len(re.findall(r"(?m)^[ \t]*" + label + r"[ \t]*:", value)) != 1 for label in labels):
+        raise ValueError("Campos explícitos ausentes o duplicados en el VEP.")
     # Require each field once, on an explicitly labelled complete line. The
     # manual notice parser is intentionally too tolerant for this gate.
     tax = field(r"^[ \t]*impuesto[ \t]*:[ \t]*([^\n]+)$", value)
@@ -66,8 +75,8 @@ def _pdf_vep(text):
     return validate_cuit(cuit), period, ref, amount(cash), datetime.strptime(expires, "%d/%m/%Y").date()
 
 
-def review(case, directory, *, as_of):
-    """Read a private, explicitly selected case. Return a redacted review only.
+def review_bundle(case, directory, *, as_of):
+    """Read an explicitly selected case; return private exact bytes only after matching.
 
     DDJJ transaction and VEP reference are different numbers. The SCT
     observation is an operator-reviewed claim bound to actual archived bytes;
@@ -86,7 +95,7 @@ def review(case, directory, *, as_of):
                   new_vep_allowed=False, new_ddjj_allowed=False, new_draft_allowed=False,
                   write_attempted=False)
     def hold(reason):
-        return dict(result, state=reason)
+        return dict(result, state=reason), None
 
     ddjj, ddjj_raw = _read_pdf(directory, "ddjj.pdf", layout=True)
     ack, ack_raw = _read_pdf(directory, "acuse.pdf", layout=True)
@@ -156,4 +165,11 @@ def review(case, directory, *, as_of):
     # any writer or replace checking both Drafts and Sent under consent.
     binding = _digest(json.dumps([case.card, case.agenda_revision, observed, docs, as_of.isoformat()],
                                  sort_keys=True,separators=(",",":")).encode())
-    return dict(result, state="review_mailbox_before_separate_draft_approval", revision=binding)
+    return (dict(result, state="review_mailbox_before_separate_draft_approval", revision=binding),
+            dict(balance=payable, vep_ref=entry["reference"], vep_expires=expiry,
+                 attachments={"ddjj":ddjj_raw, "acuse":ack_raw, "vep":raw}, source_sha256=docs["sct"]))
+
+
+def review(case, directory, *, as_of):
+    """Preserve the redacted original CLI report; never expose private artifacts."""
+    return review_bundle(case, directory, as_of=as_of)[0]
