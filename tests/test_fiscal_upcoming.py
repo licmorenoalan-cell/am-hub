@@ -41,9 +41,9 @@ def test_open_november_projects_both_december_routes_without_closure_or_evidence
     assert not blocked
     results = {r["impuesto"]: r for r in rows}
     assert set(results) == {"IVA", "IIBB"}
-    assert results["IVA"]["estado"] == "fecha_oficial_pendiente"
-    assert results["IVA"]["fecha_limite"] == results["IVA"]["fuente"] == ""
-    assert results["IVA"]["motivo_fecha"] == "Calendario oficial no disponible"
+    assert results["IVA"]["estado"] == "proyectada"
+    assert results["IVA"]["fecha_limite"] == "2027-01-21"
+    assert results["IVA"]["fuente"] == "https://seti.afip.gob.ar/av/seleccionVencimientos.do"
     assert results["IIBB"]["estado"] == "proyectada"
     assert results["IIBB"]["fecha_limite"] == "2027-01-21"
     assert results["IIBB"]["fuente"].startswith("https://")
@@ -459,3 +459,16 @@ def test_diagnostics_admin_ui_reads_once_no_save_even_without_selected_origins(m
         other.dataframe.assert_not_called()
         other.expander.assert_not_called()
     reader.assert_called_once()
+
+
+
+def test_iva_target_missing_or_origin_missing_calendar_still_fails_closed():
+    old = card("IVA")
+    catalog = load_calendar()
+    missing_target = [r for r in catalog if not (r["impuesto"] == "IVA" and r["periodo"] == "2026-12")]
+    rows, blocked = project([old], calendar=missing_target)
+    assert not blocked and rows[0]["estado"] == "fecha_oficial_pendiente"
+    assert rows[0]["fecha_limite"] == rows[0]["fuente"] == ""
+    missing_origin = [r for r in catalog if not (r["impuesto"] == "IVA" and r["periodo"] == "2026-11")]
+    rows, blocked = project([old], calendar=missing_origin)
+    assert not rows and old["id"] in blocked

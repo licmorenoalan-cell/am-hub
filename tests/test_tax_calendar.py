@@ -65,6 +65,24 @@ class FiscalCalendarTests(unittest.TestCase):
             self.assertEqual(result['fecha'], '2026-12-23')
             self.assertIn('5934', result['contexto']['fuente'])
 
+    def test_iva_september_and_december_2026_verified_general_agenda(self):
+        for period, month, days in (
+            ("2026-09", "2026-10", (19, 20, 21, 22, 23)),
+            ("2026-12", "2027-01", (18, 19, 20, 21, 22)),
+        ):
+            for digit in range(10):
+                result = resolve({"tarea": "IVA", "id_externo": encode_metadata(dict(
+                    impuesto="IVA", obligacion="MENSUAL", jurisdiccion="NACIONAL",
+                    periodo=period, terminacion=digit))})
+                self.assertEqual(result["fecha"], f"{month}-{days[digit//2]:02d}")
+                self.assertEqual(result["contexto"]["estado"], "verificado")
+                self.assertEqual(result["contexto"]["fuente"], "https://seti.afip.gob.ar/av/seleccionVencimientos.do")
+                self.assertEqual(result["contexto"]["verificado_el"], "2026-12-24")
+        unlisted = resolve({"tarea": "IVA", "id_externo": encode_metadata(dict(
+            impuesto="IVA", obligacion="MENSUAL", jurisdiccion="NACIONAL", periodo="2027-01", terminacion=6))})
+        self.assertEqual(unlisted["fecha"], "")
+        self.assertEqual(unlisted["motivo"], "Calendario oficial no disponible")
+
     def test_untrusted_or_duplicate_calendar_is_blocked(self):
         rows = load_calendar()
         self.assertEqual(resolve(task(), calendar=rows+rows)['fecha'], '')
@@ -253,7 +271,7 @@ class FiscalCalendarTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()) as output:
                 result=announce_release('app.py')
         self.assertEqual(result['revision'],'a'*40)
-        self.assertEqual(result['calendar_entries'],126)
+        self.assertEqual(result['calendar_entries'],136)
         self.assertEqual(len(result['fingerprint']),64)
         self.assertNotIn('DATABASE',output.getvalue())
         announce_release.cache_clear()
