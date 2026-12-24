@@ -111,6 +111,13 @@ En CM03 se halló detalle jurisdiccional conciliado para otro caso, pero
 no su ticket de la misma transacción. Las copias de los tickets de las
 rectificativas no agregan el cuerpo de esas declaraciones.
 
+Un acuse archivado adicional de noviembre se cotejó por titular,
+período y transacción. Su impresión parte los rótulos del organismo y
+el formulario en dos líneas. La DDJJ CM03 con el detalle jurisdiccional
+no estaba en ese archivo local: el estado sigue pendiente de detalle.
+El par IVA del mismo expediente se concilió por separado como saldo a
+favor, sin acreditar VEP ni imputación.
+
 1. Fijar una ficha y una sola tarjeta revisada; registrar en local
    titular/CUIT, impuesto/jurisdicción, período, secuencia, transacción
    y fecha de corte. Si no hay coincidencia única, cerrar como incompleto.

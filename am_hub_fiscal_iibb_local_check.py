@@ -87,8 +87,10 @@ def check_sifere_receipt(receipt, *, expected_cuit, expected_period, expected_tr
     """Identify the archived 5866 ticket; it does not state sequence or balance."""
     r = normalized(receipt)
     field(r"^[ \t]*acuse de recibo de dj[ \t]*$", r)
-    field(r"^[ \t]*organismo recaudador:[ \t]*sifere convenio multilateral[ \t]*$", r)
-    field(r"^[ \t]*formulario:[ \t]*5866[ \t]+v600[ \t]+-[ \t]+cm presentacion y[ \t]*\n[ \t]*pago[ \t]*$", r)
+    join = r"(?:[ \t]+|[ \t]*\n[ \t]*)"
+    field(r"^[ \t]*organismo recaudador:[ \t]*sifere convenio" + join + r"multilateral[ \t]*$", r)
+    field(r"^[ \t]*formulario:[ \t]*5866[ \t]+v600[ \t]+-[ \t]+cm presentacion"
+          + join + r"y" + join + r"pago[ \t]*$", r)
     if re.search(r"\b(rechaz\w*|borrador|en proceso)\b", r):
         raise ValueError("Acuse SIFERE no aceptado.")
     ident = field(r"^[ \t]*cuit:[ \t]*(\d{2}-\d{8}-\d|\d{11})[ \t]*$", r)

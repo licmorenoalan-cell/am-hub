@@ -62,6 +62,11 @@ Nro. de Transacción: 9999999991
     matched = assess(case,detail=CM,receipt=ticket)
     assert matched["presentation"] == "document_match" and matched["totals_correlated"]
     assert matched["payment"] == matched["vep"] == "not_verified" and matched["draft"] == "not_authorized"
+    wrapped = ticket.replace("SIFERE CONVENIO MULTILATERAL", "SIFERE CONVENIO\n MULTILATERAL").replace(
+        "CM PRESENTACION Y\n                  PAGO", "CM PRESENTACION\n Y PAGO")
+    assert assess(case, receipt=wrapped)["state"] == "matched_receipt_detail_pending"
+    assert assess(case, detail=CM, receipt=wrapped) == matched
+    assert assess(case, receipt=wrapped.replace("MULTILATERAL", "LOCAL"))["state"] == "needs_review"
     for changed in (ticket.replace("2026-10","2026-11"),ticket.replace("9999999991","9999999992"),
                     ticket + "\nRechazado",ticket + "\nNro. de Transacción: 9999999991",
                     ticket.replace("00-00000001-9","00-00000002-7")):
