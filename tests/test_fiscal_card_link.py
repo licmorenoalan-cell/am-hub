@@ -1,12 +1,14 @@
 from copy import deepcopy
 import ast
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from am_hub_fiscal_card_link import lookup, resolve
+from am_hub_fiscal_card_link import commitment, lookup, resolve
+from am_hub_fiscal_operator_scope import SESSION
 from am_hub_tax_calendar import encode_metadata
 
 
@@ -15,6 +17,33 @@ PERSON = "00000000027"
 REGIME = "Convenio Multilateral (CM03)"
 PERIOD = "2026-11"
 ADMIN = dict(logged_in=True, auth=True, role="admin_general", username="demo-operator")
+NONCE = "3" * 64
+
+
+class Lease:
+    def __init__(self):
+        self.issued = None
+        self.used = set()
+
+    def issue(self, actor, session, grant):
+        if grant.id in self.used:
+            raise PermissionError
+        self.issued = (actor, session, grant)
+
+    def consume(self, actor, session, grant):
+        assert self.issued == (actor, session, grant)
+        self.used.add(grant.id)
+
+    def revoke(self, *_):
+        pass
+
+
+def approve(monkeypatch, *, expired=False):
+    now = int(datetime.now(timezone.utc).timestamp())
+    end = now - 1 if expired else now + 120
+    start = now - 120
+    digest = commitment(ADMIN["username"], (CUIT, "IIBB", "CM03", "COMARB", PERIOD), NONCE, start, end)
+    monkeypatch.setenv("AMHUB_FISCAL_CARD_READ_COMMITMENT", f"{digest}:{start}:{end}")
 
 
 def card(**kwargs):
@@ -80,38 +109,71 @@ def test_flag_role_active_user_and_obligation_checked_before_inventory(monkeypat
         pytest.fail("Unexpected inventory read")
 
     def check(state, obligation="CM03", active_admin=lambda _: True):
-        return lookup(state, CUIT, REGIME, PERIOD, obligation, active_admin=active_admin, read=no_read)
+        return lookup(state, CUIT, REGIME, PERIOD, obligation, active_admin=active_admin, read=no_read, nonce=NONCE)
 
     monkeypatch.delenv("AMHUB_FISCAL_CARD_LINK", raising=False)
     with pytest.raises(PermissionError):
         check(ADMIN)
     monkeypatch.setenv("AMHUB_FISCAL_CARD_LINK", "1")
+    approve(monkeypatch)
     for state in (dict(ADMIN, role="cliente"), dict(ADMIN, logged_in=False)):
         with pytest.raises(PermissionError):
             check(state)
     with pytest.raises(PermissionError):
-        check(ADMIN, active_admin=lambda _: False)
+        check(dict(ADMIN, **{SESSION: (ADMIN["username"], "lease", Lease())}), active_admin=lambda _: False)
     with pytest.raises(ValueError):
         check(ADMIN, obligation="MENSUAL")
+
+
+def test_exact_commitment_rejects_other_scopes_and_replay(monkeypatch):
+    monkeypatch.setenv("AMHUB_FISCAL_CARD_LINK", "1")
+    approve(monkeypatch)
+    lease = Lease()
+    calls = []
+
+    def attempt(user=ADMIN["username"], session="one", cuit=CUIT, period=PERIOD,
+                regime=REGIME, obligation="CM03", nonce=NONCE):
+        state = dict(ADMIN, username=user, **{SESSION: (user, session, lease)})
+        return lookup(state, cuit, regime, period, obligation, active_admin=lambda _: True,
+                      read=lambda *args: calls.append(args) or {"estado": "sin_coincidencia"}, nonce=nonce)
+
+    for params in ({"user": "other"}, {"cuit": PERSON}, {"period": "2026-10"},
+                   {"regime": "IVA", "obligation": "MENSUAL"}, {"nonce": "1" * 64}):
+        with pytest.raises(PermissionError):
+            attempt(**params)
+    assert not calls
+    assert attempt() == {"estado": "sin_coincidencia"}
+    with pytest.raises(PermissionError):
+        attempt(session="new-login")
+    approve(monkeypatch, expired=True)
+    with pytest.raises(PermissionError):
+        attempt()
+    assert calls == [(CUIT, REGIME, PERIOD)]
 
 
 def test_streamlit_exact_form(monkeypatch):
     def screen():
         import streamlit as st
         from am_hub_fiscal_card_link import render
-        st.session_state.update(dict(logged_in=True, auth=True, role="admin_general", username="demo"))
-        render(st, active_admin=lambda user: user == "demo",
+        from am_hub_fiscal_operator_scope import SESSION
+        from test_fiscal_card_link import Lease
+        st.session_state.update(dict(logged_in=True, auth=True, role="admin_general", username="demo-operator"))
+        st.session_state[SESSION] = ("demo-operator", "fixture-login", Lease())
+        render(st, active_admin=lambda user: user == "demo-operator",
                read=lambda cuit, regime, period: {"estado": "unica", "id": "demo", "revision": "opaque"})
 
     monkeypatch.delenv("AMHUB_FISCAL_CARD_LINK", raising=False)
     app = AppTest.from_function(screen).run()
     assert not app.button
     monkeypatch.setenv("AMHUB_FISCAL_CARD_LINK", "1")
+    approve(monkeypatch)
     app.run()
     app.text_input[0].set_value(CUIT)
     app.text_input[1].set_value(PERIOD)
     app.selectbox[0].set_value(REGIME)
     app.selectbox[1].set_value("CM03")
+    app.text_input[2].set_value(NONCE)
+    app.checkbox[0].check()
     app.button[0].click().run()
     assert not app.exception and "opaque" in app.json[0].value and CUIT not in app.json[0].value
 
