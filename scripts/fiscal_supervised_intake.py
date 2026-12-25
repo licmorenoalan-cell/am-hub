@@ -11,6 +11,9 @@ def main():
     parser.add_argument("--private-dir", type=Path, required=True)
     parser.add_argument("--detail")
     parser.add_argument("--receipt")
+    parser.add_argument("--iva-historical-replay", action="store_true",
+                        help="Read reviewed historical IVA source packet (private manifest JSON on stdin); no writes")
+    parser.add_argument("--replay-source-dir", type=Path, help="Private source folder for historical IVA replay only")
     parser.add_argument("--iva-portal-handoff", action="store_true",
                         help="Review exact existing Portal IVA PDFs received from the operator")
     parser.add_argument("--notice-review-at", help="Review exact offline notice packet; no mail or write")
@@ -23,6 +26,18 @@ def main():
     args = parser.parse_args()
     try:
         directory = args.private_dir
+        if args.iva_historical_replay:
+            import sys
+            from am_hub_fiscal_iva_historical_replay import review_historical_packet
+
+            if args.replay_source_dir is None or any((args.detail,args.receipt,args.observation,args.external_receipt,
+                    args.dossier_as_of,args.confirmed_notice,args.iva_portal_handoff,args.iva_payable_as_of,args.notice_review_at)):
+                raise ValueError
+            result=review_historical_packet(directory,args.replay_source_dir,sys.stdin.buffer.read(65537))
+            print(json.dumps(result,default=str,ensure_ascii=False))
+            return
+        if args.replay_source_dir is not None:
+            raise ValueError
         if args.notice_review_at:
             from datetime import datetime
             from am_hub_fiscal_reviewed_notice import review
