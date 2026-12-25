@@ -8,13 +8,13 @@ import re
 
 from am_hub_fiscal_card_schedule import TZ
 from am_hub_fiscal_intake import read_unique_json
-from am_hub_fiscal_iva_deduction_replay import applied, MAX_BYTES as CSV_MAX
+from am_hub_fiscal_iva_deduction_replay import applied, source_perception_inventory, MAX_BYTES as SOURCE_MAX
 from am_hub_fiscal_iva_historical_replay import read_private, _digest, _require, _sha, _filed_on, _declared, _flags
 from am_hub_fiscal_iva_local_check import compare
 from am_hub_fiscal_onboarding import validate_cuit
 
 FORMAT = "AMHUB-IVA-PRIOR-HISTORY-1"
-ROLES = ("ddjj", "acuse", "applied_ret", "applied_perc")
+ROLES = ("ddjj", "acuse", "applied_ret", "applied_perc", "source_perc")
 ZERO = Decimal("0.00")
 
 
@@ -49,7 +49,7 @@ def _manifest(raw, expected_pin, today):
         names = set()
         for role, spec in p["files"].items():
             _require(type(spec) is dict and set(spec) == {"name", "sha256"} and type(spec["name"]) is str and
-                     spec["name"].lower().endswith(".pdf" if role in ("ddjj", "acuse") else ".csv") and
+                     spec["name"].lower().endswith(".pdf" if role in ("ddjj", "acuse") else ".xlsx" if role == "source_perc" else ".csv") and
                      _sha(spec["sha256"]) and spec["sha256"] not in hashes and spec["name"].casefold() not in names)
             hashes.add(spec["sha256"]); names.add(spec["name"].casefold())
     return m, owner, observed, periods
@@ -95,6 +95,7 @@ def review_prior_history(folders, manifest_bytes, *, expected_manifest_sha256, t
         m, owner, observed, periods = _manifest(manifest_bytes, expected_manifest_sha256, today)
         _require(type(folders) is dict and set(folders) == set(periods))
         ret_keys, perc_dated, perc_undated, perc_full = [], [], [], []
+        independent = []
         monthly = {}
         prior_reported = None
         carry = {}
@@ -104,7 +105,7 @@ def review_prior_history(folders, manifest_bytes, *, expected_manifest_sha256, t
             _require(type(locations) is dict and set(locations) == set(ROLES))
             raws = {}
             for role, spec in p["files"].items():
-                b = read_private(Path(locations[role]), spec["name"], limit=CSV_MAX if role.startswith("applied_") else 10_000_000)
+                b = read_private(Path(locations[role]), spec["name"], limit=SOURCE_MAX if role not in ("ddjj", "acuse") else 10_000_000)
                 _require(_digest(b) == spec["sha256"])
                 raws[role] = b
             result = compare(_text(raws["ddjj"]), _text(raws["acuse"]), expected_cuit=owner, expected_period=period,
@@ -116,10 +117,17 @@ def review_prior_history(folders, manifest_bytes, *, expected_manifest_sha256, t
             # Require the full explicit reported deduction rubric; no missing/zero fallback.
             ret = applied(raws["applied_ret"], "ret", period, observed)
             perc = applied(raws["applied_perc"], "perc", period, observed)
+            observed_keys, observed_certificates = source_perception_inventory(raws["source_perc"], period, observed)
+            # Same signed documentary multiset. Identical projected keys are
+            # ambiguous even if multiplicity matches: never assign a certificate
+            # to an applied row from an omitted field.
+            _require(Counter(observed_keys) == Counter(perc) and
+                     max(Counter(k[:-2]+k[-1:] for k in observed_keys).values()) == 1)
+            independent.extend((period, k) for k in observed_certificates)
             r, q = _sums(ret), _sums(perc)
             total = r["net"] + q["net"]
             _require(total == d["deducciones"])
-            monthly[period] = dict(pair_match=True, declared_net=d["deducciones"], applied_net=total, ret=r, perc=q)
+            monthly[period] = dict(pair_match=True, declared_net=d["deducciones"], applied_net=total, ret=r, perc=q, independent_perception_signed_multiset_match=True, independent_perception_rows=len(observed_keys))
             if prior_reported is not None:
                 carry[period] = dict(technical_matches_previous_reported=prior_reported['tecnico_favor'] == d['tecnico_anterior'],
                                      free_net_matches_previous_reported=prior_reported['libre_favor'] == d['libre_anterior_neto'],
@@ -142,7 +150,7 @@ def review_prior_history(folders, manifest_bytes, *, expected_manifest_sha256, t
         ret_counter = Counter(key for _, key in ret_keys)
         dated_counter = Counter(key for _, key in perc_dated)
         full_counter = Counter(key for _, key in perc_full)
-        holds = ["external_documentary_scope_not_production_authority", "applied_csv_owner_not_embedded",
+        holds = ["external_documentary_scope_not_production_authority", "applied_csv_owner_not_embedded", "independent_perception_xlsx_owner_not_embedded",
                  "historical_inventory_completeness_not_proven", "current_source_not_proven",
                  "perception_certificate_and_tax_not_in_applied", "prior_use_eligibility_not_proven"]
         ret_cross, ret_occ, ret_max = _cross_groups(ret_keys)
@@ -154,6 +162,32 @@ def review_prior_history(folders, manifest_bytes, *, expected_manifest_sha256, t
                           perception_signed_key_groups_repeated=sum(n > 1 for n in full_counter.values()),
                           perception_document_cross_month_groups=perc_cross, perception_document_cross_month_occurrences=perc_occ,
                           perception_document_cross_month_max_periods=perc_max)
+        # This inventory uses the independent source's TAX and CERTIFICATE,
+        # never substitutes them into a historical applied CSV. All groups
+        # are documentary ambiguity, not legal duplicate or eligibility.
+        cert_groups, doc_groups = defaultdict(list), defaultdict(list)
+        for period, k in independent:
+            tax, regime, agent, cert, when, doc, doc_type, amount = k
+            cert_groups[(tax, regime, agent, int(cert))].append((period, cert, when, doc, doc_type, amount))
+            doc_groups[(tax, regime, agent, int(doc))].append((period, cert, when, doc, doc_type, amount))
+        cross_cert = [rows for rows in cert_groups.values() if len({row[0] for row in rows}) > 1]
+        cross_doc = [rows for rows in doc_groups.values() if len({row[0] for row in rows}) > 1]
+        independent_collisions = dict(
+            certificate_cross_period_groups=len(cross_cert),
+            certificate_occurrences=sum(map(len, cross_cert)),
+            certificate_same_literal_conflicting_payload_groups=sum(len({r[1] for r in rows}) == 1 and len({r[2:] for r in rows}) > 1 for rows in cross_cert),
+            certificate_numeric_alias_groups=sum(len({r[1] for r in rows}) > 1 for rows in cross_cert),
+            document_cross_period_groups=len(cross_doc),
+            document_occurrences=sum(map(len, cross_doc)),
+            document_distinct_literal_certificates=sum(len({r[1] for r in rows}) for rows in cross_doc),
+            document_distinct_amounts=sum(len({r[-1] for r in rows}) for rows in cross_doc),
+            document_groups_with_repeated_canonical_certificates=sum(len({int(r[1]) for r in rows}) < len(rows) for rows in cross_doc),
+        )
+        holds.append("independent_certificate_observed_not_applied_identity")
+        if cross_cert:
+            holds.append("potential_independent_perception_certificate_collision")
+        if cross_doc:
+            holds.append("independent_recurring_document_requires_review")
         holds.append("gross_prior_credit_and_uses_not_independently_verified")
         if any(not (v["technical_matches_previous_reported"] and v["free_net_matches_previous_reported"]) for v in carry.values()):
             holds.append("reported_carry_difference_requires_review")
@@ -162,7 +196,7 @@ def review_prior_history(folders, manifest_bytes, *, expected_manifest_sha256, t
         if any(v for k, v in collisions.items() if k.startswith("perception_")):
             holds.append("ambiguous_perception_document_collisions")
         return dict(mode="PRIOR_HISTORY_DOCUMENTARY_ONLY", disposition="historical_five_period_documentary_match",
-                    future_deductions_ready=False, **_flags(), periods=monthly, reported_carry=carry, collisions=collisions, holds=holds)
+                    future_deductions_ready=False, **_flags(), periods=monthly, reported_carry=carry, collisions=collisions, independent_perception_collisions=independent_collisions, holds=holds)
     except Exception:
         return held()
 
