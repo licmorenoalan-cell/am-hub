@@ -16,6 +16,10 @@ from am_hub_fiscal_dispatch import ART, Queue
 from datetime import datetime, timedelta
 
 
+def _signature_reply():
+    return Response({"data":[dict(name="Contable",content="Depto. Contable")]})
+
+
 class Download:
     status_code=200
 
@@ -76,11 +80,12 @@ def setup(tmp_path):
         Response({"data":{"attachments":[dict(attachmentName=f"{k.upper()} IVA {scope.period}.pdf",attachmentId=str(i))
                                          for i,k in enumerate(documents,1)]}}),
         *[Download(v) for v in documents.values()],
-        Response({"data":{"content":body_html(normalized)}}),
+        Response({"data":{"content":body_html(normalized)+"<br>Depto. Contable"}}),
+        _signature_reply(),
     ]
     create=[Response({"access_token":"demo"}),Response({"data":[dict(name="Contable",content="Depto. Contable")]}),
-            *[Response({"data":dict(attachmentName="fixture.pdf",attachmentPath="path",storeName="demo")})
-              for _ in documents],Response({"data":{"messageId":"456"}})]
+            *[Response({"data":dict(attachmentName=f"{k.upper()} IVA {scope.period}.pdf",attachmentPath="path",storeName=k)})
+              for k in sorted(documents)],Response({"data":{"messageId":"456"}})]
     return (tmp_path/"fiscal-draft-journal.sqlite3", scope, proof, fields, documents), config, day, create, read
 
 
@@ -266,11 +271,11 @@ def test_zoho_readback_checks_calendar_href_not_just_link_label():
         *[Download(v) for _,v in attachments],
     ]
     html = body_html(fields)
-    verified = ZohoDraftClient(config,Session(replies+[Response({"data":{"content":html}})]))
+    verified = ZohoDraftClient(config,Session(replies+[Response({"data":{"content":html+"<br>Depto. Contable"}}),_signature_reply()]))
     assert verified.verify_draft("456",fields,[pdf])["attachments"]==2
     for bad in (html.replace("calendar.google.com","example.invalid"),
                 html.replace("20261223","20261224")):
-        client=ZohoDraftClient(config,Session(replies+[Response({"data":{"content":bad}})]))
+        client=ZohoDraftClient(config,Session(replies+[Response({"data":{"content":bad+"<br>Depto. Contable"}}),_signature_reply()]))
         with pytest.raises(ZohoDraftError,match="enlaces de calendario"):
             client.verify_draft("456",fields,[pdf])
 
@@ -339,7 +344,7 @@ def test_combined_notice_readback_and_durable_restart(tmp_path):
     create = Session([
         Response({"access_token": "fixture"}),
         Response({"data": [dict(name="Contable", content="Depto. Contable")]}),
-        *[Response({"data": dict(attachmentName=name, attachmentPath="fixture", storeName="fixture")})
+        *[Response({"data": dict(attachmentName=name, attachmentPath="fixture", storeName=name)})
           for name, _ in files],
         Response({"data": {"messageId": message_id}}),
     ])
@@ -366,6 +371,7 @@ def test_combined_notice_readback_and_durable_restart(tmp_path):
                                                for i, (name, _) in enumerate(files, 1)]}}),
             *[Download(payload) for _, payload in attachments],
             Response({"data": {"content": content + "<br>Depto. Contable"}}),
+            _signature_reply(),
         ])
 
     def no_post():
@@ -408,7 +414,7 @@ def test_payable_queue_to_zoho_http_contract_and_restart(setup):
     create = [
         Response({"access_token": "fixture"}),
         Response({"data": [dict(name="Contable", content="Depto. Contable")]}),
-        *[Response({"data": dict(attachmentName=name, attachmentPath="fixture", storeName="fixture")})
+        *[Response({"data": dict(attachmentName=name, attachmentPath="fixture", storeName=name)})
           for name, _ in attachments],
         Response({"data": {"messageId": "456"}}),
     ]
@@ -421,6 +427,7 @@ def test_payable_queue_to_zoho_http_contract_and_restart(setup):
                                            for i, (name, _) in enumerate(attachments, 1)]}}),
         *[Download(payload) for _, payload in attachments],
         Response({"data": {"content": body_html(notice) + "<br>Depto. Contable"}}),
+        _signature_reply(),
     ]
     session = Session(create + read * 2)
     box = ZohoDraftClient(config, session)
@@ -531,3 +538,103 @@ def test_private_zoho_worker_rejects_out_of_scope_transport_before_http(setup, m
     with pytest.raises(ZohoDraftError, match="Descarga fuera"):
         box._verify_attachment(account + "/messages/1/attachments/2", {}, b"fixture")
     assert not session.calls
+
+
+@pytest.mark.parametrize("tax", ["IVA", "Ingresos Brutos · ARBA Local", "Ingresos Brutos · Convenio Multilateral CM03"])
+@pytest.mark.parametrize("result", ["Sin saldo", "Saldo a favor", "A pagar"])
+def test_exact_rest_readback_declines_added_or_hidden_content_for_every_route(tax, result):
+    fields = dict(cliente="Fixture", email="fixture@example.com", impuesto=tax, periodo="2026-11",
+                  monto="0" if result == "Sin saldo" else "123,45", resultado=result,
+                  vencimiento="23/12/2026" if result == "A pagar" else "", formato_aviso="tabla_vep",
+                  numero_vep="999123456" if result == "A pagar" else "", marca_calendario="20261221T030000Z")
+    config = ZohoConfig("fixture","fixture","fixture","123","fixture@example.com")
+    pdfs = [("ddjj.pdf", b"%PDF-fixture-DDJJ"),("acuse.pdf", b"%PDF-fixture-acuse")]
+    if result == "A pagar":
+        pdfs.append(("vep.pdf",b"%PDF-fixture-VEP"))
+    files=pdfs+calendar_attachments(fields)
+    html = body_html(fields)+"<br>Depto. Contable"
+    def mailbox(body, recipient=fields["email"], ids=None, signature=None):
+        return Session([Response({"access_token":"fixture"}),
+            Response({"data":[dict(folderType="Drafts",folderId="33")]}),
+            Response({"data":dict(folderId="33",messageId="456",subject=notice_subject(fields),
+                toAddress=recipient,fromAddress=config.from_address)}),
+            Response({"data":{"attachments":[dict(attachmentName=n,attachmentId=str(i))
+                for (n,_),i in zip(files,ids or range(1,len(files)+1))]}}),
+            *[Download(v) for _,v in files], Response({"data":{"content":body}}),
+            signature or _signature_reply()])
+    session=mailbox(html,recipient="Fixture <fixture@example.com>")
+    assert ZohoDraftClient(config,session).verify_draft("456",fields,pdfs)["attachments"] == len(files)
+    for body in (html+"<p>Importe adicional $999</p>", "<p>Otro cliente</p>"+html,
+                 html.replace("<p>","<p style=\"display:none\">",1),
+                 html.replace("Depto. Contable","Depto. Contable — otros datos"),
+                 html.removesuffix("<br>Depto. Contable"), html+"<img src=\"https://example.invalid/x\">",
+                 html.replace("Saludos!","Saludos!<a href=\"https://example.invalid/x\">x</a>")):
+        with pytest.raises(ZohoDraftError):
+            ZohoDraftClient(config,mailbox(body)).verify_draft("456",fields,pdfs)
+    for recipient in ("fixture@example.com,", "fixture@example.com;", "fixture@example.com <fixture@example.com>",
+                      "fixture@example.com\r\n", "Fixture <fixture@example.com>, other@example.com"):
+        with pytest.raises(ZohoDraftError,match="destinatarios"):
+            ZohoDraftClient(config,mailbox(html,recipient=recipient)).verify_draft("456",fields,pdfs)
+    with pytest.raises(ZohoDraftError,match="repetidos"):
+        ZohoDraftClient(config,mailbox(html,ids=[1]*len(files))).verify_draft("456",fields,pdfs)
+    with pytest.raises(ZohoDraftError,match="firma Contable"):
+        ZohoDraftClient(config,mailbox(html,signature=Response({"data":[]}))).verify_draft("456",fields,pdfs)
+    with pytest.raises(ZohoDraftError,match="firma Contable"):
+        ZohoDraftClient(config,mailbox(html,signature=Response({"data":[dict(name="Contable",
+            content="Depto. Contable — firma nueva")]}))).verify_draft("456",fields,pdfs)
+    assert all(method == "GET" or url.endswith("/oauth/v2/token") for (method,url),_ in session.calls)
+
+
+def test_ambiguous_readback_does_not_recreate_after_modified_body(setup):
+    args, config, day, create, read = setup
+    wrong = read.copy()
+    wrong[-2] = Response({"data":{"content":read[-2].body["data"]["content"] + "<p>Otro importe</p>"}})
+    s=Session(create+wrong+read)
+    box=ZohoDraftClient(config,s)
+    assert run(*args,box,day,allow_submit=True,absence_reviewed=True).startswith("Revisión humana")
+    assert run(*args,box,day,allow_submit=True,absence_reviewed=True).startswith("Borrador verificado")
+    assert sum(method=="POST" and url.endswith("/messages") for (method,url),_ in s.calls)==1
+
+
+def test_documented_provider_wrapping_the_entire_body_not_a_substring():
+    from am_hub_zoho_drafts import _exact_or_wrapped_html
+    expected='<p>IVA $123,45</p><table><tr><td>A pagar</td><td>23/12</td></tr></table><br>Depto. Contable'
+    wrapped='<meta content="text/html;charset=UTF-8"><div style="font-family:Arial;font-size:12pt">'+expected.replace('IVA $123,45','<span style="font-family: Arial">IVA</span> $123,45')+'</div>'
+    assert _exact_or_wrapped_html(wrapped,expected)
+    for altered in (wrapped.replace('font-size:12pt','display:none'),
+                    wrapped.replace('font-family: Arial','visibility:hidden'),
+                    wrapped.replace('A pagar','A pagar '),
+                    wrapped.replace('<td>23/12','<td colspan="2">23/12'),
+                    wrapped.replace('</div>','<p>Otra deuda</p></div>'),
+                    wrapped.replace('</div>','<img src="https://example.invalid/x"></div>'),
+                    wrapped.replace('</div>','<!--texto--></div>'),
+                    wrapped.replace('</div>','</div><p>Otro cliente</p>'),
+                    wrapped.replace('</div>','</span>')):
+        assert not _exact_or_wrapped_html(altered,expected)
+
+
+def test_wrappers_cannot_activate_existing_css_or_html_nonvoid_self_closing():
+    from am_hub_zoho_drafts import _exact_or_wrapped_html
+    expected='<p>IVA $123,45</p><br><style>.secret{display:none}#off{visibility:hidden}</style>Depto. Contable'
+    assert _exact_or_wrapped_html(expected,expected)
+    assert not _exact_or_wrapped_html('<div>'+expected+'</div>',expected)
+    for observed in (expected.replace('IVA $123,45','<span class="secret">IVA $123,45</span>'),
+                     '<div id="off">'+expected+'</div>',
+                     expected.replace('IVA $123,45','<span class="secret"/>IVA $123,45'),
+                     expected.replace('IVA $123,45','<span style="font-size:12pt"/>IVA $123,45'),
+                     '<span>'+expected+'</span>'):
+        assert not _exact_or_wrapped_html(observed,expected)
+
+
+@pytest.mark.parametrize("css,decorate", [
+    ('<style>span{display:none}</style>',lambda v:v.replace('IVA $123,45','<span>IVA $123,45</span>')),
+    ('<style>div p{display:none}</style>',lambda v:'<div>'+v+'</div>'),
+    ('<style>[style]{visibility:hidden}</style>',lambda v:v.replace('IVA $123,45','<span style="font-size:12pt">IVA $123,45</span>')),
+    ('<link rel="stylesheet" href="https://example.invalid/s.css"/>',lambda v:'<div>'+v+'</div>'),
+    ('<iframe src="https://example.invalid/"/>',lambda v:'<div>'+v+'</div>'),
+])
+def test_nonexact_readback_with_active_template_requires_exact_bytes(css,decorate):
+    from am_hub_zoho_drafts import _exact_or_wrapped_html
+    expected='<p>IVA $123,45</p><br>'+css+'Depto. Contable'
+    assert _exact_or_wrapped_html(expected,expected)
+    assert not _exact_or_wrapped_html(decorate(expected),expected)

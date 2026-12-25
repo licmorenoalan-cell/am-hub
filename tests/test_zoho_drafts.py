@@ -38,6 +38,13 @@ class DraftTests(unittest.TestCase):
         s=Session([self.replies()[0],Response({'data':[]})])
         with self.assertRaises(ZohoDraftError): ZohoDraftClient(self.config,s).create_draft(self.fields,self.files)
         self.assertEqual(len(s.calls),2)
+    def test_mismatched_upload_name_or_reused_reference_never_creates_draft(self):
+        for idx,value in [(2,dict(attachmentName='other.pdf',attachmentPath='path',storeName='store')),
+                          (3,dict(attachmentName='vencimiento.ics',attachmentPath='path',storeName='store'))]:
+            responses=self.replies();responses[idx]=Response({'data':[value]});s=Session(responses)
+            with self.assertRaisesRegex(ZohoDraftError,'adjunto único'):
+                ZohoDraftClient(self.config,s).create_draft(self.fields,self.files)
+            self.assertFalse(any(m=='POST' and u.endswith('/messages') for (m,u),_ in s.calls))
     def test_api_transport_blocks_send_and_template_even_if_called_directly(self):
         s=Session([])
         client=ZohoDraftClient(self.config,s)
@@ -47,6 +54,18 @@ class DraftTests(unittest.TestCase):
             with self.assertRaises(ZohoDraftError):
                 client._request('POST',endpoint,json=payload)
         self.assertFalse(s.calls)
+    def test_base_transport_denies_non_approved_get_and_binary_paths(self):
+        s=Session([]); client=ZohoDraftClient(self.config,s)
+        base='https://mail.zoho.com/api/accounts/123/folders'
+        for url in ('https://example.invalid/','https://mail.zoho.com/api/accounts/999/folders',
+                    base+'/33/messages/1/details?other=1',base+'/33/messages/search'):
+            with self.assertRaises(ZohoDraftError): client._request('GET',url)
+        with self.assertRaises(ZohoDraftError): client._verify_attachment('https://example.invalid',{},b'test')
+        self.assertFalse(s.calls)
+    def test_non_numeric_create_response_is_ambiguous_not_verified(self):
+        replies=self.replies();replies[-1]=Response({'data':{'messageId':'not-an-id'}});s=Session(replies)
+        with self.assertRaises(ZohoDraftError): ZohoDraftClient(self.config,s).create_draft(self.fields,self.files)
+        self.assertEqual(len(s.calls),5)
     def test_token_error_sanitized(self):
         s=Session([Response({'error':'secret'},401)])
         with self.assertRaises(ZohoDraftError) as e: ZohoDraftClient(self.config,s).create_draft(self.fields,self.files)

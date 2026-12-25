@@ -29,6 +29,120 @@ class _NoticeLinks(HTMLParser):
                 self.links.append((label, hrefs))
             self.active = None
 
+def _exact_or_wrapped_html(observed, expected):
+    """Exact UTF-8 or a restricted, balanced provider wrapping; never a substring."""
+    from html.entities import name2codepoint
+    from xml.etree import ElementTree
+
+    def clean_wrapper(attributes):
+        # Match the native bridge's deliberately narrow safe decoration. Do not
+        # ignore visibility, color, positioning, event handlers or unknown CSS.
+        for key, value in attributes.items():
+            # Unknown classes/IDs may match CSS already present in the signature.
+            # Only bounded inline font decoration is transparent.
+            if key == "style":
+                for declaration in value.split(";"):
+                    if not declaration.strip():
+                        continue
+                    name, sep, item = declaration.partition(":")
+                    patterns = {"font-family": r"[A-Za-z ,'\"-]{1,100}",
+                                "font-size": r"(?:[89]|1[0-9]|2[0-4])(?:pt|px)"}
+                    if not sep or name.strip().lower() not in patterns or not re.fullmatch(
+                            patterns[name.strip().lower()],item.strip()):
+                        return False
+            else:
+                return False
+        return True
+
+    def canonical(value):
+        if len(value.encode()) > 256_000 or re.search(r"<!|<\?",value):
+            return None
+        # Permit documented HTML void tags and equivalent HTML entities only;
+        # malformed markup or a different token is not repaired or discarded.
+        value = re.sub(r"&([A-Za-z][A-Za-z0-9]+);", lambda m: m[0] if m[1] in
+                       {"amp","lt","gt","quot","apos"} or m[1] not in name2codepoint
+                       else f"&#{name2codepoint[m[1]]};", value)
+        if any(tag.lower() not in {"br","meta","img","hr","wbr"} for tag in re.findall(
+                r"<([A-Za-z][A-Za-z0-9:_-]*)\b[^<>]*?/\s*>", value)):
+            # XML permits self-closed spans/divs; HTML does not. Their slash
+            # can change the scope of the formatting in the actual mail.
+            return None
+        value = re.sub(r"<(br|meta|img|hr|wbr)(\s[^<>]*?)?(?<!/)>" ,r"<\1\2/>",value)
+        try:
+            root = ElementTree.fromstring("<fixture>"+value+"</fixture>")
+        except (ValueError, ElementTree.ParseError):
+            return None
+        # Even bare added spans/divs can activate a selector in unchanged CSS.
+        # For such a template accept exact bytes only, never normalized markup.
+        active = {"style", "link", "script", "iframe", "object", "embed", "svg", "math", "base"}
+        if any(node.tag.rsplit("}",1)[-1].casefold() in active for node in root.iter()):
+            return None
+        # A leading exact UTF-8 meta and one or more whole-body div wrappers
+        # may be injected by Zoho. Ignore layout whitespace outside the body,
+        # not around in-body text, amounts, links or table cells.
+        def whitespace(text):
+            return text is None or not text.strip(" \t\r\n")
+        children=list(root)
+        if (children and children[0].tag == "meta" and children[0].attrib in
+                ({"content":"text/html;charset=UTF-8"}, {"charset":"UTF-8"})
+                and whitespace(root.text) and whitespace(children[0].text) and not len(children[0])):
+            root.text=children[0].tail
+            root.remove(children[0])
+        while (len(root)==1 and root[0].tag=="div" and whitespace(root.text)
+                and whitespace(root[0].tail) and clean_wrapper(root[0].attrib)):
+            root=root[0]
+        tokens=[]
+        def add_text(text):
+            if text:
+                if tokens and tokens[-1][0]=="text":
+                    tokens[-1]=( "text", tokens[-1][1]+text )
+                else:
+                    tokens.append(("text",text))
+        def walk(node, depth=0):
+            if depth>80 or len(tokens)>20_000:
+                raise ValueError
+            transparent=(node.tag=="span" and clean_wrapper(node.attrib)
+                         and all(child.tag in {"span","b","strong","em","i","u","a"}
+                                 for child in node.iter() if child is not node))
+            if not transparent:
+                tokens.append(("start",node.tag,tuple(sorted(node.attrib.items()))))
+            add_text(node.text)
+            for child in node:
+                walk(child,depth+1)
+                add_text(child.tail)
+            if not transparent:
+                tokens.append(("end",node.tag))
+        try:
+            if not whitespace(root.text):
+                add_text(root.text)
+            for child in root:
+                walk(child)
+                add_text(child.tail)
+        except (ValueError,RecursionError):
+            return None
+        return tokens if tokens else None
+
+    if observed.encode()==expected.encode():
+        return True
+    baseline, remote=canonical(expected),canonical(observed)
+    return baseline is not None and baseline==remote
+
+
+def _single_address(value, expected):
+    """Exact approved mailbox; a malformed multi-address header must not normalize away."""
+    from html import unescape
+    if not isinstance(value, str) or not isinstance(expected, str):
+        return False
+    value = unescape(value)
+    mailbox = r"[A-Za-z0-9_.+%-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
+    if not re.fullmatch(mailbox, expected):
+        return False
+    if value.casefold() == expected.casefold():
+        return True
+    match = re.fullmatch(r"[^<>,;\r\n@]*<(" + mailbox + r")>", value)
+    return bool(match and match.group(1).casefold() == expected.casefold())
+
+
 class ZohoDraftError(RuntimeError):
     pass
 
@@ -57,8 +171,12 @@ class ZohoDraftClient:
 
     def _request(self,method,url,**kwargs):
         # Never retry POST: a timeout can mean the draft already exists.
-        messages = self.config.mail_url+'/api/accounts/'+self.config.account_id+'/messages'
-        if method not in ('GET','POST') or (method == 'POST' and not (
+        root = self.config.mail_url+'/api/accounts'
+        messages = root+'/'+self.config.account_id+'/messages'
+        folders = root+'/'+self.config.account_id+'/folders'
+        allowed_get = (url in (root, root+'/signature', folders) or re.fullmatch(
+            re.escape(folders)+r'/[0-9]{1,24}/messages/[0-9]{1,24}/(?:details|attachmentinfo|content)',url))
+        if (method == 'GET' and not allowed_get) or method not in ('GET','POST') or (method == 'POST' and not (
                 url in (self.config.accounts_url+'/oauth/v2/token', messages+'/attachments')
                 or (url == messages and (kwargs.get('json') or {}).get('mode') == 'draft'))):
             raise ZohoDraftError('Operación fuera del alcance de borradores de Zoho.')
@@ -88,27 +206,23 @@ class ZohoDraftClient:
     def verify_draft(self, message_id, fields, attachments):
         """Read only an exact ID from this account's Drafts folder."""
         from collections import Counter
-        from email.utils import getaddresses
-        from html import unescape
         from am_hub_payment_notice import notice_subject, named_attachments, calendar_attachments, body_html
-        if not re.fullmatch(r'\d+', str(message_id)):
+        if not re.fullmatch(r'[0-9]{1,24}', str(message_id)):
             raise ValueError('Identificador Zoho inválido.')
         headers=self._headers()
         base=self.config.mail_url+'/api/accounts/'+self.config.account_id+'/folders'
         data=self._request('GET',base,headers=headers).get('data')
         folders=[str(x.get('folderId')) for x in data if isinstance(x,dict) and
                  x.get('folderType')=='Drafts'] if isinstance(data,list) else []
-        if len(folders)!=1 or not re.fullmatch(r'\d+',folders[0]):
+        if len(folders)!=1 or not re.fullmatch(r'[0-9]{1,24}',folders[0]):
             raise ZohoDraftError('No se verificó la carpeta Borradores.')
         path=f'{base}/{folders[0]}/messages/{message_id}'
         detail=self._request('GET',path+'/details',headers=headers).get('data')
-        def addresses(value):
-            return sorted(a.casefold() for _,a in getaddresses([unescape(str(value))]) if a)
         if (not isinstance(detail,dict) or str(detail.get('folderId'))!=folders[0]
                 or str(detail.get('messageId'))!=str(message_id)
                 or detail.get('subject')!=notice_subject(fields)
-                or addresses(detail.get('toAddress'))!=addresses(fields['email'])
-                or addresses(detail.get('fromAddress'))!=addresses(self.config.from_address)
+                or not _single_address(detail.get('toAddress'), fields['email'])
+                or not _single_address(detail.get('fromAddress'), self.config.from_address)
                 or any(str(detail.get(k,'')).strip().casefold() not in ('','not provided')
                        for k in ('ccAddress','bccAddress'))):
             raise ZohoDraftError('No coincide el borrador, su asunto o sus destinatarios.')
@@ -119,26 +233,37 @@ class ZohoDraftClient:
                 or Counter(str(v.get('attachmentName')) for v in values)!=Counter(n for n,_ in expected)):
             raise ZohoDraftError('Los adjuntos del borrador no coinciden.')
         expected_bytes=dict(expected)
-        for attachment in values:
-            ident=str(attachment.get('attachmentId'))
-            if not re.fullmatch(r'\d+',ident):
+        identifiers = [str(v.get('attachmentId')) for v in values]
+        if len(expected_bytes) != len(expected) or len(set(identifiers)) != len(identifiers):
+            raise ZohoDraftError('Adjuntos o identificadores repetidos; no se confirmó el borrador.')
+        for attachment, ident in zip(values, identifiers):
+            if not re.fullmatch(r'[0-9]{1,24}',ident):
                 raise ZohoDraftError('Zoho no devolvió un identificador de adjunto verificable.')
             self._verify_attachment(path+'/attachments/'+ident,headers,
                                     expected_bytes[attachment['attachmentName']])
         body=self._request('GET',path+'/content',headers=headers).get('data')
-        def visible(value):
-            return ' '.join(unescape(re.sub(r'<[^>]*>', ' ', value)).split())
         expected_html = body_html(fields)
         if (not isinstance(body,dict) or not isinstance(body.get('content'),str)
-                or visible(expected_html) not in visible(body['content'])):
+                or len(body['content'].encode()) > 256_000):
             raise ZohoDraftError('No se confirmó el contenido del borrador.')
+        # The saved form contains the existing institutional signature. Do not
+        # accept arbitrary suffixes, invisible text, HTML rewrites or a missing
+        # signature. Allow only the restricted documented provider wrappers.
+        signature = select_accounting_signature(self._request('GET', self.config.mail_url+
+                                                '/api/accounts/signature',headers=headers))
+        expected_html += '<br>'+signature
         if _NoticeLinks(expected_html).links != _NoticeLinks(body['content']).links:
             raise ZohoDraftError('No coinciden los enlaces de calendario del borrador.')
+        if not _exact_or_wrapped_html(body['content'],expected_html):
+            raise ZohoDraftError('No se confirmó el contenido del borrador o su firma Contable.')
         return {'message_id':str(message_id),'attachments':len(values)}
 
     def _verify_attachment(self,url,headers,expected):
         """Compare the raw stream within the approved byte budget; never save it."""
         from hashlib import sha256
+        folders = self.config.mail_url+"/api/accounts/"+self.config.account_id+"/folders"
+        if not re.fullmatch(re.escape(folders)+r"/[0-9]{1,24}/messages/[0-9]{1,24}/attachments/[0-9]{1,24}",url):
+            raise ZohoDraftError("Descarga fuera del alcance de borradores de Zoho.")
         digest=sha256()
         size=0
         try:
@@ -171,6 +296,8 @@ class ZohoDraftClient:
             prepared.append((name,data,'application/pdf'))
         for name,ics in calendar_attachments(fields):
             prepared.append((name,ics,'text/calendar'))
+        if len({name for name,_,_ in prepared}) != len(prepared):
+            raise ValueError('Nombres de adjunto repetidos.')
         headers=self._headers()
         signatures=self._request('GET',self.config.mail_url+'/api/accounts/signature',headers=headers)
         signature=select_accounting_signature(signatures)
@@ -181,15 +308,20 @@ class ZohoDraftClient:
                 params={'uploadType':'multipart','isInline':'false'},files={'attach':(name,data,mimetype)})
             entries=uploaded.get('data',[])
             if isinstance(entries,dict): entries=[entries]
-            if len(entries)!=1 or not all(entries[0].get(k) for k in ('attachmentName','attachmentPath','storeName')):
-                raise ZohoDraftError('Zoho no confirmó el adjunto. No se creó el borrador.')
-            refs.append({k:entries[0][k] for k in ('attachmentName','attachmentPath','storeName')})
+            keys=('attachmentName','attachmentPath','storeName')
+            if (not isinstance(entries,list) or len(entries)!=1 or not isinstance(entries[0],dict)
+                    or not all(isinstance(entries[0].get(k),str) and entries[0][k] for k in keys)
+                    or entries[0]['attachmentName'] != name
+                    or any((prior['attachmentPath'],prior['storeName']) ==
+                           (entries[0]['attachmentPath'],entries[0]['storeName']) for prior in refs)):
+                raise ZohoDraftError('Zoho no confirmó el adjunto único esperado. No se creó el borrador.')
+            refs.append({k:entries[0][k] for k in keys})
         result=self._request('POST',base,headers=headers,json={
             'fromAddress':self.config.from_address,'toAddress':fields['email'],
             'subject':notice_subject(fields),
             'content':content+'<br>'+signature,'mailFormat':'html','mode':'draft','attachments':refs})
         data=result.get('data',{})
-        if not isinstance(data,dict) or not data.get('messageId'):
+        if not isinstance(data,dict) or not re.fullmatch(r'[0-9]{1,24}',str(data.get('messageId'))):
             raise ZohoDraftError('Respuesta sin identificador. Revisá Borradores antes de reintentar.')
         return {'message_id':str(data['messageId']),'attachments':len(refs)}
 
@@ -198,7 +330,7 @@ def select_accounting_signature(response):
     """Use the existing account signature, never invent a replacement."""
     entries=response.get('data',[])
     if isinstance(entries,dict): entries=[entries]
-    matching=[x for x in entries if str(x.get('name','')).strip().casefold()=='contable']
+    matching=[x for x in entries if isinstance(x,dict) and str(x.get('name','')).strip().casefold()=='contable'] if isinstance(entries,list) else []
     if len(matching)!=1:
         raise ZohoDraftError('No se encontró una única firma Contable en Zoho. No se creó el borrador.')
     content=matching[0].get('content','')
