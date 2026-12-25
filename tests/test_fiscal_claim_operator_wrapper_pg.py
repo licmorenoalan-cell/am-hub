@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 from psycopg.errors import RaiseException
+from psycopg.rows import dict_row
 from sqlalchemy import create_engine
 
 CANDIDATE = Path(__file__).parents[1] / "deploy/fiscal_claim_candidate"
@@ -56,7 +57,13 @@ def test_exact_operator_wrapper_disposable_postgres():
             db.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             db.exec_driver_sql("SET LOCAL search_path=pg_catalog, pg_temp")
             db.exec_driver_sql("SET LOCAL statement_timeout='5s'")
-            return dict(db.exec_driver_sql(READ_QUERY).mappings().one())
+            # Exact static query contains literal SQL LIKE percent patterns;
+            # send through native driver without SQLAlchemy's empty bind map.
+            with db.connection.driver_connection.cursor(row_factory=dict_row) as cur:
+                cur.execute(READ_QUERY, prepare=False)
+                row=cur.fetchone()
+                assert row is not None and cur.fetchone() is None
+                return row
 
     def absent():
         with engine.connect() as db:
@@ -142,9 +149,9 @@ def test_exact_operator_wrapper_disposable_postgres():
             assert db.exec_driver_sql(
                 "SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb "
                 "AND NOT rolcreaterole AND NOT rolreplication, "
-                "NOT has_database_privilege(oid,current_database(),'CREATE'),"
-                "NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=oid OR m.roleid=oid) "
-                "FROM pg_roles WHERE rolname=%s",(OWNER,)).one()==(True,True,True)
+                "NOT has_database_privilege(r.oid,current_database(),'CREATE'),"
+                "NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid) "
+                "FROM pg_roles r WHERE r.rolname=%s",(OWNER,)).one()==(True,True,True)
             assert db.exec_driver_sql(f"SELECT (SELECT count(*) FROM {SCHEMA}.draft_claim),"
                                       f"(SELECT count(*) FROM {SCHEMA}.draft_event)").one()==(0,0)
             assert not db.exec_driver_sql(
