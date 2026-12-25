@@ -5,6 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from psycopg.errors import RaiseException
 from sqlalchemy import create_engine
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
@@ -45,9 +46,12 @@ def test_exact_candidate_postgresql_disposable_fixture():
             return db.exec_driver_sql("SELECT to_regnamespace(%s) IS NULL",(SCHEMA,)).scalar_one()
 
     def error_exact(expected, role=None):
-        with pytest.raises(DBAPIError) as caught:
+        # The exact multi-statement DDL is sent through psycopg's native
+        # driver connection, not SQLAlchemy's wrapped exec_driver_sql.
+        with pytest.raises(RaiseException) as caught:
             apply_under(role)
-        assert expected in str(caught.value.orig)
+        assert caught.value.sqlstate == "P0001"
+        assert caught.value.diag.message_primary == expected
         assert schema_absent(), "DDL transaction must leave no objects after rejection."
 
     def call(function, *args):
