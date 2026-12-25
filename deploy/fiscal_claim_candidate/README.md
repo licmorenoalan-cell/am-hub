@@ -140,3 +140,46 @@ not yet run against PostgreSQL here. In particular,
 test transaction failure + ACLs + unique collision and two concurrent commits
 at READ COMMITTED; retry serialization only if no commit and no external POST
 can have happened, otherwise hold. No production readiness claim.
+
+## Separate exact operator wrapper (review-only, not app code)
+
+The preflight SQL returns **only fixed boolean catalog checks** in an explicit
+read-only transaction. It does not establish that the dashboard role/project
+matches the actual production app primary; independently verify that identity
+and operator authority before even running it. It must report every value true
+before conditional installation can be considered. The managed Supabase role
+may not be a true superuser or able to SET ROLE without a membership edge.
+This candidate rejects that condition; do not grant around or weaken it.
+An existing owner/schema/claim, enabled DDL event trigger, PUBLIC access on
+unrelated tables/columns/sequences, callable PUBLIC security-definer routine,
+or PUBLIC schema/database CREATE causes a hard hold. Do not modify such
+unrelated objects to force pass. The fixed database name is postgres; a
+different database identity requires separate review, never substitute blindly.
+
+The separate review-only install wrapper repeats exact metadata guards, creates
+only the new isolated owner and temporary CREATE on the confirmed postgres DB,
+switches to that owner, embeds the byte-for-byte proven native DDL body, resets
+role and revokes CREATE, verifies new objects/constraints/empty counts before
+COMMIT. No runtime grants. Any failure before commit aborts all changes. No
+drop/delete recovery action in the wrapper; after commit, preserve all claims.
+A post-commit unexpected state is a stop, not an automatic retry. Existing
+active DDL events may cause unrelated writes: preflight and in-transaction
+guard both explicitly refuse enabled DDL event triggers. Do not disable them.
+The operator must independently ensure no concurrent DDL, role/membership or
+ACL administration during the entire preflight/install window; the catalog
+checks do not lock out another privileged administrator. If that exclusive
+maintenance condition cannot be established, stop.
+
+The new optional integration test uses the **same explicit disposable
+fiscal_fixture CI loopback service**, its empty sibling postgres database,
+fixed fixture superuser and verified sibling fixture DB ownership, never any
+application connection. Test-only synthetic AM Hub schema markers and
+event trigger/sequence/definer objects are uniquely scoped and removed after
+proof. It executes the exact wrapper, including actual role create/revoke,
+requires every preflight boolean, proves enabled-trigger refusal and no
+unrelated PUBLIC sequence/definer privileges, transactional rollback of
+owner/schema even after all DDL, and the successful wrapper leaving no runtime
+permissions or rows. The original procedure tests remain separate. These
+tests do not certify a production role, dashboard MFA, application topology
+or authorization. The local machine has no PostgreSQL fixture; full wrapper
+proof must complete in already-authorized test CI before proposing install.
