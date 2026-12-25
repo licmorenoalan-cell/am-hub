@@ -579,6 +579,9 @@ def test_exact_rest_readback_declines_added_or_hidden_content_for_every_route(ta
         ZohoDraftClient(config,mailbox(html,ids=[1]*len(files))).verify_draft("456",fields,pdfs)
     with pytest.raises(ZohoDraftError,match="firma Contable"):
         ZohoDraftClient(config,mailbox(html,signature=Response({"data":[]}))).verify_draft("456",fields,pdfs)
+    with pytest.raises(ZohoDraftError,match="firma Contable"):
+        ZohoDraftClient(config,mailbox(html,signature=Response({"data":[dict(name="Contable",
+            content="Depto. Contable — firma nueva")]}))).verify_draft("456",fields,pdfs)
     assert all(method == "GET" or url.endswith("/oauth/v2/token") for (method,url),_ in session.calls)
 
 
@@ -608,3 +611,15 @@ def test_documented_provider_wrapping_the_entire_body_not_a_substring():
                     wrapped.replace('</div>','</div><p>Otro cliente</p>'),
                     wrapped.replace('</div>','</span>')):
         assert not _exact_or_wrapped_html(altered,expected)
+
+
+def test_wrappers_cannot_activate_existing_css_or_html_nonvoid_self_closing():
+    from am_hub_zoho_drafts import _exact_or_wrapped_html
+    expected='<p>IVA $123,45</p><br><style>.secret{display:none}#off{visibility:hidden}</style>Depto. Contable'
+    assert _exact_or_wrapped_html('<div>'+expected+'</div>',expected)
+    for observed in (expected.replace('IVA $123,45','<span class="secret">IVA $123,45</span>'),
+                     '<div id="off">'+expected+'</div>',
+                     expected.replace('IVA $123,45','<span class="secret"/>IVA $123,45'),
+                     expected.replace('IVA $123,45','<span style="font-size:12pt"/>IVA $123,45'),
+                     '<span>'+expected+'</span>'):
+        assert not _exact_or_wrapped_html(observed,expected)

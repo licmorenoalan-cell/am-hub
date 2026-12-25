@@ -38,10 +38,9 @@ def _exact_or_wrapped_html(observed, expected):
         # Match the native bridge's deliberately narrow safe decoration. Do not
         # ignore visibility, color, positioning, event handlers or unknown CSS.
         for key, value in attributes.items():
-            if key in ("id", "class"):
-                if not re.fullmatch(r"[A-Za-z0-9_ -]{1,120}", value):
-                    return False
-            elif key == "style":
+            # Unknown classes/IDs may match CSS already present in the signature.
+            # Only bounded inline font decoration is transparent.
+            if key == "style":
                 for declaration in value.split(";"):
                     if not declaration.strip():
                         continue
@@ -63,6 +62,11 @@ def _exact_or_wrapped_html(observed, expected):
         value = re.sub(r"&([A-Za-z][A-Za-z0-9]+);", lambda m: m[0] if m[1] in
                        {"amp","lt","gt","quot","apos"} or m[1] not in name2codepoint
                        else f"&#{name2codepoint[m[1]]};", value)
+        if any(tag.lower() not in {"br","meta","img","hr","wbr"} for tag in re.findall(
+                r"<([A-Za-z][A-Za-z0-9:_-]*)\b[^<>]*?/\s*>", value)):
+            # XML permits self-closed spans/divs; HTML does not. Their slash
+            # can change the scope of the formatting in the actual mail.
+            return None
         value = re.sub(r"<(br|meta|img|hr|wbr)(\s[^<>]*?)?(?<!/)>" ,r"<\1\2/>",value)
         try:
             root = ElementTree.fromstring("<fixture>"+value+"</fixture>")
@@ -92,7 +96,9 @@ def _exact_or_wrapped_html(observed, expected):
         def walk(node, depth=0):
             if depth>80 or len(tokens)>20_000:
                 raise ValueError
-            transparent=node.tag=="span" and clean_wrapper(node.attrib)
+            transparent=(node.tag=="span" and clean_wrapper(node.attrib)
+                         and all(child.tag in {"span","b","strong","em","i","u","a"}
+                                 for child in node.iter() if child is not node))
             if not transparent:
                 tokens.append(("start",node.tag,tuple(sorted(node.attrib.items()))))
             add_text(node.text)
