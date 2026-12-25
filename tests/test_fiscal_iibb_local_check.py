@@ -255,3 +255,27 @@ def test_cm03_rejects_unknown_geography_and_duplicate_aliases_not_exact_account_
     # These are real geographic labels but cannot prove which registrations
     # the taxpayer actually holds; the independent SIFERE gate remains mandatory.
     assert cm_pair(CM.replace("buenos aires","misiones"))[2]=="Conciliado"
+
+
+@pytest.mark.parametrize("extra", [
+    "\nResultado: ERROR en la presentación",
+    "\nResultado: Fallida",
+    "\nLa presentación fue denegada",
+    "\nResultado: NO ACEPTADO",
+    "\nObservación: ERROR en la presentación",
+    "\nObservación: Fallida",
+    "\nLa DDJJ ha sido denegada",
+    "\nLa declaración jurada no fue admitida",
+    "\nLa presentación está pendiente",
+    "\nResultado: estado desconocido",
+    "\nDatos adicionales Resultado: No aceptado",
+])
+def test_cm03_explicit_result_or_denial_is_not_document_match(extra):
+    for detail,receipt in ((CM+extra,SIFERE_ACK),(CM,SIFERE_ACK+extra)):
+        with pytest.raises(ValueError):
+            cm_pair(detail,receipt)
+
+
+def test_cm03_unrelated_hypothetical_legal_text_does_not_invalidate_accepted_layout():
+    ack=SIFERE_ACK+"\nSi la presentación hubiera sido denegada, consulte a la autoridad.\n"         "Las consultas históricas por errores de presentación se tramitan por separado.\n"         "Observación: consulte los resultados de su trámite."
+    assert cm_pair(receipt=ack)[2]=="Conciliado"

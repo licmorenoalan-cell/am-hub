@@ -275,12 +275,26 @@ def arba(detail, receipt, *, expected_cuit=None, expected_period=None, expected_
 # Reviewed CM03 print: decimal comma, optional canonical grouped thousands,
 # never an incomplete group, leading dot/zero, or decimal without cents.
 _CM03_MONEY = r"\$[ \t\u00a0]*(-?(?:0|[1-9][0-9]{0,2}(?:\.[0-9]{3})*),[0-9]{2})"
+# Denial vocabulary only on an explicit filing statement or labelled
+# observation; legal/historical prose is not evidence of a denial.
+_CM03_DENIAL_VALUE = (
+    r"(?:error(?:es)?|fallid[oa]|denegad[oa]|invalid[oa]|pendiente|"
+    r"no\s+(?:aceptad[oa]|presentad[oa]|aprobad[oa]|admitid[oa])"
+    r"|no\s+se\s+(?:ha\s+)?(?:aceptado|presentado|aprobado|admitido))"
+)
 _CM03_NEGATIVE = re.compile(
     r"\b(?:rechaz\w*|borrador|en proceso|anulad\w*)\b"
-    r"|\b(?:presentacion|ddjj|declaracion jurada)(?:\s*:\s*|\s+)(?:no\s+"
-    r"(?:aceptad[oa]|presentad[oa]|aprobad[oa]|admitid[oa]|se\s+(?:ha\s+)?(?:aceptado|presentado|aprobado|admitido))|pendiente|invalid[oa]|denegad[oa])\b"
-    r"|(?m:^[ \t]*(?:no[ \t]+(?:aceptad[oa]|presentad[oa]|aprobad[oa]|admitid[oa])|denegad[oa])[ \t]*$)"
+    r"|\b(?:presentacion|ddjj|declaracion jurada)(?:\s*:\s*|\s+)"
+    r"(?:(?:fue|es|esta|resulto|ha\s+sido)\s+|no\s+(?:fue|ha\s+sido)\s+)?"
+    + _CM03_DENIAL_VALUE + r"\b"
+    r"|\bobservacion\s*:\s*" + _CM03_DENIAL_VALUE + r"\b"
+    r"|\bresultado[ \t]*:"  # No Result field exists in the verified print.
+    r"|(?m:^[ \t]*" + _CM03_DENIAL_VALUE + r"[ \t]*$)"
+    # Negative verbalized state: "no fue aceptada" is not "fue no aceptada".
+    r"|\b(?:presentacion|ddjj|declaracion jurada)\s+no\s+(?:fue|ha\s+sido|esta)\s+"
+    r"(?:aceptad[oa]|presentad[oa]|aprobad[oa]|admitid[oa])\b"
 )
+
 
 
 # Geographic names only: this validates row identity, not which jurisdictions
