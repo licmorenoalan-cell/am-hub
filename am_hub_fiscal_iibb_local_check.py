@@ -272,6 +272,17 @@ def arba(detail, receipt, *, expected_cuit=None, expected_period=None, expected_
     return ("ARBA · R-606M",trans,"Conciliado" if footer[0]==money(amount) else "Revisión de saldo","Acuse separado")
 
 
+# Reviewed CM03 print: decimal comma, optional canonical grouped thousands,
+# never an incomplete group, leading dot/zero, or decimal without cents.
+_CM03_MONEY = r"\$[ \t\u00a0]*(-?(?:0|[1-9][0-9]{0,2}(?:\.[0-9]{3})*),[0-9]{2})"
+_CM03_NEGATIVE = re.compile(
+    r"\b(?:rechaz\w*|borrador|en proceso|anulad\w*)\b"
+    r"|\b(?:presentacion|ddjj|declaracion jurada)(?:\s*:\s*|\s+)(?:no\s+"
+    r"(?:aceptad[oa]|presentad[oa]|aprobad[oa]|se\s+(?:ha\s+)?(?:aceptado|presentado|aprobado))|pendiente|invalid[oa])\b"
+    r"|(?m:^[ \t]*no[ \t]+(?:aceptad[oa]|presentad[oa]|aprobad[oa])[ \t]*$)"
+)
+
+
 def _cm03_timestamp(filed, period, observed_on):
     """Bound a filing against a closed period and a trusted observation date."""
     if not re.fullmatch(r"20[0-9]{2}(?:0[1-9]|1[0-2])", period):
@@ -294,11 +305,11 @@ def _cm03_timestamp(filed, period, observed_on):
 def _cm03_header(detail, *, observed_on=None):
     d = normalized(detail)
     if ("jurisdicciones incluidas" not in d or "convenio multilateral" not in d
-            or re.search(r"\b(rechaz\w*|borrador|en proceso|anulad\w*)\b", d)):
+            or _CM03_NEGATIVE.search(d)):
         raise ValueError("Falta la DDJJ CM03 presentada con detalle jurisdiccional.")
     # Official print may omit version in the DDJJ header; if present, only the
     # version confirmed by the archived 5866 receipt is admitted.
-    for label in (r"\bn[°º][ \t]*formulario", r"\bestado", r"(?m)^[ \t]*cuit",
+    for label in (r"\bn[°º][ \t]*formulario", r"\bestado", r"\bcuit",
                   r"(?m)^[ \t]*anticipo", r"(?m)^[ \t]*secuencia",
                   r"\bdatos presentacion arca", r"\bn[°º][ \t]*de transaccion"):
         if len(re.findall(label + r"[ \t]*:", d)) != 1:
@@ -329,14 +340,17 @@ def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transacti
             or (expected_transaction is not None and trans != expected_transaction)
             or (expected_sequence is not None and sequence != expected_sequence)):
         raise ValueError("La DDJJ no corresponde al expediente autorizado.")
-    total = money(field(r"(?m)^\s*total a pagar\s*:\s*" + MONEY + r"\s*$", d))
+    if (len(re.findall(r"\bjurisdicciones incluidas\b", d)) != 1
+            or len(re.findall(r"\btotal a pagar[ \t]*:", d)) != 1):
+        raise ValueError("Tabla jurisdiccional o total CM03 ambiguos.")
+    total = money(field(r"(?m)^\s*total a pagar\s*:\s*" + _CM03_MONEY + r"\s*$", d))
     table = field(r"(?m)^[ \t]*jurisdicciones incluidas[ \t]*\n([\s\S]*?)(?=^[ \t]*total a pagar[ \t]*:)", d)
-    row_pattern = r"[ \t]*([a-z][a-z .-]*?)[ \t]+" + (MONEY + r"[ \t]+") * 5 + MONEY + r"[ \t]*"
+    row_pattern = r"[ \t]*([a-z][a-z .-]*?)[ \t]+" + (_CM03_MONEY + r"[ \t]+") * 5 + _CM03_MONEY + r"[ \t]*"
     rows, headings = [], []
     for line in table.splitlines():
         if not line.strip():
             continue
-        if re.search(MONEY, line):
+        if "$" in line:
             match = re.fullmatch(row_pattern, line)
             if not match:
                 raise ValueError("Renglón monetario jurisdiccional incompleto o no reconocido.")
@@ -351,6 +365,11 @@ def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transacti
         "jurisdiccion anticipo valores restan valores suman a favor a favor fisco a pagar impuesto contribuyente determinado",
     }:
         raise ValueError("Encabezado jurisdiccional CM03 no reconocido.")
+    # The verified one-page DDJJ has no monetary amounts outside its table
+    # and final total. Reject trailing rows, hidden tables and malformed extra
+    # dollar tokens rather than silently dropping them.
+    if d.count("$") != len(rows) * 6 + 1:
+        raise ValueError("Importes CM03 fuera de la tabla y total reconocidos.")
     # Final aggregate row is also printed; require it and the detail to agree.
     labels = [row[0].strip() for row in rows]
     if len(rows) < 2 or labels[-1] != "totales" or len(set(labels)) != len(labels):
@@ -378,8 +397,10 @@ def check_sifere_receipt(receipt, *, expected_cuit, expected_period, expected_tr
     field(r"^[ \t]*organismo recaudador:[ \t]*sifere convenio" + join + r"multilateral[ \t]*$", r)
     field(r"^[ \t]*formulario:[ \t]*5866[ \t]+v600[ \t]+-[ \t]+cm presentacion"
           + join + r"y" + join + r"pago[ \t]*$", r)
-    if (re.search(r"\b(rechaz\w*|borrador|en proceso|anulad\w*)\b", r)
-            or re.search(r"(?m)^[ \t]*estado[ \t]*:", r)):
+    if (_CM03_NEGATIVE.search(r)
+            or re.search(r"(?m)^[ \t]*estado[ \t]*:", r)
+            or len(re.findall(r"\bcuit[ \t]*:", r)) != 1
+            or "$" in r):
         # The reviewed 5866 receipt has no separate state field. Do not
         # reinterpret an unexpected status layout as accepted.
         raise ValueError("Acuse SIFERE no aceptado o de layout desconocido.")

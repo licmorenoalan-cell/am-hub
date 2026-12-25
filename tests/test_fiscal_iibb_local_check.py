@@ -188,3 +188,43 @@ def test_cm03_future_observation_does_not_override_real_clock():
     from datetime import date
     with pytest.raises(ValueError):
         cm_pair(observed_on=date(2099,1,1))
+
+
+@pytest.mark.parametrize("extra", [
+    "\njurisdicciones incluidas\nmisiones $ 10,00 $ 0,00 $ 0,00 $ 0,00 $ 10,00 $ 10,00",
+    "\nmisiones $ 10,00 $ 0,00 $ 0,00 $ 0,00 $ 10,00 $ 10,00",
+    "\notro total monetario $ 10,00",
+    "\nimporte oculto $ .10,00",
+    "\nTotal a pagar: no informado",
+    "\nDato CUIT: 00-00000002-7",
+])
+def test_cm03_detail_rejects_trailing_amounts_duplicate_sections_and_hidden_ids(extra):
+    with pytest.raises(ValueError):
+        cm_pair(CM+extra)
+
+
+@pytest.mark.parametrize("extra", [
+    "\nPresentación no aceptada",
+    "\nDDJJ no presentada",
+    "\nDeclaración jurada: no\n aprobada",
+    "\nPresentación no se ha aceptado",
+    "\nDato CUIT: 00-00000002-7",
+    "\nimporte $ 0,00",
+])
+def test_cm03_receipt_rejects_negative_status_hidden_ids_and_monetary_rows(extra):
+    with pytest.raises(ValueError):
+        cm_pair(receipt=SIFERE_ACK+extra)
+
+
+@pytest.mark.parametrize("malformed", [".90,00","09,00","0.90,00","90.,00","9.0,00","9,0","90.00","90,000"])
+def test_cm03_requires_canonical_argentine_money(malformed):
+    with pytest.raises(ValueError):
+        cm_pair(CM.replace("$ 90,00","$ "+malformed))
+
+
+def test_cm03_grouped_thousands_and_generic_footer_still_valid():
+    # Grouped thousands are parsed in both detail and aggregate, preserving
+    # the exact six column sums; generic legal non-filing instructions are
+    # not a denial state.
+    detail = CM.replace("$ 90,00","$ 1.090,00").replace("$ 170,00","$ 1.170,00")
+    assert cm_pair(detail, SIFERE_ACK+"\nSi no se presenta la declaración, se aplicará la normativa.")[2] == "Conciliado"
