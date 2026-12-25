@@ -56,6 +56,7 @@ Formulario: 5866 v600 - CM PRESENTACION Y
 CUIT: 00-00000001-9
 Período: 2026-10
 Nro. de Transacción: 9999999991
+Fecha de presentación: 2026-11-03 Hora: 11:23:45
 """
     assert assess(case,receipt=ticket)["state"] == "matched_receipt_detail_pending"
     assert assess(case,detail=CM)["state"] == "separate_receipt_required"

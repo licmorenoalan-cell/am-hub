@@ -86,9 +86,24 @@ def setup(folder, route, scenario):
                                     "totales $ 0,00  $ 0,00  $ 0,00  $ 0,00  $ 0,00  $ 0,00").replace("total a pagar: $ 170,00","total a pagar: $ 0,00")
         ticket = ("Acuse de recibo de DJ\nOrganismo Recaudador: SIFERE CONVENIO MULTILATERAL\n"
                   "Formulario: 5866 v600 - CM PRESENTACION Y\n PAGO\nCUIT: 00-00000001-9\n"
-                  "Período: 2026-11\nNro. de Transacción: 9999999991")
+                  "Período: 2026-11\nNro. de Transacción: 9999999991\nFecha de presentación: 2026-12-03 Hora: 11:23:45")
         pdf(detail,folder,"ddjj.pdf"); pdf(ticket,folder,"acuse.pdf")
-        source.update(source="SIFERE",balance_kind="zero",amount="0.00",jurisdictions=["capital","buenos aires"])
+        # Explicit operator-reviewed documentary fixtures. No SIFERE
+        # consolidated balance is an independent issuer record.
+        from am_hub_fiscal_comarb_review import ISSUERS
+        base = dict(cuit=case.cuit, period=case.period, observed_on=day.isoformat())
+        codes = ["901","902"]
+        monthly = dict(base, source="SIFERE_DDJJ_MENSUALES", transaction=case.reference,
+            sequence=case.sequence, jurisdictions=codes,
+            sha256=pdf("DEMO monthly filing corroboration",folder,"sifere-mensuales.pdf"))
+        payments = [dict(base, source="SIFERE_PAGOS", jurisdiction=code,
+            status="no_movements_observed",
+            sha256=pdf("DEMO empty payments " + code,folder,"sifere-pagos-"+code+".pdf")) for code in codes]
+        from test_fiscal_comarb_review import issuer_text
+        balances = [dict(base, source=ISSUERS[code], jurisdiction=code, balance_kind="zero",amount="0.00") for code in codes]
+        for row in balances:
+            row["sha256"]=pdf(issuer_text(row),folder,"saldo-provincial-"+row["jurisdiction"]+".pdf")
+        dump(folder,"comarb-review.json",dict(scope_sha256=token,monthly=monthly,payments=payments,balances=balances))
     else:
         qr = scenario == "qr"
         ccma_digest=pdf("CCMA synthetic exact monthly observation",folder,"ccma.pdf")
@@ -344,11 +359,33 @@ with patch.object(st,"get_option",side_effect=lambda k: ADDRESS if k=="server.ad
 
 def test_cm03_requires_independent_complete_jurisdiction_inventory(tmp_path):
     folder=tmp_path.resolve(); _,now,_=setup(folder,("IIBB","COMARB"),"zero")
-    source=json.loads((folder/"saldo-review.json").read_text())
-    for inventory in (["capital"],["capital","capital"],["capital","buenos aires","cordoba"]):
-        dump(folder,"saldo-review.json",dict(source,jurisdictions=inventory))
+    source=json.loads((folder/"comarb-review.json").read_text())
+    for balances in ([], source["balances"][:1]):
+        dump(folder,"comarb-review.json",dict(source,balances=balances))
         status,packet=review(folder,now=now,fixture=True)
-        assert status["state"]=="review_jurisdiction_inventory" and packet is None
+        assert status["state"] in {"recover_independent_provincial_balances","review_partial_provincial_balances"}
+        assert packet is None
+        assert status["comarb_evidence"]["jurisdictions"]["902"]["balance"] == "unknown"
+        assert status["comarb_evidence"]["payment"] == "not_verified"
+    for bad in (source["balances"]+[source["balances"][0]],
+                [dict(source["balances"][0],jurisdiction="904")],
+                [dict(source["balances"][0],source="SIFERE")]):
+        dump(folder,"comarb-review.json",dict(source,balances=bad))
+        with pytest.raises(ValueError):
+            review(folder,now=now,fixture=True)
+
+
+def test_legacy_sifere_balance_is_not_independent_provincial_evidence(tmp_path):
+    folder=tmp_path.resolve(); _,now,target=setup(folder,("IIBB","COMARB"),"zero")
+    (folder/"comarb-review.json").unlink()
+    digest=pdf("DEMO consolidated SIFERE no balance",folder,"saldo.pdf")
+    dump(folder,"saldo-review.json",dict(scope_sha256=target["scope_sha256"],source="SIFERE",
+        observed_on=now.date().isoformat(),balance_kind="zero",amount="0.00",
+        payment_status="no_debt_observed",sha256=digest,jurisdictions=["capital","buenos aires"]))
+    status,packet=review(folder,now=now,fixture=True)
+    assert status["state"]=="recover_independent_provincial_balances" and packet is None
+    assert all(v["balance"]=="unknown" for v in status["comarb_evidence"]["jurisdictions"].values())
+    assert status["comarb_evidence"]["payment"]=="not_verified"
 
 
 def test_source_update_even_when_unchanged_amount_requires_new_mailbox_review(tmp_path):
@@ -360,3 +397,23 @@ def test_source_update_even_when_unchanged_amount_requires_new_mailbox_review(tm
     dump(folder,"saldo-review.json",dict(observation,sha256=updated))
     with pytest.raises(ValueError,match="buzón"):
         review(folder,now=now,fixture=True)
+
+
+def test_comarb_each_private_issuer_hash_is_sealed_and_cannot_be_mailbox_evidence(tmp_path):
+    folder=tmp_path.resolve(); _,now,_=setup(folder,("IIBB","COMARB"),"zero")
+    status,packet=review(folder,now=now,fixture=True)
+    assert status["state"]=="review_drafts_and_sent"
+    assert set(dict(packet.fiscal_hashes))=={"ddjj","acuse","source/sifere-mensuales",
+        "source/sifere-pagos-901","source/sifere-pagos-902",
+        "source/saldo-provincial-901","source/saldo-provincial-902"}
+    prior=mailbox(folder,packet,now)
+    (folder/"drafts-review.pdf").write_bytes((folder/"saldo-provincial-901.pdf").read_bytes())
+    prior["drafts"]["sha256"]=dict(packet.fiscal_hashes)["source/saldo-provincial-901"]
+    dump(folder,"mailbox-review.json",prior)
+    with pytest.raises(ValueError,match="duplicado"): review(folder,now=now,fixture=True)
+    mailbox(folder,packet,now)
+    source=json.loads((folder/"comarb-review.json").read_text())
+    from test_fiscal_comarb_review import issuer_text
+    source["balances"][0]["sha256"]=pdf(issuer_text(source["balances"][0])+"\n ",folder,"saldo-provincial-901.pdf")
+    dump(folder,"comarb-review.json",source)
+    with pytest.raises(ValueError,match="buzón"): review(folder,now=now,fixture=True)
