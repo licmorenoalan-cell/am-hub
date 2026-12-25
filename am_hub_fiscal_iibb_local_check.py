@@ -278,9 +278,23 @@ _CM03_MONEY = r"\$[ \t\u00a0]*(-?(?:0|[1-9][0-9]{0,2}(?:\.[0-9]{3})*),[0-9]{2})"
 _CM03_NEGATIVE = re.compile(
     r"\b(?:rechaz\w*|borrador|en proceso|anulad\w*)\b"
     r"|\b(?:presentacion|ddjj|declaracion jurada)(?:\s*:\s*|\s+)(?:no\s+"
-    r"(?:aceptad[oa]|presentad[oa]|aprobad[oa]|se\s+(?:ha\s+)?(?:aceptado|presentado|aprobado))|pendiente|invalid[oa])\b"
-    r"|(?m:^[ \t]*no[ \t]+(?:aceptad[oa]|presentad[oa]|aprobad[oa])[ \t]*$)"
+    r"(?:aceptad[oa]|presentad[oa]|aprobad[oa]|admitid[oa]|se\s+(?:ha\s+)?(?:aceptado|presentado|aprobado|admitido))|pendiente|invalid[oa]|denegad[oa])\b"
+    r"|(?m:^[ \t]*(?:no[ \t]+(?:aceptad[oa]|presentad[oa]|aprobad[oa]|admitid[oa])|denegad[oa])[ \t]*$)"
 )
+
+
+# Geographic names only: this validates row identity, not which jurisdictions
+# are actually registered for the contributor. Their exact coverage still
+# needs independent SIFERE evidence; unknown labels are left for review.
+_CM03_JURISDICTIONS = {
+    "buenos aires", "catamarca", "chaco", "chubut", "cordoba", "corrientes",
+    "entre rios", "formosa", "jujuy", "la pampa", "la rioja", "mendoza",
+    "misiones", "neuquen", "rio negro", "salta", "san juan", "san luis",
+    "santa cruz", "santa fe", "santiago del estero", "tierra del fuego", "tucuman", "caba",
+}
+_CM03_JURISDICTION_ALIASES = {
+    "capital": "caba", "capital federal": "caba", "ciudad autonoma de buenos aires": "caba",
+}
 
 
 def _cm03_timestamp(filed, period, observed_on):
@@ -374,6 +388,11 @@ def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transacti
     labels = [row[0].strip() for row in rows]
     if len(rows) < 2 or labels[-1] != "totales" or len(set(labels)) != len(labels):
         raise ValueError("No se distingue la fila total de las jurisdicciones.")
+    # Recognize aliases only for duplicate detection, never change the text
+    # or infer that the printed inventory is complete for this account.
+    canonical = [_CM03_JURISDICTION_ALIASES.get(label, label) for label in labels[:-1]]
+    if any(label not in _CM03_JURISDICTIONS for label in canonical) or len(set(canonical)) != len(canonical):
+        raise ValueError("Jurisdicción CM03 desconocida o repetida.")
     # Reconcile all six printed monetary aggregates, not only the last.
     # This is a table consistency check, not acceptance of a batch or proof
     # of correctness of the underlying individual tax calculations.
@@ -398,7 +417,7 @@ def check_sifere_receipt(receipt, *, expected_cuit, expected_period, expected_tr
     field(r"^[ \t]*formulario:[ \t]*5866[ \t]+v600[ \t]+-[ \t]+cm presentacion"
           + join + r"y" + join + r"pago[ \t]*$", r)
     if (_CM03_NEGATIVE.search(r)
-            or re.search(r"(?m)^[ \t]*estado[ \t]*:", r)
+            or re.search(r"\bestado[ \t]*:", r)
             or len(re.findall(r"\bcuit[ \t]*:", r)) != 1
             or "$" in r):
         # The reviewed 5866 receipt has no separate state field. Do not

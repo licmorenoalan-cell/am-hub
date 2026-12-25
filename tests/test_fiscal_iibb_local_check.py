@@ -228,3 +228,30 @@ def test_cm03_grouped_thousands_and_generic_footer_still_valid():
     # not a denial state.
     detail = CM.replace("$ 90,00","$ 1.090,00").replace("$ 170,00","$ 1.170,00")
     assert cm_pair(detail, SIFERE_ACK+"\nSi no se presenta la declaración, se aplicará la normativa.")[2] == "Conciliado"
+
+
+@pytest.mark.parametrize("extra", [
+    "\nDatos adicionales Estado: No aceptada",
+    "\nFecha de recepción: 2026-11-03 Estado: PENDIENTE",
+    "\nObservación: DDJJ denegada",
+    "\nObservación: Presentación no admitida",
+])
+def test_cm03_receipt_rejects_structured_or_explicit_denial_anywhere(extra):
+    with pytest.raises(ValueError):
+        cm_pair(receipt=SIFERE_ACK+extra)
+
+
+def test_cm03_official_wrapping_and_unrelated_descriptions_not_denials():
+    ack = SIFERE_ACK.replace("SIFERE CONVENIO MULTILATERAL","SIFERE CONVENIO\n MULTILATERAL")
+    ack += "\nLas consultas históricas sobre presentaciones denegadas se gestionan por separado."
+    assert cm_pair(receipt=ack)[2]=="Conciliado"
+
+
+def test_cm03_rejects_unknown_geography_and_duplicate_aliases_not_exact_account_coverage():
+    with pytest.raises(ValueError):
+        cm_pair(CM.replace("buenos aires","provincia inventada"))
+    with pytest.raises(ValueError):
+        cm_pair(CM.replace("buenos aires","caba"))  # duplicate of legacy capital
+    # These are real geographic labels but cannot prove which registrations
+    # the taxpayer actually holds; the independent SIFERE gate remains mandatory.
+    assert cm_pair(CM.replace("buenos aires","misiones"))[2]=="Conciliado"
