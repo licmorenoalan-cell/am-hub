@@ -27,7 +27,7 @@ from am_hub_fiscal_supervised_observation import _amount
 from am_hub_payment_notice import amount, body_html, calendar_attachments, notice_subject, validate
 
 SOURCES = {("IVA", "NACIONAL"): "SCT", ("IIBB", "BUENOS AIRES"): "ARBA",
-           ("IIBB", "COMARB"): "SIFERE"}
+           ("IIBB", "COMARB"): "PROVINCIAL_ISSUERS"}
 CCMA = {("MONOTRIBUTO", "NACIONAL"), ("AUTONOMOS", "NACIONAL")}
 EMAIL = r"[A-Za-z0-9_.+%-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
 FOLDER_SCOPE = "obligation_period_all_relevant_results"
@@ -143,12 +143,12 @@ def _nonpayable(case, detail, filing, day):
 
 
 def _independent_no_debt(case, pin, directory, expected, hashes, day):
+    if case.route == ("IIBB", "COMARB"):
+        raise ValueError("Convenio requiere observación independiente por fisco.")
     row = _optional_json(directory, "saldo-review.json")
     if row is None:
         return "recover_independent_balance", None
     required = {"scope_sha256", "source", "observed_on", "balance_kind", "amount", "payment_status", "sha256"}
-    if case.route == ("IIBB","COMARB"):
-        required.add("jurisdictions")
     if (not isinstance(row, dict) or set(row) != required or row["scope_sha256"] != pin
             or row["source"] != SOURCES[case.route]):
         raise ValueError("La observación de saldo no corresponde al alcance.")
@@ -156,11 +156,6 @@ def _independent_no_debt(case, pin, directory, expected, hashes, day):
         return "review_balance_cutoff", None
     if (row["balance_kind"], _amount(row["amount"])) != expected[:2] or row["payment_status"] != "no_debt_observed":
         return "review_balance_conflict", None
-    if "jurisdictions" in required:
-        inventory = row["jurisdictions"]
-        if (not isinstance(inventory,list) or any(not isinstance(name,str) for name in inventory)
-                or len(inventory)!=len(set(inventory)) or set(inventory)!=set(expected[2])):
-            return "review_jurisdiction_inventory", None
     _, capture = _read_pdf(directory, "saldo.pdf", layout=True)
     fingerprint = _digest(capture)
     if fingerprint != row["sha256"] or fingerprint in hashes.values():
@@ -168,7 +163,7 @@ def _independent_no_debt(case, pin, directory, expected, hashes, day):
     return "documentary_match", fingerprint
 
 
-def _source_filing(case, pin, directory, day):
+def _source_filing(case, pin, directory, day, *, diagnostics=None):
     if case.sequence != "original":
         return "review_sequence", None
     report, detail, documents, hashes = _read_filing(case, directory, day)
@@ -186,7 +181,21 @@ def _source_filing(case, pin, directory, day):
     final = _nonpayable(case, detail, report, day)
     if final is None:
         return "review_other_or_mixed_balance_layout", None
-    state, source = _independent_no_debt(case, pin, directory, final, hashes, day)
+    if case.route == ("IIBB", "COMARB"):
+        from am_hub_fiscal_comarb_review import review_observations
+        observations = _optional_json(directory, "comarb-review.json")
+        # No fallback to the former single SIFERE saldo-review.json, including
+        # legacy packets: only separate issuer observations can reconcile.
+        state, evidence, source = review_observations(
+            case, pin, final[2], day, observations, hashes,
+            lambda filename: _read_pdf(directory, filename, layout=True)[1],
+            filing_matched=True)
+        if diagnostics is not None:
+            diagnostics["comarb_evidence"] = evidence
+        if _optional_json(directory, "comarb-review.json") != observations:
+            raise ValueError("Observación de Convenio modificada durante el cotejo.")
+    else:
+        state, source = _independent_no_debt(case, pin, directory, final, hashes, day)
     if source is None:
         return state, None
     kind, value, inventory = final
@@ -256,9 +265,12 @@ def _packet(case, pins, pin, target, source, now):
     result = {"debt":"A pagar", "credit":"Saldo a favor", "zero":"Sin saldo"}[kind]
     cash = f"{value:.2f}".replace(".", ",")
     hashes = _file_hashes(documents)
-    if source_hash in hashes.values():
+    source_hashes = ({"source/" + name: digest for name, digest in source_hash.items()}
+                     if isinstance(source_hash, dict) else {"source": source_hash})
+    if (set(hashes).intersection(source_hashes) or set(hashes.values()).intersection(source_hashes.values())
+            or len(set(source_hashes.values())) != len(source_hashes)):
         raise ValueError("La constancia de saldo no puede ser un adjunto fiscal reutilizado.")
-    fiscal_hashes = tuple(sorted(dict(hashes, source=source_hash).items()))
+    fiscal_hashes = tuple(sorted(dict(hashes, **source_hashes).items()))
     fields = dict(cliente=label, email=scope.email, resultado=result, monto=cash)
     day = now.astimezone(ART).date()
     route = "iva_pdf_candidate_only" if case.route[0] == "IVA" else "iibb_internal_candidate_writer_not_supported"
@@ -347,7 +359,7 @@ def review(directory, *, now, fixture=False):
     if day > case.legal_due:
         return state("review_legal_deadline")
     if case.route in SOURCES:
-        result, source = _source_filing(case,pin,directory,day)
+        result, source = _source_filing(case,pin,directory,day,diagnostics=base)
     elif case.route in CCMA:
         result, source = _source_ccma(case,pin,directory,day)
     else:
@@ -395,8 +407,8 @@ def private_archive(status, packet):
                         fields,packet.subject,packet.html,hashes,packet.source_revision,packet.fiscal_hashes,packet.route])
     if recomputed != packet.revision:
         raise ValueError("Adjuntos o destinatario modificados desde la revisión.")
-    expected = dict(packet.fiscal_hashes)
-    expected.pop("source")
+    expected = {name: digest for name, digest in packet.fiscal_hashes
+                if name != "source" and not name.startswith("source/")}
     files = {}
     for name, raw in packet.attachments:
         if name in files or Path(name).name != name:
