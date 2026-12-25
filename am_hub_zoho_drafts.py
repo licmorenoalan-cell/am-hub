@@ -29,6 +29,94 @@ class _NoticeLinks(HTMLParser):
                 self.links.append((label, hrefs))
             self.active = None
 
+def _exact_or_wrapped_html(observed, expected):
+    """Exact UTF-8 or a restricted, balanced provider wrapping; never a substring."""
+    from html.entities import name2codepoint
+    from xml.etree import ElementTree
+
+    def clean_wrapper(attributes):
+        # Match the native bridge's deliberately narrow safe decoration. Do not
+        # ignore visibility, color, positioning, event handlers or unknown CSS.
+        for key, value in attributes.items():
+            if key in ("id", "class"):
+                if not re.fullmatch(r"[A-Za-z0-9_ -]{1,120}", value):
+                    return False
+            elif key == "style":
+                for declaration in value.split(";"):
+                    if not declaration.strip():
+                        continue
+                    name, sep, item = declaration.partition(":")
+                    patterns = {"font-family": r"[A-Za-z ,'\"-]{1,100}",
+                                "font-size": r"(?:[89]|1[0-9]|2[0-4])(?:pt|px)"}
+                    if not sep or name.strip().lower() not in patterns or not re.fullmatch(
+                            patterns[name.strip().lower()],item.strip()):
+                        return False
+            else:
+                return False
+        return True
+
+    def canonical(value):
+        if len(value.encode()) > 256_000 or re.search(r"<!|<\?",value):
+            return None
+        # Permit documented HTML void tags and equivalent HTML entities only;
+        # malformed markup or a different token is not repaired or discarded.
+        value = re.sub(r"&([A-Za-z][A-Za-z0-9]+);", lambda m: m[0] if m[1] in
+                       {"amp","lt","gt","quot","apos"} or m[1] not in name2codepoint
+                       else f"&#{name2codepoint[m[1]]};", value)
+        value = re.sub(r"<(br|meta|img|hr|wbr)(\s[^<>]*?)?(?<!/)>" ,r"<\1\2/>",value)
+        try:
+            root = ElementTree.fromstring("<fixture>"+value+"</fixture>")
+        except (ValueError, ElementTree.ParseError):
+            return None
+        # A leading exact UTF-8 meta and one or more whole-body div wrappers
+        # may be injected by Zoho. Ignore layout whitespace outside the body,
+        # not around in-body text, amounts, links or table cells.
+        def whitespace(text):
+            return text is None or not text.strip(" \t\r\n")
+        children=list(root)
+        if (children and children[0].tag == "meta" and children[0].attrib in
+                ({"content":"text/html;charset=UTF-8"}, {"charset":"UTF-8"})
+                and whitespace(root.text) and whitespace(children[0].text) and not len(children[0])):
+            root.text=children[0].tail
+            root.remove(children[0])
+        while (len(root)==1 and root[0].tag=="div" and whitespace(root.text)
+                and whitespace(root[0].tail) and clean_wrapper(root[0].attrib)):
+            root=root[0]
+        tokens=[]
+        def add_text(text):
+            if text:
+                if tokens and tokens[-1][0]=="text":
+                    tokens[-1]=( "text", tokens[-1][1]+text )
+                else:
+                    tokens.append(("text",text))
+        def walk(node, depth=0):
+            if depth>80 or len(tokens)>20_000:
+                raise ValueError
+            transparent=node.tag=="span" and clean_wrapper(node.attrib)
+            if not transparent:
+                tokens.append(("start",node.tag,tuple(sorted(node.attrib.items()))))
+            add_text(node.text)
+            for child in node:
+                walk(child,depth+1)
+                add_text(child.tail)
+            if not transparent:
+                tokens.append(("end",node.tag))
+        try:
+            if not whitespace(root.text):
+                add_text(root.text)
+            for child in root:
+                walk(child)
+                add_text(child.tail)
+        except (ValueError,RecursionError):
+            return None
+        return tokens if tokens else None
+
+    if observed.encode()==expected.encode():
+        return True
+    baseline, remote=canonical(expected),canonical(observed)
+    return baseline is not None and baseline==remote
+
+
 def _single_address(value, expected):
     """Exact approved mailbox; a malformed multi-address header must not normalize away."""
     from html import unescape
@@ -149,13 +237,13 @@ class ZohoDraftClient:
             raise ZohoDraftError('No se confirmó el contenido del borrador.')
         # The saved form contains the existing institutional signature. Do not
         # accept arbitrary suffixes, invisible text, HTML rewrites or a missing
-        # signature. Provider normalization needs a separately verified contract.
+        # signature. Allow only the restricted documented provider wrappers.
         signature = select_accounting_signature(self._request('GET', self.config.mail_url+
                                                 '/api/accounts/signature',headers=headers))
         expected_html += '<br>'+signature
         if _NoticeLinks(expected_html).links != _NoticeLinks(body['content']).links:
             raise ZohoDraftError('No coinciden los enlaces de calendario del borrador.')
-        if body['content'].encode() != expected_html.encode():
+        if not _exact_or_wrapped_html(body['content'],expected_html):
             raise ZohoDraftError('No se confirmó el contenido del borrador o su firma Contable.')
         return {'message_id':str(message_id),'attachments':len(values)}
 

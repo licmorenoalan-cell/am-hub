@@ -591,3 +591,20 @@ def test_ambiguous_readback_does_not_recreate_after_modified_body(setup):
     assert run(*args,box,day,allow_submit=True,absence_reviewed=True).startswith("Revisión humana")
     assert run(*args,box,day,allow_submit=True,absence_reviewed=True).startswith("Borrador verificado")
     assert sum(method=="POST" and url.endswith("/messages") for (method,url),_ in s.calls)==1
+
+
+def test_documented_provider_wrapping_the_entire_body_not_a_substring():
+    from am_hub_zoho_drafts import _exact_or_wrapped_html
+    expected='<p>IVA $123,45</p><table><tr><td>A pagar</td><td>23/12</td></tr></table><br>Depto. Contable'
+    wrapped='<meta content="text/html;charset=UTF-8"><div style="font-family:Arial;font-size:12pt">'+expected.replace('IVA $123,45','<span style="font-family: Arial">IVA</span> $123,45')+'</div>'
+    assert _exact_or_wrapped_html(wrapped,expected)
+    for altered in (wrapped.replace('font-size:12pt','display:none'),
+                    wrapped.replace('font-family: Arial','visibility:hidden'),
+                    wrapped.replace('A pagar','A pagar '),
+                    wrapped.replace('<td>23/12','<td colspan="2">23/12'),
+                    wrapped.replace('</div>','<p>Otra deuda</p></div>'),
+                    wrapped.replace('</div>','<img src="https://example.invalid/x"></div>'),
+                    wrapped.replace('</div>','<!--texto--></div>'),
+                    wrapped.replace('</div>','</div><p>Otro cliente</p>'),
+                    wrapped.replace('</div>','</span>')):
+        assert not _exact_or_wrapped_html(altered,expected)
