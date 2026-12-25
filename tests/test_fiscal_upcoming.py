@@ -41,9 +41,9 @@ def test_open_november_projects_both_december_routes_without_closure_or_evidence
     assert not blocked
     results = {r["impuesto"]: r for r in rows}
     assert set(results) == {"IVA", "IIBB"}
-    assert results["IVA"]["estado"] == "fecha_oficial_pendiente"
-    assert results["IVA"]["fecha_limite"] == results["IVA"]["fuente"] == ""
-    assert results["IVA"]["motivo_fecha"] == "Calendario oficial no disponible"
+    assert results["IVA"]["estado"] == "proyectada"
+    assert results["IVA"]["fecha_limite"] == "2027-01-21"
+    assert results["IVA"]["fuente"] == "https://seti.afip.gob.ar/av/seleccionVencimientos.do"
     assert results["IIBB"]["estado"] == "proyectada"
     assert results["IIBB"]["fecha_limite"] == "2027-01-21"
     assert results["IIBB"]["fuente"].startswith("https://")
@@ -357,3 +357,149 @@ def test_existing_successor_id_must_be_unique_across_complete_inventory():
     rows, blocked = project([old, successor, foreign])
     assert not blocked and rows[0]["estado"] == "revision_requerida"
     assert rows[0]["tarjeta_existente"] is None and "DEMO-AJENO" not in str(rows)
+
+
+def test_diagnose_closed_legacy_missing_identity_without_inferring_period():
+    from am_hub_fiscal_upcoming import diagnose_upcoming_inventory
+    legacy = card("IVA", "2026-09", 1, estado="Finalizada", id_externo="",
+                  categoria="IVA", descripcion="Período: septiembre 2026. CUIT PRIVADO-DEMO",
+                  fecha_limite="2026-10-22", tarea="Liquidación mensual IVA")
+    old = card("IVA", "2026-11", 3)
+    iibb = card("IIBB", "2026-11", 3)
+    marketing = dict(id="DEMO-MARKETING", cliente=OWNER, categoria="Marketing",
+                     tarea="Creatividad", estado="Pendiente")
+    inventory = [legacy, old, iibb, marketing]
+    before = deepcopy(inventory)
+    rows, blocked = project(inventory, [old["id"], iibb["id"]])
+    assert not blocked and all(r["estado"] == "revision_requerida" for r in rows)
+    diagnostics = diagnose_upcoming_inventory(OWNER, inventory, inventory_complete=True, _fixture=True)
+    assert len(diagnostics) == 1
+    result = diagnostics[0]
+    assert result["tarjeta"] == legacy["id"] and result["categoria"] == "IVA"
+    assert result["estado"] == "Finalizada" and result["impuesto"] == "Sin identificar"
+    assert all(result[f"campo_{field}"] == "Falta" for field in
+               ["impuesto", "obligacion", "jurisdiccion", "periodo"])
+    assert result["campo_serie"] == result["campo_ocurrencia"] == "Presente"
+    assert "bloquea deduplicación" in result["motivo"]
+    assert "septiembre" not in str(diagnostics) and "CUIT" not in str(diagnostics)
+    assert "2026-10-22" not in str(diagnostics) and inventory == before
+
+
+def test_diagnose_partial_identity_invalid_fields_and_unknown_state_not_raw():
+    from am_hub_fiscal_upcoming import diagnose_upcoming_inventory
+    source = card("IVA", estado="ESTADO PRIVADO", serie_id="", ocurrencia=False,
+                  categoria="CATEGORIA PRIVADA",
+                  id_externo=encode_metadata(dict(impuesto="IVA", obligacion=789,
+                                                   periodo="PRIVADO", jurisdiccion=None)))
+    rows = diagnose_upcoming_inventory(OWNER, [source], inventory_complete=True, _fixture=True)
+    row = rows[0]
+    assert row["campo_impuesto"] == "Presente" and row["campo_obligacion"] == "Inválido"
+    assert row["campo_jurisdiccion"] == "Falta" and row["campo_periodo"] == "Inválido"
+    assert row["campo_serie"] == "Falta" and row["campo_ocurrencia"] == "Inválido"
+    assert row["estado"] == "Desconocido" and "PRIVADO" not in str(rows)
+
+
+def test_diagnostics_never_display_foreign_alias_or_duplicate_row():
+    from am_hub_fiscal_upcoming import diagnose_upcoming_inventory
+    own = card("IIBB")
+    alias = card("IIBB", "2026-12", 2, cliente=OWNER.lower(), estado="Finalizada",
+                 id="DEMO-ALIAS-FOREIGN")
+    foreign = dict(own, cliente="DEMO-TERCERO")
+    valid_other = card("IVA", cliente="DEMO-TERCERO", id="DEMO-OTHER-ID")
+    rows = diagnose_upcoming_inventory(OWNER, [own, alias, foreign, valid_other],
+                                       inventory_complete=True, _fixture=True)
+    assert len(rows) == 1 and rows[0]["tarjeta"] == "ID no verificable"
+    assert own["id"] not in str(rows)
+    assert "no verificable de forma única" in rows[0]["motivo"]
+    assert "Identidad de cuenta ambigua" in rows[0]["motivo"]
+    assert all(value not in str(rows) for value in [OWNER.lower(), "DEMO-TERCERO", "DEMO-ALIAS-FOREIGN", "DEMO-OTHER-ID"])
+
+
+def test_diagnose_only_complete_inventory_and_does_not_echo_nonconforming_id():
+    from am_hub_fiscal_upcoming import diagnose_upcoming_inventory
+    old = card(id="RAW-PRIVATE-IDENTIFIER", id_externo="", categoria="IVA")
+    with pytest.raises(ValueError, match="inventario completo"):
+        diagnose_upcoming_inventory(OWNER, [old])
+    rows = diagnose_upcoming_inventory(OWNER, [old], inventory_complete=True)
+    assert rows[0]["tarjeta"] == "ID no verificable"
+    assert "RAW-PRIVATE-IDENTIFIER" not in str(rows)
+    assert diagnose_upcoming_inventory(OWNER, [card()], inventory_complete=True, _fixture=True) == []
+
+
+def test_diagnostics_admin_ui_reads_once_no_save_even_without_selected_origins(monkeypatch):
+    from unittest.mock import MagicMock
+    import am_hub_fiscal_upcoming_ui as ui
+    import am_hub_fiscal_upcoming_store as store
+    import am_hub_onboarding_store as writers
+    legacy = card("IVA", "2026-09", 1, estado="Finalizada", id_externo="", categoria="IVA", tarea="IVA")
+    snapshot = dict(clients=[dict(cliente=OWNER, estado="Activo")],
+                    profiles=[dict(cliente=OWNER, id=FICHA, cuit=CUIT)],
+                    tasks=[legacy, card("IVA", "2026-11", 3)])
+    before = deepcopy(snapshot)
+    reader = MagicMock(return_value=snapshot)
+    writer = MagicMock(side_effect=AssertionError("unexpected writer"))
+    projector = MagicMock(side_effect=AssertionError("no selected origins"))
+    monkeypatch.setattr(store, "snapshot_upcoming", reader)
+    monkeypatch.setattr(writers, "apply_plan", writer)
+    monkeypatch.setattr(ui, "project_upcoming", projector)
+    from am_hub_fiscal_upcoming import diagnose_upcoming_inventory as diagnostic
+    monkeypatch.setattr(ui, "diagnose_upcoming_inventory", lambda *a, **kw: diagnostic(*a, **kw, _fixture=True))
+    st = MagicMock()
+    st.session_state = {"role": "admin_general"}
+    st.selectbox.return_value = OWNER
+    st.multiselect.return_value = []
+    ui.render_upcoming_from_store(st, object())
+    reader.assert_called_once()
+    assert st.dataframe.call_args.args[0][0]["tarjeta"] == legacy["id"]
+    writer.assert_not_called()
+    projector.assert_not_called()
+    st.button.assert_not_called()
+    assert snapshot == before
+    for role in ["admin", "cliente", "equipo"]:
+        other = MagicMock()
+        other.session_state = {"role": role}
+        ui.render_upcoming_from_store(other, object())
+        other.dataframe.assert_not_called()
+        other.expander.assert_not_called()
+    reader.assert_called_once()
+
+
+
+def test_iva_target_missing_or_origin_missing_calendar_still_fails_closed():
+    old = card("IVA")
+    catalog = load_calendar()
+    missing_target = [r for r in catalog if not (r["impuesto"] == "IVA" and r["periodo"] == "2026-12")]
+    rows, blocked = project([old], calendar=missing_target)
+    assert not blocked and rows[0]["estado"] == "fecha_oficial_pendiente"
+    assert rows[0]["fecha_limite"] == rows[0]["fuente"] == ""
+    missing_origin = [r for r in catalog if not (r["impuesto"] == "IVA" and r["periodo"] == "2026-11")]
+    rows, blocked = project([old], calendar=missing_origin)
+    assert not rows and old["id"] in blocked
+
+
+
+@pytest.mark.parametrize("unsafe_id", [
+    "TAR-PRIVATE-NAME-201234567891", "DEMO-201234567891",
+    "TAR-201234567891", "TAR-20269999999999999999",
+    "TAR-20260101129999999999",
+])
+def test_diagnostic_production_does_not_echo_arbitrary_prefixed_id(unsafe_id):
+    from am_hub_fiscal_upcoming import diagnose_upcoming_inventory
+    legacy = card(id=unsafe_id, id_externo="", categoria="IVA")
+    rows = diagnose_upcoming_inventory(OWNER, [legacy], inventory_complete=True)
+    assert rows[0]["tarjeta"] == "ID no verificable" and unsafe_id not in str(rows)
+
+
+@pytest.mark.parametrize("generated_id", [
+    "TAR-a123456789ab4cde8f123456789abcde",
+    "TAR-ONB-a123456789abcde012345678",
+    "TAR-20261224102345123456",
+])
+def test_diagnostic_only_generated_unique_identifiers_can_be_shown(generated_id):
+    from am_hub_fiscal_upcoming import diagnose_upcoming_inventory
+    legacy = card(id=generated_id, id_externo="", categoria="IVA")
+    rows = diagnose_upcoming_inventory(OWNER, [legacy], inventory_complete=True)
+    assert rows[0]["tarjeta"] == generated_id
+    duplicate = dict(legacy, cliente="DEMO-OTHER")
+    rows = diagnose_upcoming_inventory(OWNER, [legacy, duplicate], inventory_complete=True)
+    assert rows[0]["tarjeta"] == "ID no verificable" and generated_id not in str(rows)

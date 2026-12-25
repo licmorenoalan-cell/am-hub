@@ -8,6 +8,7 @@ from am_hub_tax_calendar import encode_metadata, is_fiscal, load_calendar, metad
 from am_hub_fiscal_onboarding import validate_cuit
 import re
 import unicodedata
+from datetime import datetime
 
 FIELDS = ("impuesto", "obligacion", "jurisdiccion")
 PERIOD = r"[0-9]{4}-(0[1-9]|1[0-2])"
@@ -37,6 +38,100 @@ def _positive_int(value):
 
 def _route(meta):
     return tuple(meta.get(field) for field in FIELDS)
+
+
+# Display allowlists for the diagnostic only. Never echo unstructured metadata,
+# descriptions, names, CUIT, raw external IDs or unexpected status/category text.
+_DIAGNOSTIC_TAXES = {route[0] for route in ROUTE} | {"ANTICIPOS", "BIENES PERSONALES"}
+_DIAGNOSTIC_CATEGORIES = {
+    "iva": "IVA", "ingresos brutos": "Ingresos Brutos", "iibb": "Ingresos Brutos",
+    "autónomos": "Autónomos", "autonomos": "Autónomos", "monotributo": "Monotributo",
+    "anticipos": "Anticipos", "ganancias": "Ganancias",
+    "bienes personales": "Bienes Personales", "impuestos": "Impuestos",
+    "tasas municipales": "Tasas municipales", "casas particulares": "Casas Particulares",
+}
+
+
+def _field_status(value):
+    if value is None or value == "":
+        return "Falta"
+    return "Presente" if isinstance(value, str) and bool(value.strip()) else "Inválido"
+
+
+def _diagnostic_id(value, *, _fixture=False):
+    if not isinstance(value, str):
+        return False
+    if _fixture and re.fullmatch(r"DEMO-[A-Z0-9-]{1,60}", value):
+        return True
+    # Exact generated ID shapes, not arbitrary prefixed text or number strings.
+    if re.fullmatch(r"TAR-(?:[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}|ONB-[0-9a-f]{24})", value):
+        return True
+    if re.fullmatch(r"TAR-20[0-9]{18}", value):
+        stamp = value[4:]
+        try:
+            return datetime.strptime(stamp, "%Y%m%d%H%M%S%f").strftime("%Y%m%d%H%M%S%f") == stamp
+        except ValueError:
+            return False
+    return False
+
+
+def diagnose_upcoming_inventory(account_name, cards, *, inventory_complete=False, _fixture=False):
+    """List only own fiscal rows requiring identity review, never modify or infer.
+
+    The caller must have verified the exact account/profile scope. Normalized
+    aliases and duplicate IDs may block but never become rows of this account.
+    """
+    if inventory_complete is not True or not isinstance(account_name, str) or not account_name.strip():
+        raise ValueError("Se requiere una cuenta exacta y su inventario completo.")
+    own = [r for r in cards if r.get("cliente") == account_name]
+    aliases = [r for r in cards if r.get("cliente") != account_name
+               and normalized_name(r.get("cliente")) == normalized_name(account_name)]
+    output = []
+    for row in own:
+        if not is_fiscal(row):
+            continue
+        m = metadata(row)
+        identity = [_field_status(m.get(key)) for key in FIELDS]
+        period = _field_status(m.get("periodo"))
+        if period == "Presente" and not re.fullmatch(
+                r"[0-9]{4}(?:-(?:0[1-9]|1[0-2]|H[12]))?", m["periodo"]):
+            period = "Inválido"
+        series = _field_status(row.get("serie_id"))
+        occurrence = ("Presente" if _positive_int(row.get("ocurrencia")) is not None
+                      else "Falta" if row.get("ocurrencia") in (None, "") else "Inválido")
+        ident = row.get("id")
+        safe_id = _diagnostic_id(ident, _fixture=_fixture) and sum(r.get("id") == ident for r in cards) == 1
+        status = state_of(row)
+        reasons = []
+        # Exact same global guard as the proyector, plus stricter explicit hints.
+        if not all(isinstance(v, str) and v for v in _route(m)):
+            reasons.append("Identidad fiscal incompleta; bloquea deduplicación del inventario.")
+        elif identity != ["Presente"] * 3:
+            reasons.append("Campos de identidad no válidos; revisar.")
+        if period != "Presente":
+            reasons.append("Período estructurado no verificable; no inferir desde texto o fecha.")
+        if series != "Presente" or occurrence != "Presente":
+            reasons.append("Serie u ocurrencia no verificables; revisar vinculación.")
+        if status not in OPEN | CLOSED:
+            reasons.append("Estado administrativo no reconocido.")
+        if not safe_id:
+            reasons.append("ID de tarjeta no verificable de forma única.")
+        if any(is_fiscal(r) or (series == "Presente" and r.get("serie_id") == row.get("serie_id"))
+               for r in aliases):
+            reasons.append("Identidad de cuenta ambigua en el inventario; revisar sin fusionar.")
+        if not reasons:
+            continue
+        tax = m.get("impuesto")
+        output.append(dict(tarjeta=ident if safe_id else "ID no verificable",
+                    impuesto=tax if isinstance(tax, str) and tax in _DIAGNOSTIC_TAXES else "Sin identificar",
+                    categoria=_DIAGNOSTIC_CATEGORIES.get(normalized_name(row.get("categoria")),
+                                                          "Fiscal sin categoría normalizada"),
+                    estado=status.capitalize() if status in OPEN | CLOSED else "Desconocido",
+                    campo_impuesto=identity[0], campo_obligacion=identity[1],
+                    campo_jurisdiccion=identity[2], campo_periodo=period,
+                    campo_serie=series, campo_ocurrencia=occurrence,
+                    motivo=" ".join(reasons)))
+    return output
 
 
 def project_upcoming(client_id, profile_id, card_ids, clients, profiles, cards, *,

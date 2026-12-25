@@ -1,6 +1,6 @@
 """Admin-only projection; dedicated read-only snapshot before onboarding bootstrap."""
 from am_hub_fiscal_card_schedule import CLOSED
-from am_hub_fiscal_upcoming import normalized_name, project_upcoming, state_of
+from am_hub_fiscal_upcoming import diagnose_upcoming_inventory, normalized_name, project_upcoming, state_of
 from am_hub_tax_calendar import is_fiscal, metadata
 
 DISPLAY = ("impuesto", "obligacion", "jurisdiccion", "periodo_origen", "periodo",
@@ -41,6 +41,14 @@ def render_upcoming_preview(st, snapshot):
         return
     profile = matching[0]
     own = [r for r in cards if r.get("cliente") == name]
+    with st.expander("Diagnóstico de bloqueadores fiscales (solo lectura)"):
+        st.caption("Muestra solo tarjetas fiscales de esta cuenta con faltantes de identidad. "
+                   "No acredita período, presentación ni pago y no permite excluir ni corregir tarjetas.")
+        diagnostics = diagnose_upcoming_inventory(name, cards, inventory_complete=True)
+        if diagnostics:
+            st.dataframe(diagnostics, hide_index=True, use_container_width=True)
+        else:
+            st.info("No se encontraron faltantes estructurales de identidad; la proyección mantiene sus demás controles.")
     eligible = [r for r in own if r.get("id") and is_fiscal(r)
                 and str(r.get("recurrente", "")).strip().casefold() in {"sí", "si", "true", "1"}
                 and state_of(r) not in CLOSED]

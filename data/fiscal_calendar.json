@@ -577,6 +577,81 @@
     "impuesto": "IVA",
     "obligacion": "MENSUAL",
     "jurisdiccion": "NACIONAL",
+    "periodo": "2026-09",
+    "terminaciones": [
+      0,
+      1
+    ],
+    "vencimiento": "2026-10-19",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA – consulta completa 24/12/2026 (actualizada 23/12/2026); IVA régimen general, Portal IVA F.2051, RG 715 art. 1 y Ley 23.349 art. 4, presentación e ingreso del saldo; período 2026-09",
+    "verificado_el": "2026-12-24",
+    "verificado": true
+  },
+  {
+    "impuesto": "IVA",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
+    "periodo": "2026-09",
+    "terminaciones": [
+      2,
+      3
+    ],
+    "vencimiento": "2026-10-20",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA – consulta completa 24/12/2026 (actualizada 23/12/2026); IVA régimen general, Portal IVA F.2051, RG 715 art. 1 y Ley 23.349 art. 4, presentación e ingreso del saldo; período 2026-09",
+    "verificado_el": "2026-12-24",
+    "verificado": true
+  },
+  {
+    "impuesto": "IVA",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
+    "periodo": "2026-09",
+    "terminaciones": [
+      4,
+      5
+    ],
+    "vencimiento": "2026-10-21",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA – consulta completa 24/12/2026 (actualizada 23/12/2026); IVA régimen general, Portal IVA F.2051, RG 715 art. 1 y Ley 23.349 art. 4, presentación e ingreso del saldo; período 2026-09",
+    "verificado_el": "2026-12-24",
+    "verificado": true
+  },
+  {
+    "impuesto": "IVA",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
+    "periodo": "2026-09",
+    "terminaciones": [
+      6,
+      7
+    ],
+    "vencimiento": "2026-10-22",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA – consulta completa 24/12/2026 (actualizada 23/12/2026); IVA régimen general, Portal IVA F.2051, RG 715 art. 1 y Ley 23.349 art. 4, presentación e ingreso del saldo; período 2026-09",
+    "verificado_el": "2026-12-24",
+    "verificado": true
+  },
+  {
+    "impuesto": "IVA",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
+    "periodo": "2026-09",
+    "terminaciones": [
+      8,
+      9
+    ],
+    "vencimiento": "2026-10-23",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA – consulta completa 24/12/2026 (actualizada 23/12/2026); IVA régimen general, Portal IVA F.2051, RG 715 art. 1 y Ley 23.349 art. 4, presentación e ingreso del saldo; período 2026-09",
+    "verificado_el": "2026-12-24",
+    "verificado": true
+  },
+  {
+    "impuesto": "IVA",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
     "periodo": "2026-10",
     "terminaciones": [
       0,
@@ -721,6 +796,81 @@
     "fuente": "https://biblioteca.arca.gob.ar/search/query/norma.aspx?p=t%3ARAG%7Cn%3A5934%7Co%3A9%7Ca%3A2026%7Cf%3A09%2F12%2F2026",
     "norma": "RG ARCA 5934/2026, art. 1, punto 1.1",
     "verificado_el": "2026-12-21",
+    "verificado": true
+  },
+  {
+    "impuesto": "IVA",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
+    "periodo": "2026-12",
+    "terminaciones": [
+      0,
+      1
+    ],
+    "vencimiento": "2027-01-18",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA – consulta completa 24/12/2026 (actualizada 23/12/2026); IVA régimen general, Portal IVA F.2051, RG 715 art. 1 y Ley 23.349 art. 4, presentación e ingreso del saldo; período 2026-12",
+    "verificado_el": "2026-12-24",
+    "verificado": true
+  },
+  {
+    "impuesto": "IVA",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
+    "periodo": "2026-12",
+    "terminaciones": [
+      2,
+      3
+    ],
+    "vencimiento": "2027-01-19",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA – consulta completa 24/12/2026 (actualizada 23/12/2026); IVA régimen general, Portal IVA F.2051, RG 715 art. 1 y Ley 23.349 art. 4, presentación e ingreso del saldo; período 2026-12",
+    "verificado_el": "2026-12-24",
+    "verificado": true
+  },
+  {
+    "impuesto": "IVA",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
+    "periodo": "2026-12",
+    "terminaciones": [
+      4,
+      5
+    ],
+    "vencimiento": "2027-01-20",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA – consulta completa 24/12/2026 (actualizada 23/12/2026); IVA régimen general, Portal IVA F.2051, RG 715 art. 1 y Ley 23.349 art. 4, presentación e ingreso del saldo; período 2026-12",
+    "verificado_el": "2026-12-24",
+    "verificado": true
+  },
+  {
+    "impuesto": "IVA",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
+    "periodo": "2026-12",
+    "terminaciones": [
+      6,
+      7
+    ],
+    "vencimiento": "2027-01-21",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA – consulta completa 24/12/2026 (actualizada 23/12/2026); IVA régimen general, Portal IVA F.2051, RG 715 art. 1 y Ley 23.349 art. 4, presentación e ingreso del saldo; período 2026-12",
+    "verificado_el": "2026-12-24",
+    "verificado": true
+  },
+  {
+    "impuesto": "IVA",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
+    "periodo": "2026-12",
+    "terminaciones": [
+      8,
+      9
+    ],
+    "vencimiento": "2027-01-22",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA – consulta completa 24/12/2026 (actualizada 23/12/2026); IVA régimen general, Portal IVA F.2051, RG 715 art. 1 y Ley 23.349 art. 4, presentación e ingreso del saldo; período 2026-12",
+    "verificado_el": "2026-12-24",
     "verificado": true
   },
   {
