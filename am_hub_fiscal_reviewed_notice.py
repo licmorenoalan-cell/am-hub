@@ -163,7 +163,7 @@ def _independent_no_debt(case, pin, directory, expected, hashes, day):
     return "documentary_match", fingerprint
 
 
-def _source_filing(case, pin, directory, day, *, diagnostics=None):
+def _source_filing(case, pin, directory, day, *, diagnostics=None, fixture=False):
     if case.sequence != "original":
         return "review_sequence", None
     report, detail, documents, hashes = _read_filing(case, directory, day)
@@ -188,8 +188,8 @@ def _source_filing(case, pin, directory, day, *, diagnostics=None):
         # legacy packets: only separate issuer observations can reconcile.
         state, evidence, source = review_observations(
             case, pin, final[2], day, observations, hashes,
-            lambda filename: _read_pdf(directory, filename, layout=True)[1],
-            filing_matched=True)
+            lambda filename: _read_pdf(directory, filename, layout=True),
+            filing_matched=True, fixture=fixture)
         if diagnostics is not None:
             diagnostics["comarb_evidence"] = evidence
         if _optional_json(directory, "comarb-review.json") != observations:
@@ -359,7 +359,7 @@ def review(directory, *, now, fixture=False):
     if day > case.legal_due:
         return state("review_legal_deadline")
     if case.route in SOURCES:
-        result, source = _source_filing(case,pin,directory,day,diagnostics=base)
+        result, source = _source_filing(case,pin,directory,day,diagnostics=base,fixture=fixture)
     elif case.route in CCMA:
         result, source = _source_ccma(case,pin,directory,day)
     else:

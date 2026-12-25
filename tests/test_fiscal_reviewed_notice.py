@@ -99,8 +99,10 @@ def setup(folder, route, scenario):
         payments = [dict(base, source="SIFERE_PAGOS", jurisdiction=code,
             status="no_movements_observed",
             sha256=pdf("DEMO empty payments " + code,folder,"sifere-pagos-"+code+".pdf")) for code in codes]
-        balances = [dict(base, source=ISSUERS[code], jurisdiction=code, balance_kind="zero",amount="0.00",
-            sha256=pdf("DEMO separate issuing ledger "+code,folder,"saldo-provincial-"+code+".pdf")) for code in codes]
+        from test_fiscal_comarb_review import issuer_text
+        balances = [dict(base, source=ISSUERS[code], jurisdiction=code, balance_kind="zero",amount="0.00") for code in codes]
+        for row in balances:
+            row["sha256"]=pdf(issuer_text(row),folder,"saldo-provincial-"+row["jurisdiction"]+".pdf")
         dump(folder,"comarb-review.json",dict(scope_sha256=token,monthly=monthly,payments=payments,balances=balances))
     else:
         qr = scenario == "qr"
@@ -411,6 +413,7 @@ def test_comarb_each_private_issuer_hash_is_sealed_and_cannot_be_mailbox_evidenc
     with pytest.raises(ValueError,match="duplicado"): review(folder,now=now,fixture=True)
     mailbox(folder,packet,now)
     source=json.loads((folder/"comarb-review.json").read_text())
-    source["balances"][0]["sha256"]=pdf("DEMO new issuer same amount",folder,"saldo-provincial-901.pdf")
+    from test_fiscal_comarb_review import issuer_text
+    source["balances"][0]["sha256"]=pdf(issuer_text(source["balances"][0])+"\n ",folder,"saldo-provincial-901.pdf")
     dump(folder,"comarb-review.json",source)
     with pytest.raises(ValueError,match="buzón"): review(folder,now=now,fixture=True)

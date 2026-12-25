@@ -10,6 +10,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from am_hub_fiscal_iibb_local_check import _CM03_JURISDICTION_ALIASES
+from am_hub_fiscal_iva_local_check import normalized
 from am_hub_fiscal_onboarding import validate_cuit
 from am_hub_fiscal_supervised_observation import _amount
 
@@ -22,10 +23,8 @@ _NAMES = (
 )
 _CODES = {name: str(901+i) for i, name in enumerate(_NAMES)}
 # These are internal issuer labels, never API names or navigation permission.
-# Other entries mean the official issuing tax authority of that jurisdiction,
-# an operator-reviewed document; no assumption that a portal/read route exists.
-ISSUERS = {code: "FISCO_" + code for code in _CODES.values()}
-ISSUERS.update({"901": "AGIP", "902": "ARBA", "921": "API_SANTA_FE"})
+# Unnamed jurisdictions are deliberately held pending authority/layout review.
+ISSUERS = {"901": "AGIP", "902": "ARBA", "921": "API_SANTA_FE"}
 
 @dataclass(frozen=True)
 class SifereFixturePath:
@@ -59,14 +58,32 @@ def code_for(label):
     return _CODES[name]
 
 
-def review_observations(case, pin, labels, day, manifest, filing_hashes, read_pdf, *, filing_matched):
+def _fixture_issuer_document(text, row):
+    # Exact synthetic grammar; never used for actual CUIT or remote evidence.
+    fields = ("source","cuit","period","observed_on","jurisdiction","balance_kind","amount")
+    expected = ["DEMO PROVINCIAL LEDGER"] + [f"{name}: {row[name]}" for name in fields]
+    return [line.strip() for line in text.splitlines() if line.strip()] == expected
+
+
+def _reject_nonissuer_document(text):
+    inspected = normalized(text)
+    if ("sifere convenio multilateral" in " ".join(inspected.split())
+            or re.search(r"\bacuse de recibo de dj\b", inspected)
+            or ("jurisdicciones incluidas" in inspected and "datos presentacion arca" in inspected)
+            or re.search(r"\bdemo provincial ledger\b", inspected)):
+        raise ValueError("El respaldo no es una constancia independiente de fisco.")
+
+
+def review_observations(case, pin, labels, day, manifest, filing_hashes, read_pdf, *, filing_matched,
+                        fixture=False):
     """Return scoped review states and evidence hashes; never payment or write authorization.
 
-    read_pdf is an offline callback for an exact filename. The manifest is a
+    read_pdf is an offline callback returning (text, bytes) of an exact filename. The manifest is a
     human-reviewed transcript, not an authenticated API or automatically parsed
     proof of the ledger. Missing documents remain UNKNOWN independently.
     """
     if (case.route != ("IIBB", "COMARB") or filing_matched is not True
+            or type(fixture) is not bool or fixture != case.cuit.startswith("00")
             or type(day) is not date or day > datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()):
         raise ValueError("Falta CM03 y acuse conciliados.")
     codes = [code_for(v) for v in labels]
@@ -99,14 +116,16 @@ def review_observations(case, pin, labels, day, manifest, filing_hashes, read_pd
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest) or digest in seen:
             raise ValueError("Respaldo de observación duplicado o inválido.")
         try:
-            raw = read_pdf(filename)
+            text, raw = read_pdf(filename)
         except FileNotFoundError:
             return False
         if sha256(raw).hexdigest() != digest:
             raise ValueError("Huella de observación incorrecta.")
+        if not isinstance(text, str) or not text.strip():
+            return False
         seen.add(digest)
         fingerprints[filename.removesuffix(".pdf")] = digest
-        return True
+        return text
     if manifest["monthly"] is not None:
         row = manifest["monthly"]
         if (not isinstance(row, dict) or row.get("transaction") != case.reference
@@ -116,7 +135,8 @@ def review_observations(case, pin, labels, day, manifest, filing_hashes, read_pd
             raise ValueError("Mensuales no corresponde a la última declaración revisada.")
         if check(row, common | {"transaction","sequence","jurisdictions"},
                  "SIFERE_DDJJ_MENSUALES", "sifere-mensuales.pdf"):
-            report["monthly"] = "operator_observed_match"
+            report["monthly"] = ("operator_observed_match" if fixture else
+                                 "operator_attestation_review_pending")
     for category, source_label, field, status_values in (
         ("payments", "SIFERE_PAGOS", "status", {"no_movements_observed","recorded_movements_observed"}),
         ("balances", None, "balance_kind", {"zero","credit","debt"}),
@@ -135,14 +155,34 @@ def review_observations(case, pin, labels, day, manifest, filing_hashes, read_pd
                 amount = _amount(row.get("amount"))
                 if (amount == 0) != (row[field] == "zero"):
                     raise ValueError("Saldo provincial contradictorio.")
-            source = source_label if category == "payments" else ISSUERS[code]
+            source = source_label if category == "payments" else ISSUERS.get(code, "FISCO_" + code)
             filename = ("sifere-pagos-" if category == "payments" else "saldo-provincial-") + code + ".pdf"
-            if check(row, fields, source, filename):
-                report["jurisdictions"][code]["payments" if category == "payments" else "balance"] = (
-                    row[field] if category == "payments" else "operator_observed_" + row[field])
+            text = check(row, fields, source, filename)
+            if text is False:
+                continue
+            if category == "payments":
+                report["jurisdictions"][code]["payments"] = (row[field] if fixture else
+                    "operator_reported_" + row[field] + "_pending_layout")
+            elif code not in ISSUERS:
+                if not fixture:
+                    _reject_nonissuer_document(text)
+                # A generic fisco label is only a pending lead, not evidence
+                # of authority. No actual or synthetic zero may be derived.
+                report["jurisdictions"][code]["balance"] = "issuer_not_validated"
+            elif fixture:
+                if not _fixture_issuer_document(text, row):
+                    raise ValueError("Constancia ficticia provincial fuera del layout esperado.")
+                report["jurisdictions"][code]["balance"] = "operator_observed_" + row[field]
+            else:
+                _reject_nonissuer_document(text)
+                # No production provincial ledger layout has been verified
+                # yet: even an operator-attested, hashed document is pending.
+                report["jurisdictions"][code]["balance"] = "issuer_layout_review_pending"
     statuses = [v["balance"] for v in report["jurisdictions"].values()]
     if any(v in {"operator_observed_debt","operator_observed_credit"} for v in statuses):
         return "review_provincial_balance_conflict", report, None
+    if any(v in {"issuer_not_validated", "issuer_layout_review_pending"} for v in statuses):
+        return "review_provincial_issuer_layout", report, None
     if any(v == "unknown" for v in statuses):
         return ("recover_independent_provincial_balances" if all(v == "unknown" for v in statuses)
                 else "review_partial_provincial_balances"), report, None

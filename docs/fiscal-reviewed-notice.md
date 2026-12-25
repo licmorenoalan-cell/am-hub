@@ -84,9 +84,9 @@ Un listado vacío observado se registra como `no_movements_observed`, jamás
 como pagado; los movimientos registrados requieren revisión. `balances`
 es una lista por FISCO con `jurisdiction, balance_kind, amount` y
 `saldo-provincial-<código>.pdf`. Fuente interna: AGIP (901), ARBA (902),
-API_SANTA_FE (921, organismo, no API técnica) o FISCO_<código> para los otros
-emisores provinciales; esta etiqueta es una transcripción operativa de
-origen, no autenticación automática ni confirmación de un portal. El
+API_SANTA_FE (921, organismo, no API técnica). FISCO_<código> para los otros
+emisores es solo una etiqueta de candidato pendiente de verificar autoridad,
+jamás prueba de saldo. Ninguna etiqueta autentica un PDF ni confirma un portal. El
 operador debe verificar titular, mes, emisor, corte y saldo de la constancia
 oficial existente. Los códigos 901–924 corresponden a la tabla de COMARB
 ([RG 15/2023](https://www.ca.gob.ar/comarb-generales/download/247-2023/8426-2023-15)).
@@ -96,6 +96,28 @@ obtener el saldo. Sin todos los fiscos, el estado permanece desconocido o
 parcial; sin corroboración Mensuales/Pagos permanece pendiente. Ningún
 estado acredita pago ni autoriza VEP, DDJJ o borrador. Los nuevos
 respaldos se guardan y cotejan privadamente, nunca se adjuntan al aviso.
+
+La revisión **real** deja los respaldos provinciales como
+`issuer_layout_review_pending` hasta probar un formato independiente del
+emisor; ninguna declaración de operador o huella por sí sola puede convertirlos
+en saldo cero. Se rechazan textos identificables como DDJJ/acuse/SIFERE incluso
+si se reexportaron con otra huella. Si el fisco aún no está identificado,
+`issuer_not_validated`. La prueba sintética aislada acepta únicamente un
+formato ficticio exacto y un CUIT ficticio; tal formato se rechaza en modo real.
+Las observaciones SIFERE reales quedan también pendientes de validación de
+su formato; no deben confundirse con una comprobación de portal.
+
+| Estado de supervisión | Interpretación |
+| --- | --- |
+| `unknown` | Sin documento válido de la fuente exacta; no se acredita saldo/pago. |
+| `operator_attestation_review_pending` | Transcripción Mensuales con respaldo, layout real pendiente. |
+| `operator_reported_no_movements_observed_pending_layout` | Operador informó lista Pagos vacía; no significa pago ni deuda cero. |
+| `issuer_not_validated` | Emisor aún no verificado, aunque haya candidato documental. |
+| `issuer_layout_review_pending` | Emisor nombrado pero formato independiente aún no verificado: no es un saldo. |
+| `review_partial_provincial_balances` | Solo parte del inventario tiene saldo conciliado en el contrato ensayado. |
+| `recover_sifere_corroboration` | Fiscales independientes completos en el ensayo; falta Mensuales/Pagos. |
+| `review_provincial_balance_conflict` | Saldo provincial no es el cero declarado; revisar sin compensar ni pagar. |
+| `documentary_match` | Todos los controles documentales del ensayo coinciden; ningún permiso fiscal o de correo. |
 
 El contrato de navegación `fixture_read_path` solo acepta los caminos
 sintéticos DDJJ→Mensuales y Pagos con operaciones de vista/impresión o
