@@ -54,9 +54,11 @@ CM = """convenio multilateral
 cuit: 00-00000001-9     verificador: 999999
 anticipo: 202610
 secuencia: original
-ddjj presentada el 03/11/2026 nro de transacción: 9999999991
+Nº Formulario: 5866
+Estado: PRESENTADA
+Datos Presentación Arca: DDJJ presentada el 03/11/2026 - 11:23:45 ante ARCA, Nº de Transacción: 9999999991
 jurisdicciones incluidas
-jurisdicción anticipo deducciones fisco a pagar
+jurisdicción anticipo impuesto determinado valores restan valores suman a favor contribuyente a favor fisco a pagar
 capital $ 90,00  $ 0,00  $ 0,00  $ 0,00  $ 90,00  $ 90,00
 buenos aires $ 80,00  $ 0,00  $ 0,00  $ 0,00  $ 80,00  $ 80,00
 totales $ 170,00  $ 0,00  $ 0,00  $ 0,00  $ 170,00  $ 170,00
@@ -86,3 +88,103 @@ def test_cm03_requires_detail_and_reconciles_aggregate_without_confusing_payment
     summary = summarize([item, item])
     assert len(summary) == 1 and summary[0]["casos"] == 1 and summary[0]["pago"] == "Por verificar"
     assert all(token not in json.dumps(summary) for token in ("00-00000001-9", "9999999991", "170,00"))
+
+
+# Synthetic official-schema examples only; no real identifiers or account data.
+SIFERE_ACK = """Acuse de recibo de DJ
+Organismo Recaudador: SIFERE CONVENIO MULTILATERAL
+Formulario: 5866 v600 - CM PRESENTACION Y PAGO
+CUIT: 00-00000001-9
+Período: 2026-10
+Nro. de Transacción: 9999999991
+Fecha de presentación: 2026-11-03 Hora: 11:23:45
+"""
+
+
+def cm_pair(detail=CM, receipt=SIFERE_ACK, **changes):
+    from datetime import date
+    from am_hub_fiscal_iibb_local_check import check_cm03_pair
+    pins = dict(expected_cuit="00000000019", expected_period="2026-10",
+                expected_transaction="9999999991", expected_sequence="original",
+                observed_on=date(2026,11,4))
+    return check_cm03_pair(detail, receipt, **dict(pins, **changes))
+
+
+def test_cm03_plain_layout_and_version_qualified_pair():
+    # Wrapped labels and the different extraction order of the same official
+    # jurisdiction heading are accepted, but not an unrecognized header.
+    layout = CM.replace("Nº Formulario:", "       Nº Formulario:").replace(
+        "Estado: PRESENTADA", "Sede: 901                         Estado: PRESENTADA").replace(
+        "jurisdicción anticipo impuesto determinado valores restan valores suman a favor contribuyente a favor fisco a pagar",
+        "jurisdicción   anticipo   valores restan  valores suman a favor a favor fisco a pagar\n impuesto  contribuyente\n determinado")
+    receipt = SIFERE_ACK.replace("SIFERE CONVENIO MULTILATERAL", "SIFERE CONVENIO\n MULTILATERAL").replace(
+        "CM PRESENTACION Y PAGO","CM PRESENTACION\n Y\n PAGO")
+    assert cm_pair() == cm_pair(layout, receipt)
+    assert cm_pair(CM.replace("5866","5866 v600")) == cm_pair()
+    assert cm_pair(CM.replace("secuencia: original", "secuencia: rectificativa 1"),
+                   expected_sequence="rectificativa 1")[2] == "Conciliado"
+
+
+@pytest.mark.parametrize("old,new",[
+    ("03/11/2026","31/10/2026"),              # filing on the last day of the period
+    ("03/11/2026","03/10/2026"),              # filing within open period
+    ("03/11/2026","05/11/2026"),              # beyond approved observation date
+    ("03/11/2026","31/11/2026"),              # malformed calendar date
+    ("Nº Formulario: 5866","Nº Formulario: 9999"),
+    ("Nº Formulario: 5866","Nº Formulario: 5866 v999"),
+    ("Nº Formulario: 5866",""),
+    ("Estado: PRESENTADA","Estado: Pendiente"),
+    ("Estado: PRESENTADA","Estado: Presentada provisional"),
+    ("Estado: PRESENTADA",""),
+    ("11:23:45","24:00:00"),
+    (" - 11:23:45",""),                      # older/unverified layout with no time
+    ("anticipo: 202610","anticipo: 202613"),
+    ("anticipo: 202610","anticipo: 202609"),
+    ("jurisdicción anticipo impuesto determinado valores restan valores suman a favor contribuyente a favor fisco a pagar",
+     "jurisdicción anticipo deducciones fisco a pagar"), # cannot assume order
+    ("capital $ 90,00","texto sin identificar\ncapital $ 90,00"),
+    ("buenos aires $ 80,00","renglón omitido\nbuenos aires $ 80,00"),
+])
+def test_cm03_pair_holds_wrong_form_status_date_and_table(old,new):
+    with pytest.raises(ValueError):
+        cm_pair(CM.replace(old,new))
+
+
+@pytest.mark.parametrize("old,new",[
+    ("2026-11-03","2026-11-04"),
+    ("11:23:45","11:23:46"),
+    ("2026-11-03","2026-10-31"),
+    ("2026-11-03","2026-11-05"),
+    ("5866 v600","5866 v601"),
+    ("5866 v600","5866"),
+    ("Fecha de presentación: 2026-11-03 Hora: 11:23:45",""),
+    ("2026-10","2026-09"),
+])
+def test_cm03_pair_holds_wrong_receipt_timestamp_version_period(old,new):
+    with pytest.raises(ValueError):
+        cm_pair(receipt=SIFERE_ACK.replace(old,new))
+
+
+@pytest.mark.parametrize("detail_extra,receipt_extra",[
+    ("\nNº Formulario: 5866",""),
+    ("\nNº Formulario: ",""),
+    ("\nEstado: PRESENTADA",""),
+    ("\nEstado: PENDIENTE",""),
+    ("\nDatos Presentación Arca: texto inválido",""),
+    ("\nNº de Transacción: 9999999991",""),
+    ("\nanticipo: no identificado",""),
+    ("","\nFormulario: 5866 v601"),
+    ("","\nEstado: Pendiente"),
+    ("","\nFecha de presentación: sin datos"),
+    ("","\nFecha de presentación: 2026-11-03 Hora: 11:23:45"),
+    ("","\nNro. de Transacción: 9999999991"),
+])
+def test_cm03_pair_rejects_duplicate_or_malformed_labels(detail_extra,receipt_extra):
+    with pytest.raises(ValueError):
+        cm_pair(CM+detail_extra,SIFERE_ACK+receipt_extra)
+
+
+def test_cm03_future_observation_does_not_override_real_clock():
+    from datetime import date
+    with pytest.raises(ValueError):
+        cm_pair(observed_on=date(2099,1,1))

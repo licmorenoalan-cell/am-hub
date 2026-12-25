@@ -11,7 +11,7 @@ import stat
 
 from am_hub_fiscal_card_schedule import preview_existing_scope, plan
 from am_hub_fiscal_supervised_agenda import agenda_revision
-from am_hub_fiscal_iibb_local_check import arba, cm03, check_sifere_receipt
+from am_hub_fiscal_iibb_local_check import arba, cm03, check_sifere_receipt, check_cm03_pair
 from am_hub_fiscal_iva_local_check import compare
 from am_hub_fiscal_onboarding import validate_cuit
 from am_hub_tax_calendar import metadata
@@ -108,16 +108,18 @@ def assess(case, *, detail="", receipt="", hashes=(), observed_on=None):
             presentation = "document_match"
             status = "review_notice" if correlated else "needs_review"
         elif case.route == ("IIBB","COMARB"):
-            if detail:
-                correlated = cm03(detail,expected_sequence=case.sequence,**pin)[2] == "Conciliado"
-            if receipt:
-                check_sifere_receipt(receipt, **pin)
-                if correlated:
-                    presentation, status = "document_match", "review_notice"
-                else:
-                    status = "matched_receipt_detail_pending" if not detail else "needs_review"
+            if detail and receipt:
+                correlated = check_cm03_pair(detail, receipt, expected_sequence=case.sequence,
+                                             observed_on=observed_on, **pin)[2] == "Conciliado"
+                presentation, status = ("document_match", "review_notice") if correlated else (
+                    "unverified", "needs_review")
             elif detail:
+                correlated = cm03(detail, expected_sequence=case.sequence, observed_on=observed_on,
+                                  **pin)[2] == "Conciliado"
                 status = "separate_receipt_required" if correlated else "needs_review"
+            elif receipt:
+                check_sifere_receipt(receipt, observed_on=observed_on, **pin)
+                status = "matched_receipt_detail_pending"
         elif case.route == ("IIBB","CABA"):
             if receipt:
                 from am_hub_fiscal_supervised_observation import agip_receipt

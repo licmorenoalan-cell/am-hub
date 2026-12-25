@@ -22,7 +22,7 @@ no es un permiso ni una firma.
 | IVA a pagar original | `ddjj.pdf`, `acuse.pdf`, `sct.pdf`, `vep.pdf` e `iva-pago.json` del [cotejo IVA](fiscal-iva-payable-handoff.md); VEP distinto de la DDJJ y vencimiento vigente. |
 | IVA saldo a favor | F.2051 y acuse originales, saldo final no técnico, más observación independiente SCT. Un cero IVA sin layout comprobado no se interpreta. |
 | ARBA crédito o cero | R-606M original y acuse con saldo conciliado, renglón secundario cero según layout (en el resumen con anexo, excedente cooperativa), más observación independiente ARBA. |
-| CM03 cero | DDJJ original completa y ticket separado; se concilian los seis agregados y se exige toda la tabla monetaria cero, sin compensar jurisdicciones. La observación SIFERE debe coincidir con el inventario exacto de jurisdicciones, revisado por operador. |
+| CM03 cero | DDJJ original completa F.5866 presentada y ticket separado F.5866 v600; se cotejan CUIT, período, transacción y fecha/hora exactas, posteriores al cierre y no posteriores a la observación. El encabezado de las seis columnas monetarias debe corresponder al layout revisado; se concilian los seis agregados y se exige toda la tabla monetaria cero, sin compensar jurisdicciones. La observación SIFERE debe coincidir con el inventario exacto de jurisdicciones, revisado por operador. |
 | Monotributo/Autónomos | `ccma.pdf`, VEP ya emitido `vep.pdf`, QR existente `qr.png` si corresponde, y `ccma-review.json`. Se reutiliza el [cotejo CCMA](fiscal-ccma-one-case.md) de componentes, importe, estado, expiración, PDF/QR y captura. |
 
 Cuando el R-606M original trae «ver hoja 2», se admite únicamente el
@@ -52,6 +52,8 @@ personal adicional fuera del layout. El acuse no imprime nombre: el
 vínculo externo de identidad es por CUIT exacto y transacción, no un alias. Las dos páginas originales se conservan con una sola
 huella del PDF completo. Acuse separado de una página y saldo corriente
 independiente siguen siendo obligatorios; esto no habilita correo/IIBB.
+
+La DDJJ CM03 revisada puede omitir versión en su encabezado; si la imprime, debe ser la misma v600 acreditada por el ticket. Ambos documentos requieren fecha y hora completas. Layouts históricos con campos no verificables, estados desconocidos, versión distinta, fecha/hora contradictorias o encabezados incompatibles quedan en revisión; no se completan datos por inferencia.
 
 No se admite rectificativa ni expediente vencido en este paso de aviso.
 ARBA/CM03 a pagar, CM03 con saldo o créditos mixtos, AGIP, otros

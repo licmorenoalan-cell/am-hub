@@ -86,7 +86,7 @@ def setup(folder, route, scenario):
                                     "totales $ 0,00  $ 0,00  $ 0,00  $ 0,00  $ 0,00  $ 0,00").replace("total a pagar: $ 170,00","total a pagar: $ 0,00")
         ticket = ("Acuse de recibo de DJ\nOrganismo Recaudador: SIFERE CONVENIO MULTILATERAL\n"
                   "Formulario: 5866 v600 - CM PRESENTACION Y\n PAGO\nCUIT: 00-00000001-9\n"
-                  "Período: 2026-11\nNro. de Transacción: 9999999991")
+                  "Período: 2026-11\nNro. de Transacción: 9999999991\nFecha de presentación: 2026-12-03 Hora: 11:23:45")
         pdf(detail,folder,"ddjj.pdf"); pdf(ticket,folder,"acuse.pdf")
         source.update(source="SIFERE",balance_kind="zero",amount="0.00",jurisdictions=["capital","buenos aires"])
     else:

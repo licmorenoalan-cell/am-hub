@@ -272,16 +272,58 @@ def arba(detail, receipt, *, expected_cuit=None, expected_period=None, expected_
     return ("ARBA · R-606M",trans,"Conciliado" if footer[0]==money(amount) else "Revisión de saldo","Acuse separado")
 
 
-def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transaction=None, expected_sequence=None):
-    """CM03 with printed transaction and jurisdictional totals on the same page."""
+def _cm03_timestamp(filed, period, observed_on):
+    """Bound a filing against a closed period and a trusted observation date."""
+    if not re.fullmatch(r"20[0-9]{2}(?:0[1-9]|1[0-2])", period):
+        raise ValueError("Período CM03 inválido.")
+    year, month = int(period[:4]), int(period[4:])
+    close = date(year, month, monthrange(year, month)[1])
+    zone = ZoneInfo("America/Argentina/Buenos_Aires")
+    now = datetime.now(zone)
+    if observed_on is None:
+        observed = now.date()
+    elif type(observed_on) is date and observed_on <= now.date():
+        observed = observed_on
+    else:
+        raise ValueError("Fecha de observación CM03 inválida.")
+    if not close < filed.date() <= observed or filed.replace(tzinfo=zone) > now:
+        raise ValueError("Fecha de presentación CM03 fuera del período cerrado o de la observación.")
+    return filed
+
+
+def _cm03_header(detail, *, observed_on=None):
     d = normalized(detail)
     if ("jurisdicciones incluidas" not in d or "convenio multilateral" not in d
             or re.search(r"\b(rechaz\w*|borrador|en proceso|anulad\w*)\b", d)):
         raise ValueError("Falta la DDJJ CM03 presentada con detalle jurisdiccional.")
+    # Official print may omit version in the DDJJ header; if present, only the
+    # version confirmed by the archived 5866 receipt is admitted.
+    for label in (r"\bn[°º][ \t]*formulario", r"\bestado", r"(?m)^[ \t]*cuit",
+                  r"(?m)^[ \t]*anticipo", r"(?m)^[ \t]*secuencia",
+                  r"\bdatos presentacion arca", r"\bn[°º][ \t]*de transaccion"):
+        if len(re.findall(label + r"[ \t]*:", d)) != 1:
+            raise ValueError("Campo de encabezado CM03 ausente o ambiguo.")
+    form = field(r"(?m)\bn[°º][ \t]*formulario[ \t]*:[ \t]*([^\n]+)$", d)
+    if not re.fullmatch(r"5866(?:[ \t]+v600)?[ \t]*", form):
+        raise ValueError("Formulario CM03 no reconocido.")
+    state = field(r"(?m)\bestado[ \t]*:[ \t]*([^\n]+)$", d)
+    if state.strip() != "presentada":
+        raise ValueError("Estado CM03 distinto de presentada.")
     cuit = validate_cuit(field(r"(?m)^\s*cuit\s*:\s*(" + CUIT + r")\b", d))
     period = field(r"(?m)^\s*anticipo\s*:\s*(\d{6})\s*$", d)
     sequence = field(r"(?m)^\s*secuencia\s*:\s*(original|rectificativa\s+\d+)\s*$", d)
-    trans = field(r"(?m)\bddjj presentada[^\n]*\btransaccion\s*:\s*(\d{9,12})\b", d)
+    day, hour, trans = field(
+        r"(?m)^[ \t]*datos presentacion arca[ \t]*:[ \t]*ddjj presentada el[ \t]+"
+        r"(\d{2}/\d{2}/\d{4})[ \t]+-[ \t]+(\d{2}:\d{2}:\d{2})[ \t]+ante arca,"
+        r"[ \t]*n[°º][ \t]*de transaccion[ \t]*:[ \t]*(\d{9,12})[ \t]*$", d)
+    filed = _cm03_timestamp(datetime.strptime(day + " " + hour, "%d/%m/%Y %H:%M:%S"), period, observed_on)
+    return d, cuit, period, sequence, trans, filed
+
+
+def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transaction=None, expected_sequence=None,
+         observed_on=None):
+    """CM03 with unique official header, filing time and reconciled jurisdictional totals."""
+    d, cuit, period, sequence, trans, filed = _cm03_header(detail, observed_on=observed_on)
     if ((expected_cuit is not None and cuit != validate_cuit(expected_cuit))
             or (expected_period is not None and period != expected_period.replace("-", ""))
             or (expected_transaction is not None and trans != expected_transaction)
@@ -290,13 +332,25 @@ def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transacti
     total = money(field(r"(?m)^\s*total a pagar\s*:\s*" + MONEY + r"\s*$", d))
     table = field(r"(?m)^[ \t]*jurisdicciones incluidas[ \t]*\n([\s\S]*?)(?=^[ \t]*total a pagar[ \t]*:)", d)
     row_pattern = r"[ \t]*([a-z][a-z .-]*?)[ \t]+" + (MONEY + r"[ \t]+") * 5 + MONEY + r"[ \t]*"
-    rows = []
+    rows, headings = [], []
     for line in table.splitlines():
+        if not line.strip():
+            continue
         if re.search(MONEY, line):
             match = re.fullmatch(row_pattern, line)
             if not match:
                 raise ValueError("Renglón monetario jurisdiccional incompleto o no reconocido.")
             rows.append(match.groups())
+        elif rows:
+            raise ValueError("Detalle jurisdiccional incompleto o no reconocido.")
+        else:
+            headings.append(line)
+    heading = " ".join(" ".join(headings).split())
+    if heading not in {
+        "jurisdiccion anticipo impuesto determinado valores restan valores suman a favor contribuyente a favor fisco a pagar",
+        "jurisdiccion anticipo valores restan valores suman a favor a favor fisco a pagar impuesto contribuyente determinado",
+    }:
+        raise ValueError("Encabezado jurisdiccional CM03 no reconocido.")
     # Final aggregate row is also printed; require it and the detail to agree.
     labels = [row[0].strip() for row in rows]
     if len(rows) < 2 or labels[-1] != "totales" or len(set(labels)) != len(labels):
@@ -311,21 +365,47 @@ def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transacti
             "Revisión de saldo", "Transacción impresa en DDJJ")
 
 
-def check_sifere_receipt(receipt, *, expected_cuit, expected_period, expected_transaction):
+def check_sifere_receipt(receipt, *, expected_cuit, expected_period, expected_transaction,
+                         expected_filed_at=None, observed_on=None):
     """Identify the archived 5866 ticket; it does not state sequence or balance."""
     r = normalized(receipt)
     field(r"^[ \t]*acuse de recibo de dj[ \t]*$", r)
+    for label in ("organismo recaudador", "formulario", "cuit", "periodo",
+                  r"nro\.[ \t]+de transaccion", "fecha de presentacion"):
+        if len(re.findall(r"(?m)^[ \t]*" + label + r"[ \t]*:", r)) != 1:
+            raise ValueError("Campo de acuse SIFERE ausente o ambiguo.")
     join = r"(?:[ \t]+|[ \t]*\n[ \t]*)"
     field(r"^[ \t]*organismo recaudador:[ \t]*sifere convenio" + join + r"multilateral[ \t]*$", r)
     field(r"^[ \t]*formulario:[ \t]*5866[ \t]+v600[ \t]+-[ \t]+cm presentacion"
           + join + r"y" + join + r"pago[ \t]*$", r)
-    if re.search(r"\b(rechaz\w*|borrador|en proceso|anulad\w*)\b", r):
-        raise ValueError("Acuse SIFERE no aceptado.")
+    if (re.search(r"\b(rechaz\w*|borrador|en proceso|anulad\w*)\b", r)
+            or re.search(r"(?m)^[ \t]*estado[ \t]*:", r)):
+        # The reviewed 5866 receipt has no separate state field. Do not
+        # reinterpret an unexpected status layout as accepted.
+        raise ValueError("Acuse SIFERE no aceptado o de layout desconocido.")
     ident = field(r"^[ \t]*cuit:[ \t]*(\d{2}-\d{8}-\d|\d{11})[ \t]*$", r)
     period = field(r"^[ \t]*periodo:[ \t]*(20\d{2}-(?:0[1-9]|1[0-2]))[ \t]*$", r)
     ref = field(r"^[ \t]*nro\.[ \t]+de transaccion:[ \t]*(\d{9,12})[ \t]*$", r)
-    if (validate_cuit(ident), period, ref) != (validate_cuit(expected_cuit), expected_period, expected_transaction):
-        raise ValueError("Acuse SIFERE fuera de alcance.")
+    day, hour = field(r"^[ \t]*fecha de presentacion[ \t]*:[ \t]*(\d{4}-\d{2}-\d{2})"
+                      r"[ \t]+hora[ \t]*:[ \t]*(\d{2}:\d{2}:\d{2})[ \t]*$", r)
+    filed = _cm03_timestamp(datetime.strptime(day + " " + hour, "%Y-%m-%d %H:%M:%S"),
+                            period.replace("-", ""), observed_on)
+    if ((validate_cuit(ident), period, ref) != (validate_cuit(expected_cuit), expected_period, expected_transaction)
+            or (expected_filed_at is not None and filed != expected_filed_at)):
+        raise ValueError("Acuse SIFERE fuera de alcance o fecha/hora discordante.")
+
+
+def check_cm03_pair(detail, receipt, *, expected_cuit, expected_period, expected_transaction,
+                    expected_sequence, observed_on=None):
+    """A standalone detail or ticket is not a verified pair."""
+    result = cm03(detail, expected_cuit=expected_cuit, expected_period=expected_period,
+                  expected_transaction=expected_transaction, expected_sequence=expected_sequence,
+                  observed_on=observed_on)
+    filed = _cm03_header(detail, observed_on=observed_on)[-1]
+    check_sifere_receipt(receipt, expected_cuit=expected_cuit, expected_period=expected_period,
+                         expected_transaction=expected_transaction, expected_filed_at=filed,
+                         observed_on=observed_on)
+    return result
 
 
 def summarize(checks):
