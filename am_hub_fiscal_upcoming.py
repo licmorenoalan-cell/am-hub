@@ -8,7 +8,7 @@ from am_hub_tax_calendar import encode_metadata, is_fiscal, load_calendar, metad
 from am_hub_fiscal_onboarding import validate_cuit
 import re
 import unicodedata
-from datetime import datetime
+from datetime import date, datetime
 
 FIELDS = ("impuesto", "obligacion", "jurisdiccion")
 PERIOD = r"[0-9]{4}-(0[1-9]|1[0-2])"
@@ -75,6 +75,29 @@ def _diagnostic_id(value, *, _fixture=False):
     return False
 
 
+def _diagnostic_due(value):
+    # Stored task date, not an official-calendar match. No arbitrary strings.
+    if type(value) is date:
+        value = value.isoformat()
+    if not isinstance(value, str) or not re.fullmatch(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", value):
+        return ""
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        return ""
+
+
+def _diagnostic_occurrence(value):
+    # Conservative display bound (100 years of monthly occurrences). Never echo
+    # a large numeric identifier or change the proyector's existing validation.
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    if not re.fullmatch(r"[1-9][0-9]{0,3}(?:\.0{1,4})?", str(value)):
+        return None
+    n = _positive_int(value)
+    return n if n is not None and n <= 1200 else None
+
+
 def diagnose_upcoming_inventory(account_name, cards, *, inventory_complete=False, _fixture=False):
     """List only own fiscal rows requiring identity review, never modify or infer.
 
@@ -96,41 +119,85 @@ def diagnose_upcoming_inventory(account_name, cards, *, inventory_complete=False
         if period == "Presente" and not re.fullmatch(
                 r"[0-9]{4}(?:-(?:0[1-9]|1[0-2]|H[12]))?", m["periodo"]):
             period = "Inválido"
+        route = _route(m)
+        # A monthly route requires a month, even when a syntactically valid
+        # annual/semestral period may be meaningful for other obligations.
+        if (period == "Presente" and all(isinstance(v, str) for v in route)
+                and route in MONTHLY and not re.fullmatch(PERIOD, m["periodo"])):
+            period = "Inválido"
         series = _field_status(row.get("serie_id"))
-        occurrence = ("Presente" if _positive_int(row.get("ocurrencia")) is not None
-                      else "Falta" if row.get("ocurrencia") in (None, "") else "Inválido")
+        raw_occurrence = row.get("ocurrencia")
+        occurrence_value = _diagnostic_occurrence(raw_occurrence)
+        occurrence_shape = (isinstance(raw_occurrence, (str, int, float)) and not isinstance(raw_occurrence, bool)
+                            and re.fullmatch(r"[1-9][0-9]*(?:\.0+)?", str(raw_occurrence)))
+        occurrence = ("Presente" if occurrence_value is not None else "No mostrada" if occurrence_shape
+                      else "Falta" if raw_occurrence in (None, "") else "Inválido")
         ident = row.get("id")
-        safe_id = _diagnostic_id(ident, _fixture=_fixture) and sum(r.get("id") == ident for r in cards) == 1
+        recognized_id = _diagnostic_id(ident, _fixture=_fixture)
+        duplicate_id = bool(ident) and sum(r.get("id") == ident for r in cards) > 1
+        safe_id = recognized_id and not duplicate_id
         status = state_of(row)
-        reasons = []
-        # Exact same global guard as the proyector, plus stricter explicit hints.
+        fiscal_reasons = []
+        reference_reasons = []
+        global_block = False
+        # Preserve exact proyector semantics: missing route triple or a fiscal
+        # alias blocks all selected routes. Unknown reference shape alone does not.
         if not all(isinstance(v, str) and v for v in _route(m)):
-            reasons.append("Identidad fiscal incompleta; bloquea deduplicación del inventario.")
+            global_block = True
+            fiscal_reasons.append("Identidad fiscal incompleta; bloquea deduplicación del inventario.")
         elif identity != ["Presente"] * 3:
-            reasons.append("Campos de identidad no válidos; revisar.")
+            fiscal_reasons.append("Campos de identidad no válidos; revisar.")
+        elif _route(m) not in ROUTE:
+            fiscal_reasons.append("Ruta no admitida por el proyector; revisar sin asumir régimen.")
         if period != "Presente":
-            reasons.append("Período estructurado no verificable; no inferir desde texto o fecha.")
-        if series != "Presente" or occurrence != "Presente":
-            reasons.append("Serie u ocurrencia no verificables; revisar vinculación.")
+            fiscal_reasons.append("Período estructurado no verificable; no inferir desde texto o fecha.")
+        if series != "Presente" or occurrence in {"Falta", "Inválido"}:
+            fiscal_reasons.append("Serie u ocurrencia no verificables; revisar vinculación.")
+        if occurrence == "No mostrada":
+            fiscal_reasons.append("Ocurrencia fuera del rango visual seguro; revisar sin presumir invalidez fiscal.")
         if status not in OPEN | CLOSED:
-            reasons.append("Estado administrativo no reconocido.")
-        if not safe_id:
-            reasons.append("ID de tarjeta no verificable de forma única.")
-        if any(is_fiscal(r) or (series == "Presente" and r.get("serie_id") == row.get("serie_id"))
-               for r in aliases):
-            reasons.append("Identidad de cuenta ambigua en el inventario; revisar sin fusionar.")
-        if not reasons:
+            fiscal_reasons.append("Estado administrativo no reconocido.")
+        if duplicate_id:
+            reference_reasons.append("ID de tarjeta no verificable de forma única: duplicado en inventario.")
+        if not ident:
+            reference_reasons.append("Referencia ausente; no es una tarjeta elegible como origen o sucesor identificable.")
+        elif not recognized_id:
+            reference_reasons.append("Formato de ID no reconocido; no se muestra ni se presume inválido o duplicado.")
+        if any(is_fiscal(r) for r in aliases):
+            global_block = True
+            fiscal_reasons.append("Identidad de cuenta ambigua en el inventario; revisar sin fusionar.")
+        elif any(series == "Presente" and r.get("serie_id") == row.get("serie_id") for r in aliases):
+            fiscal_reasons.append("Identidad de cuenta ambigua en la serie; revisar sin fusionar.")
+        if not fiscal_reasons and not reference_reasons:
             continue
+        if global_block:
+            impact = "Bloqueo global de la cuenta"
+        elif fiscal_reasons:
+            impact = "Revisión de ruta o serie; no bloqueo global por esta fila"
+        elif not ident:
+            impact = "Referencia ausente; no elegible como origen o sucesor"
+        elif duplicate_id:
+            impact = "Referencia duplicada; revisar origen o sucesor"
+        else:
+            impact = "Solo referencia; no bloquea por formato de ID"
         tax = m.get("impuesto")
         output.append(dict(tarjeta=ident if safe_id else "ID no verificable",
+                    referencia_formato="Reconocido" if recognized_id else "No reconocido",
+                    referencia_unicidad="Duplicado global" if duplicate_id else "Único en inventario" if ident else "Sin referencia",
+                    alcance=impact,
                     impuesto=tax if isinstance(tax, str) and tax in _DIAGNOSTIC_TAXES else "Sin identificar",
                     categoria=_DIAGNOSTIC_CATEGORIES.get(normalized_name(row.get("categoria")),
                                                           "Fiscal sin categoría normalizada"),
                     estado=status.capitalize() if status in OPEN | CLOSED else "Desconocido",
+                    fecha_registrada_no_oficial=_diagnostic_due(row.get("fecha_limite")),
+                    ocurrencia_registrada=occurrence_value,
                     campo_impuesto=identity[0], campo_obligacion=identity[1],
                     campo_jurisdiccion=identity[2], campo_periodo=period,
                     campo_serie=series, campo_ocurrencia=occurrence,
-                    motivo=" ".join(reasons)))
+                    integridad_fiscal="Revisar" if fiscal_reasons else "Sin faltantes observados",
+                    motivo_fiscal=" ".join(fiscal_reasons),
+                    motivo_referencia=" ".join(reference_reasons),
+                    motivo=" ".join(fiscal_reasons + reference_reasons)))
     return output
 
 

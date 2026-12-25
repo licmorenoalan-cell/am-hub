@@ -42,11 +42,21 @@ def render_upcoming_preview(st, snapshot):
     profile = matching[0]
     own = [r for r in cards if r.get("cliente") == name]
     with st.expander("Diagnóstico de bloqueadores fiscales (solo lectura)"):
-        st.caption("Muestra solo tarjetas fiscales de esta cuenta con faltantes de identidad. "
-                   "No acredita período, presentación ni pago y no permite excluir ni corregir tarjetas.")
+        st.caption("Distingue referencia de tarjeta e integridad fiscal; solo cuenta seleccionada. "
+                   "Fecha registrada y ocurrencia orientan la búsqueda; no son prueba oficial ni permiten inferir período. No acredita presentación ni pago y no permite excluir ni corregir tarjetas.")
         diagnostics = diagnose_upcoming_inventory(name, cards, inventory_complete=True)
         if diagnostics:
-            st.dataframe(diagnostics, hide_index=True, use_container_width=True)
+            priorities = {"Bloqueo global de la cuenta": 0,
+                          "Revisión de ruta o serie; no bloqueo global por esta fila": 1}
+            ordered = sorted(diagnostics, key=lambda row: priorities.get(row["alcance"], 2))
+            st.caption(f"Bloqueos globales: {sum(row['alcance'] == 'Bloqueo global de la cuenta' for row in ordered)}. "
+                       f"Otras filas a revisar: {sum(row['alcance'] != 'Bloqueo global de la cuenta' for row in ordered)}.")
+            st.dataframe(ordered, hide_index=True, use_container_width=True,
+                         column_order=("alcance", "categoria", "estado", "fecha_registrada_no_oficial",
+                                       "ocurrencia_registrada", "integridad_fiscal", "motivo_fiscal",
+                                       "tarjeta", "referencia_formato", "referencia_unicidad", "motivo_referencia",
+                                       "impuesto", "campo_impuesto", "campo_obligacion", "campo_jurisdiccion",
+                                       "campo_periodo", "campo_serie", "campo_ocurrencia"))
         else:
             st.info("No se encontraron faltantes estructurales de identidad; la proyección mantiene sus demás controles.")
     eligible = [r for r in own if r.get("id") and is_fiscal(r)

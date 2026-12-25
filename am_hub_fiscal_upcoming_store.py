@@ -19,6 +19,6 @@ def snapshot_upcoming(engine):
                 'SELECT "id","cliente","cuit" FROM "fiscal_clientes"')).mappings()],
             "tasks": [dict(r) for r in conn.execute(text(
                 'SELECT "id","cliente","estado","recurrente","serie_id","frecuencia",'
-                '"intervalo","ocurrencia","id_externo","tarea","categoria","descripcion" '
+                '"intervalo","ocurrencia","fecha_limite","id_externo","tarea","categoria","descripcion" '
                 'FROM "tareas"')).mappings()],
         }

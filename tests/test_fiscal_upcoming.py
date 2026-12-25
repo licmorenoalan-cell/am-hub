@@ -281,6 +281,7 @@ def test_snapshot_read_only_consistent_three_minimal_selects_and_missing_table()
     assert queries[0] == "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
     assert queries[1].startswith("SET LOCAL statement_timeout")
     assert len(queries) == 5 and all(q.startswith("SELECT ") for q in queries[2:])
+    assert '"fecha_limite"' in queries[-1]
     assert not any("SELECT *" in q or "email_destinatarios" in q or "contenido_base64" in q for q in queries)
     conn.commit.assert_not_called()
     conn.execute.side_effect = RuntimeError("private table missing")
@@ -382,7 +383,10 @@ def test_diagnose_closed_legacy_missing_identity_without_inferring_period():
     assert result["campo_serie"] == result["campo_ocurrencia"] == "Presente"
     assert "bloquea deduplicación" in result["motivo"]
     assert "septiembre" not in str(diagnostics) and "CUIT" not in str(diagnostics)
-    assert "2026-10-22" not in str(diagnostics) and inventory == before
+    assert result["fecha_registrada_no_oficial"] == "2026-10-22"
+    assert result["ocurrencia_registrada"] == 1 and inventory == before
+    assert result["alcance"] == "Bloqueo global de la cuenta"
+    assert result["motivo_referencia"] == ""
 
 
 def test_diagnose_partial_identity_invalid_fields_and_unknown_state_not_raw():
@@ -451,6 +455,8 @@ def test_diagnostics_admin_ui_reads_once_no_save_even_without_selected_origins(m
     ui.render_upcoming_from_store(st, object())
     reader.assert_called_once()
     assert st.dataframe.call_args.args[0][0]["tarjeta"] == legacy["id"]
+    assert st.dataframe.call_args.kwargs["column_order"][:5] == ("alcance", "categoria", "estado", "fecha_registrada_no_oficial", "ocurrencia_registrada")
+    assert any("Bloqueos globales: 1" in str(call) for call in st.caption.call_args_list)
     writer.assert_not_called()
     projector.assert_not_called()
     st.button.assert_not_called()
@@ -503,3 +509,84 @@ def test_diagnostic_only_generated_unique_identifiers_can_be_shown(generated_id)
     duplicate = dict(legacy, cliente="DEMO-OTHER")
     rows = diagnose_upcoming_inventory(OWNER, [legacy, duplicate], inventory_complete=True)
     assert rows[0]["tarjeta"] == "ID no verificable" and generated_id not in str(rows)
+
+
+@pytest.mark.parametrize("foreign_duplicate", [False, True])
+def test_unrecognized_reference_is_separate_from_fiscal_identity_and_duplicate(foreign_duplicate):
+    from am_hub_fiscal_upcoming import diagnose_upcoming_inventory
+    own = card(id="TAR-PRIVATE-REF-201234567891")
+    inventory = [own] + ([dict(own, cliente="DEMO-FOREIGN")] if foreign_duplicate else [])
+    row = diagnose_upcoming_inventory(OWNER, inventory, inventory_complete=True)[0]
+    assert row["referencia_formato"] == "No reconocido"
+    assert row["referencia_unicidad"] == ("Duplicado global" if foreign_duplicate else "Único en inventario")
+    assert row["integridad_fiscal"] == "Sin faltantes observados" and not row["motivo_fiscal"]
+    assert row["alcance"] == ("Referencia duplicada; revisar origen o sucesor" if foreign_duplicate
+                              else "Solo referencia; no bloquea por formato de ID")
+    assert own["id"] not in str(row) and "DEMO-FOREIGN" not in str(row)
+    # The format is merely a diagnostic caveat; proyector semantics unchanged.
+    rows, blocked = project(inventory)
+    if foreign_duplicate:
+        assert blocked and not rows
+    else:
+        assert not blocked and rows[0]["estado"] == "proyectada"
+
+
+def test_missing_route_is_global_and_period_missing_is_route_specific():
+    from am_hub_fiscal_upcoming import diagnose_upcoming_inventory
+    iva = card(id="DEMO-MISSING-IVA", categoria="IVA", id_externo="", ocurrencia=1,
+               fecha_limite="2026-10-22", estado="Finalizada")
+    local = card("IIBB", id="DEMO-MISSING-PERIOD", categoria="Ingresos Brutos",
+                 estado="Finalizada", id_externo=encode_metadata(dict(impuesto="IIBB", obligacion="MENSUAL", jurisdiccion="BUENOS AIRES")))
+    rows = diagnose_upcoming_inventory(OWNER, [iva, local], inventory_complete=True, _fixture=True)
+    assert [r["alcance"] for r in rows] == ["Bloqueo global de la cuenta",
+                                            "Revisión de ruta o serie; no bloqueo global por esta fila"]
+    assert all(r["integridad_fiscal"] == "Revisar" for r in rows)
+    assert rows[0]["fecha_registrada_no_oficial"] == "2026-10-22"
+    assert rows[0]["ocurrencia_registrada"] == 1
+    assert rows[1]["campo_periodo"] == "Falta"
+    assert "2026-09" not in str(rows)  # Never infer period from stored due date.
+
+
+@pytest.mark.parametrize("due,occurrence", [("2026-02-30", "20123456789"),
+    ("2026-10-22 PRIVATE", 1201), ("<script>2026-10-22</script>", True),
+    ("20123456789", "<script>7</script>"), ("20261022", "0"),
+    ("2026-01-01\nPRIVATE", 9999999999999999), ("2026-12-31T12:34:56", 1.5)])
+def test_diagnostic_safe_date_and_occurrence_refuse_unbounded_private_text(due, occurrence):
+    from am_hub_fiscal_upcoming import diagnose_upcoming_inventory
+    own = card(id="DEMO-LEGACY", categoria="IVA", id_externo="", fecha_limite=due, ocurrencia=occurrence)
+    result = diagnose_upcoming_inventory(OWNER, [own], inventory_complete=True, _fixture=True)[0]
+    assert result["fecha_registrada_no_oficial"] == "" and result["ocurrencia_registrada"] is None
+    assert "PRIVATE" not in str(result) and "<script>" not in str(result) and "20123456789" not in str(result)
+
+
+def test_diagnostic_alias_scope_and_occurrence_not_raw_series():
+    from am_hub_fiscal_upcoming import diagnose_upcoming_inventory
+    own = card(serie_id="PRIVATE-SERIES", ocurrencia="4.0", fecha_limite="2026-11-24")
+    alias = card(cliente=OWNER.lower(), id="DEMO-FOREIGN-ALIAS", serie_id="PRIVATE-OTHER")
+    row = diagnose_upcoming_inventory(OWNER, [own, alias], inventory_complete=True, _fixture=True)[0]
+    assert row["alcance"] == "Bloqueo global de la cuenta" and row["ocurrencia_registrada"] == 4
+    assert row["fecha_registrada_no_oficial"] == "2026-11-24"
+    assert "PRIVATE" not in str(row) and "DEMO-FOREIGN-ALIAS" not in str(row)
+
+
+@pytest.mark.parametrize("period", ["2026", "2026-H1"])
+def test_monthly_route_incompatible_period_is_not_merely_unrecognized_reference(period):
+    from am_hub_fiscal_upcoming import diagnose_upcoming_inventory
+    own = card(period=period, id="TAR-PRIVATE-DEMO")
+    row = diagnose_upcoming_inventory(OWNER, [own], inventory_complete=True)[0]
+    assert row["campo_periodo"] == "Inválido" and row["integridad_fiscal"] == "Revisar"
+    assert row["alcance"] == "Revisión de ruta o serie; no bloqueo global por esta fila"
+    rows, blocked = project([own])
+    assert blocked and not rows
+
+
+def test_missing_reference_is_not_format_only_and_large_occurrence_is_display_caveat():
+    from am_hub_fiscal_upcoming import diagnose_upcoming_inventory
+    own = card(id="")
+    row = diagnose_upcoming_inventory(OWNER, [own], inventory_complete=True)[0]
+    assert row["referencia_unicidad"] == "Sin referencia"
+    assert row["alcance"] == "Referencia ausente; no elegible como origen o sucesor"
+    large = card(ocurrencia=1201)
+    row = diagnose_upcoming_inventory(OWNER, [large], inventory_complete=True, _fixture=True)[0]
+    assert row["campo_ocurrencia"] == "No mostrada" and row["ocurrencia_registrada"] is None
+    assert "sin presumir invalidez fiscal" in row["motivo_fiscal"]
