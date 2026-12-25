@@ -14,7 +14,7 @@ PYTHONDONTWRITEBYTECODE=1 python -B -m scripts.fiscal_supervised_intake \
 
 El JSON de revisión se entrega por stdin (también puede construirse en memoria por un operador autorizado, no necesita persistirse). Sólo la carpeta de expediente contiene el `alcance.json` previamente aprobado y la pareja DDJJ/acuse. La carpeta de fuentes contiene ocho originales. Ambas carpetas tienen permisos `0700`, cada archivo regular `0600` del usuario, sin symlinks/hardlinks. No se crea archivo de resultado, no se permite mezclar modos del CLI. El formato de revisión contiene exclusivamente:
 
-- `format`: `AMHUB-IVA-HISTORICAL-REPLAY-1`; `scope_sha256`: huella del `alcance.json` ya revisado; `period`: AAAA-MM del expediente; `observed_on`: fecha histórica de revisión de las fuentes (AAAA-MM-DD, no futura ni período abierto).
+- `format`: `AMHUB-IVA-HISTORICAL-REPLAY-1`; `scope_sha256`: huella del `alcance.json` ya revisado; `period`: AAAA-MM del expediente; `observed_on`: fecha histórica de revisión de las fuentes (AAAA-MM-DD, no anterior a la presentación acreditada, no futura ni período abierto).
 - `files`: claves exactas `ventas_libro`, `compras_libro`, `ventas_raw`, `compras_raw`, `source_ret`, `source_perc`, `applied_ret`, `applied_perc`, `ddjj`, `acuse`. Cada una lleva exactamente `name` (basename original local; XLSX/ZIP/CSV/PDF según rol) y `sha256` (64 hex de los bytes revisados). No rutas en nombres, reutilización de archivo o huella entre roles. Un hash tomado al momento sólo prueba integridad posterior a ese punto, no reemplaza la captura autorizada ni una firma de origen. Las fuentes de deducciones no llevan titular en su cuerpo: la vinculación externa al caso sigue siendo requisito.
 
 ## Qué significa el resultado

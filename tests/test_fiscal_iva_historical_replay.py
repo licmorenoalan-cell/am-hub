@@ -103,12 +103,13 @@ def test_exact_pinned_historical_replay_with_distinct_coverage_holds(tmp_path,mo
     out=json.dumps(r,default=str);assert OWNER not in out and '9999999990' not in out and 'DEMO-' not in out and 'sha256' not in out
 
 
-@pytest.mark.parametrize('mutation',['wrong_scope','period','future_cutoff','missing_role','dup_digest','traversal','wrong_pin','private_mode','symlink','hardlink','changed_file','duplicate_key','source_dir_mode','fixture_default'])
+@pytest.mark.parametrize('mutation',['wrong_scope','period','future_cutoff','before_filed','missing_role','dup_digest','traversal','wrong_pin','private_mode','symlink','hardlink','changed_file','duplicate_key','source_dir_mode','fixture_default'])
 def test_docket_errors_hold_without_partial_values(tmp_path,monkeypatch,mutation):
     p,s,m,files,save=setup_case(tmp_path,monkeypatch)
     if mutation=='wrong_scope':m['scope_sha256']='b'*64
     elif mutation=='period':m['period']='2026-11'
     elif mutation=='future_cutoff':m['observed_on']='2027-01-25'
+    elif mutation=='before_filed':m['observed_on']='2027-01-14'
     elif mutation=='missing_role':del m['files']['source_ret']
     elif mutation=='dup_digest':m['files']['source_ret']['sha256']=m['files']['source_perc']['sha256']
     elif mutation=='traversal':m['files']['source_ret']['name']='../source_ret.xlsx'

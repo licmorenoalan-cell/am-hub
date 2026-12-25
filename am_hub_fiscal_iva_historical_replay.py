@@ -75,6 +75,14 @@ def _manifest(raw, *, today):
     return obj,observed
 
 
+def _filed_on(receipt):
+    from pypdf import PdfReader
+    pdf=PdfReader(BytesIO(receipt));_require(not pdf.is_encrypted and 1<=len(pdf.pages)<=8)
+    text=normalized('\n'.join(page.extract_text(extraction_mode='layout') or '' for page in pdf.pages))
+    filed=field(r'^[ \t]*fecha (?:de )?presentacion[ \t]*:[ \t]*([0-9]{4}-[0-9]{2}-[0-9]{2})(?:[ \t]+(?:hora[ \t]*:[ \t]*)?[0-9]{2}:[0-9]{2}:[0-9]{2})?[ \t]*$',text)
+    return date.fromisoformat(filed)
+
+
 def _declared(detail):
     """Extract the exact expanded panel after the existing pair validator."""
     from pypdf import PdfReader
@@ -130,6 +138,8 @@ def review_historical_packet(private_dir,source_dir,manifest_bytes,*,today=None)
             files[role]=raw
         pair=compare_declared_totals(case=case,files={k:files[k] for k in SOURCE_ROLES},ddjj=files['ddjj'],receipt=files['acuse'])
         _require(pair.get('declared_pair_matched') is True)
+        filed_on=_filed_on(files['acuse'])
+        _require(case.period<filed_on.isoformat()[:7] and filed_on<=observed)
         ded=review_historical_deductions({k:files[k] for k in DEDUCTION_ROLES},
               {k:manifest['files'][k]['sha256'] for k in DEDUCTION_ROLES},period=case.period,observed_on=observed)
         exported=pair['exported']['reconciliation']
