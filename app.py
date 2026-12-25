@@ -53,6 +53,7 @@ from am_hub_core import (
     validar_identificador_sql,
 )
 from am_hub_i18n import LANGUAGES, normalize_language, translate
+from am_hub_user_metadata import user_metadata_view
 # Separate module name so a live process can import the new workspace without
 # reusing the old editorial module or reloading it under concurrent sessions.
 from am_hub_editorial_workspace_requests import editorial_enabled, open_editorial, calendar_view, EditorialUnavailable
@@ -5917,7 +5918,7 @@ def render_onboarding_cliente():
         with u2:
             password = st.text_input(
                 "Contraseña inicial",
-                placeholder="Ejemplo: cooperativa_2026",
+                type="password",
                 disabled=not crear_usuario,
             )
 
@@ -6084,7 +6085,24 @@ def render_onboarding_cliente():
 
 
 
+def render_registro_usuarios_seguro(df):
+    """Read-only browser registry: no credential values, no table writer."""
+    if st.session_state.get("role", "") not in ("admin_general", "admin"):
+        st.error("No tenés permisos para consultar usuarios.")
+        return
+    try:
+        vista = user_metadata_view(df)
+    except (ValueError, KeyError):
+        st.error("No fue posible preparar una vista segura de usuarios.")
+        return
+    st.caption("Consulta de usuarios sin contraseñas. Para altas, bajas y asignaciones usá los formularios específicos; la edición masiva está deshabilitada temporalmente.")
+    st.dataframe(vista, use_container_width=True, hide_index=True)
+
+
 def render_usuarios(clientes):
+    if st.session_state.get("role", "") not in ("admin_general", "admin"):
+        st.error("No tenés permisos para gestionar usuarios.")
+        return
     header("Usuarios", "Alta, edición y permisos de acceso al portal")
 
     df = load_users_df()
@@ -6129,7 +6147,7 @@ def render_usuarios(clientes):
             name = st.text_input("Nombre visible")
 
         with col2:
-            password = st.text_input("Contraseña")
+            password = st.text_input("Contraseña", type="password")
             role = st.selectbox("Rol", ["cliente", "equipo", "contador", "admin", "admin_general"])
 
         with col3:
@@ -6230,39 +6248,8 @@ def render_usuarios(clientes):
                 st.rerun()
 
 
-    st.markdown("### Editar usuarios existentes")
-
-    st.caption("Para desactivar un usuario, cambiá Activo a No. Evitá borrar tu propio usuario admin.")
-
-    edited = st.data_editor(
-        df,
-        use_container_width=True,
-        hide_index=True,
-        num_rows="dynamic",
-        column_config={
-            "username": st.column_config.TextColumn("Usuario", required=True),
-            "password": st.column_config.TextColumn("Contraseña"),
-            "role": st.column_config.SelectboxColumn("Rol", options=["admin_general", "admin", "contador", "equipo", "cliente"], required=True),
-            "name": st.column_config.TextColumn("Nombre visible"),
-            "cliente": st.column_config.SelectboxColumn("Cliente asociado solo para rol cliente", options=clientes_lista),
-            "activo": st.column_config.SelectboxColumn("Activo", options=["Sí", "No"], required=True),
-            "idioma": st.column_config.SelectboxColumn(
-                "Idioma",
-                options=list(LANGUAGES.keys()),
-                required=True,
-            ),
-            "permiso_todos": st.column_config.SelectboxColumn("Todos los servicios", options=["Sí", "No"], required=True),
-            "permiso_digital": st.column_config.SelectboxColumn("Ecosistema digital", options=["Sí", "No"], required=True),
-            "permiso_consultoria": st.column_config.SelectboxColumn("Consultoría", options=["Sí", "No"], required=True),
-            "permiso_contabilidad": st.column_config.SelectboxColumn("Contabilidad / gestión", options=["Sí", "No"], required=True),
-        },
-        key="usuarios_editor",
-    )
-
-    if st.button("Guardar cambios de usuarios"):
-        save_users_df(edited)
-        st.success("Usuarios actualizados.")
-        st.rerun()
+    st.markdown("### Usuarios existentes (solo lectura)")
+    render_registro_usuarios_seguro(df)
 
     st.markdown("### Asignaciones de equipo por cliente")
 
@@ -6393,34 +6380,7 @@ def render_edicion_rapida(clientes, contenidos, materiales, campanias, reportes,
         st.markdown("### Usuarios")
         usuarios_df = load_users_df()
 
-        clientes_lista = [""]
-        if clientes is not None and not clientes.empty and "cliente" in clientes.columns:
-            clientes_lista += sorted(clientes["cliente"].dropna().astype(str).unique().tolist())
-
-        edited = st.data_editor(
-            usuarios_df,
-            use_container_width=True,
-            hide_index=True,
-            num_rows="dynamic",
-            column_config={
-                "username": st.column_config.TextColumn("Usuario", required=True),
-                "password": st.column_config.TextColumn("Contraseña"),
-                "role": st.column_config.SelectboxColumn(
-                    "Rol",
-                    options=["admin_general", "admin", "contador", "equipo", "cliente"],
-                    required=True,
-                ),
-                "name": st.column_config.TextColumn("Nombre visible"),
-                "cliente": st.column_config.SelectboxColumn("Cliente asociado", options=clientes_lista),
-                "activo": st.column_config.SelectboxColumn("Activo", options=["Sí", "No"], required=True),
-            },
-            key="editor_rapido_usuarios",
-        )
-
-        if st.button("Guardar usuarios", use_container_width=True, key="guardar_rapido_usuarios"):
-            save_users_df(edited)
-            st.success("Usuarios guardados.")
-            st.rerun()
+        render_registro_usuarios_seguro(usuarios_df)
 
     with tabs[1]:
         st.markdown("### Clientes")
@@ -12270,6 +12230,9 @@ def render_crud_table_cliente_seguro(title, path, columns, cliente):
 
 
 def render_crud_table(title, path, df=None, cliente_preview=""):
+    if Path(path).name == USUARIOS_PATH.name:
+        st.error("La edición de usuarios se realiza desde Gestión de accesos.")
+        return
     header(title, "Vista rápida y edición avanzada")
 
     columns = columnas_por_path(path)
