@@ -212,6 +212,37 @@ class FiscalCalendarTests(unittest.TestCase):
         t['id_externo']=encode_metadata(dict(impuesto='IIBB',obligacion='MENSUAL',jurisdiccion='CABA',periodo='2026-10',terminacion=0))
         self.assertEqual(resolve(t)['fecha'],'')
 
+    def test_ccma_january_2027_general_regime_calendar(self):
+        source = "https://seti.afip.gob.ar/av/seleccionVencimientos.do"
+        rows = [r for r in load_calendar() if (r["impuesto"], r["obligacion"], r["jurisdiccion"], r["periodo"]) in {
+            ("AUTONOMOS", "MENSUAL", "NACIONAL", "2026-12"),
+            ("MONOTRIBUTO", "MENSUAL", "NACIONAL", "2027-01") }]
+        self.assertEqual([(r["impuesto"], r["terminaciones"], r["vencimiento"]) for r in rows], [
+            ("AUTONOMOS", [0, 1, 2, 3], "2027-01-05"), ("AUTONOMOS", [4, 5, 6], "2027-01-06"),
+            ("AUTONOMOS", [7, 8, 9], "2027-01-07"), ("MONOTRIBUTO", list(range(10)), "2027-01-20")])
+        self.assertTrue(all(r["fuente"] == source and r["verificado"] is True and r["verificado_el"] == "2026-12-25"
+                            and "24/12/2026 14:17 ART" in r["norma"] for r in rows))
+        def check(tax, obligation, jurisdiction, period, digit=None):
+            values = dict(impuesto=tax, obligacion=obligation, jurisdiccion=jurisdiction, periodo=period)
+            if digit is not None:
+                values["terminacion"] = digit
+            return resolve({"id_externo": encode_metadata(values)})
+        for digit in range(10):
+            expected = "2027-01-05" if digit <= 3 else "2027-01-06" if digit <= 6 else "2027-01-07"
+            for tax, period, due in (("AUTONOMOS", "2026-12", expected), ("MONOTRIBUTO", "2027-01", "2027-01-20")):
+                result = check(tax, "MENSUAL", "NACIONAL", period, digit)
+                self.assertEqual(result["fecha"], due)
+                self.assertEqual(result["contexto"]["estado"], "verificado")
+                self.assertEqual(result["contexto"]["fuente"], source)
+        self.assertEqual(check("MONOTRIBUTO", "MENSUAL", "NACIONAL", "2027-01")["fecha"], "2027-01-20")
+        for case in (("AUTONOMOS", "MENSUAL", "NACIONAL", "2026-12", None),
+                     ("AUTONOMOS", "MENSUAL", "NACIONAL", "2027-01", 6),
+                     ("MONOTRIBUTO", "MENSUAL", "NACIONAL", "2027-02", 6),
+                     ("MONOTRIBUTO", "RECATEGORIZACION", "NACIONAL", "2027-01", 6),
+                     ("MONOTRIBUTO", "RETENCION", "NACIONAL", "2027-01", 6),
+                     ("AUTONOMOS", "MENSUAL", "BUENOS AIRES", "2026-12", 6)):
+            self.assertEqual(check(*case)["fecha"], "")
+
     def test_recategorization_normative_candidate_is_not_official_entry(self):
         t={'tarea':'Recategorización monotributo','id_externo':encode_metadata(dict(impuesto='MONOTRIBUTO',obligacion='RECATEGORIZACION',jurisdiccion='NACIONAL',periodo='2027-02'))}
         self.assertEqual(resolve(t)['fecha'],'')
@@ -271,7 +302,7 @@ class FiscalCalendarTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()) as output:
                 result=announce_release('app.py')
         self.assertEqual(result['revision'],'a'*40)
-        self.assertEqual(result['calendar_entries'],136)
+        self.assertEqual(result['calendar_entries'],140)
         self.assertEqual(len(result['fingerprint']),64)
         self.assertNotIn('DATABASE',output.getvalue())
         announce_release.cache_clear()

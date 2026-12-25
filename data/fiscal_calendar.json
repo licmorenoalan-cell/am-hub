@@ -2151,5 +2151,77 @@
     "norma": "RG CA 14/2026, art. 1 y anexo",
     "verificado_el": "2026-12-21",
     "verificado": true
+  },
+  {
+    "impuesto": "AUTONOMOS",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
+    "periodo": "2026-12",
+    "terminaciones": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "vencimiento": "2027-01-05",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA — consulta 25/12/2026, actualización 24/12/2026 14:17 ART; RG 2217 art. 1 y Capítulo E / RG 1307 Anexo, régimen general trabajadores autónomos, aportes diciembre 2026",
+    "verificado_el": "2026-12-25",
+    "verificado": true
+  },
+  {
+    "impuesto": "AUTONOMOS",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
+    "periodo": "2026-12",
+    "terminaciones": [
+      4,
+      5,
+      6
+    ],
+    "vencimiento": "2027-01-06",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA — consulta 25/12/2026, actualización 24/12/2026 14:17 ART; RG 2217 art. 1 y Capítulo E / RG 1307 Anexo, régimen general trabajadores autónomos, aportes diciembre 2026",
+    "verificado_el": "2026-12-25",
+    "verificado": true
+  },
+  {
+    "impuesto": "AUTONOMOS",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
+    "periodo": "2026-12",
+    "terminaciones": [
+      7,
+      8,
+      9
+    ],
+    "vencimiento": "2027-01-07",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA — consulta 25/12/2026, actualización 24/12/2026 14:17 ART; RG 2217 art. 1 y Capítulo E / RG 1307 Anexo, régimen general trabajadores autónomos, aportes diciembre 2026",
+    "verificado_el": "2026-12-25",
+    "verificado": true
+  },
+  {
+    "impuesto": "MONOTRIBUTO",
+    "obligacion": "MENSUAL",
+    "jurisdiccion": "NACIONAL",
+    "periodo": "2027-01",
+    "terminaciones": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "vencimiento": "2027-01-20",
+    "fuente": "https://seti.afip.gob.ar/av/seleccionVencimientos.do",
+    "norma": "Agenda oficial ARCA — consulta 25/12/2026, actualización 24/12/2026 14:17 ART; Ley 24.977 / RG 4309 régimen general personas físicas y sucesiones indivisas, cuota enero 2027",
+    "verificado_el": "2026-12-25",
+    "verificado": true
   }
 ]
