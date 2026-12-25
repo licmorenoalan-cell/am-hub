@@ -177,7 +177,16 @@ def private_scope(directory, *, fixture=False):
                 or info.st_mode & 0o077 or not 0 < info.st_size <= 65536):
             raise ValueError("Alcance no admitido.")
         raw = stream.read(65537)
-    if len(raw) > 65536:
+    return decode_scope(raw, fixture=fixture)
+
+
+def decode_scope(raw, *, fixture=False):
+    """Decode a single captured scope payload without re-reading the path.
+
+    Caller must already have enforced private-file ownership/permissions; this
+    is a projection validator, not a grant or authentication source.
+    """
+    if type(raw) is not bytes or not 0 < len(raw) <= 65536:
         raise ValueError("Alcance no admitido.")
     from am_hub_fiscal_intake import read_unique_json
     projection = read_unique_json(raw)
