@@ -72,6 +72,11 @@ def _exact_or_wrapped_html(observed, expected):
             root = ElementTree.fromstring("<fixture>"+value+"</fixture>")
         except (ValueError, ElementTree.ParseError):
             return None
+        # Even bare added spans/divs can activate a selector in unchanged CSS.
+        # For such a template accept exact bytes only, never normalized markup.
+        active = {"style", "link", "script", "iframe", "object", "embed", "svg", "math", "base"}
+        if any(node.tag.rsplit("}",1)[-1].casefold() in active for node in root.iter()):
+            return None
         # A leading exact UTF-8 meta and one or more whole-body div wrappers
         # may be injected by Zoho. Ignore layout whitespace outside the body,
         # not around in-body text, amounts, links or table cells.

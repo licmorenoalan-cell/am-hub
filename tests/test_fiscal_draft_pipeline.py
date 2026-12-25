@@ -616,10 +616,25 @@ def test_documented_provider_wrapping_the_entire_body_not_a_substring():
 def test_wrappers_cannot_activate_existing_css_or_html_nonvoid_self_closing():
     from am_hub_zoho_drafts import _exact_or_wrapped_html
     expected='<p>IVA $123,45</p><br><style>.secret{display:none}#off{visibility:hidden}</style>Depto. Contable'
-    assert _exact_or_wrapped_html('<div>'+expected+'</div>',expected)
+    assert _exact_or_wrapped_html(expected,expected)
+    assert not _exact_or_wrapped_html('<div>'+expected+'</div>',expected)
     for observed in (expected.replace('IVA $123,45','<span class="secret">IVA $123,45</span>'),
                      '<div id="off">'+expected+'</div>',
                      expected.replace('IVA $123,45','<span class="secret"/>IVA $123,45'),
                      expected.replace('IVA $123,45','<span style="font-size:12pt"/>IVA $123,45'),
                      '<span>'+expected+'</span>'):
         assert not _exact_or_wrapped_html(observed,expected)
+
+
+@pytest.mark.parametrize("css,decorate", [
+    ('<style>span{display:none}</style>',lambda v:v.replace('IVA $123,45','<span>IVA $123,45</span>')),
+    ('<style>div p{display:none}</style>',lambda v:'<div>'+v+'</div>'),
+    ('<style>[style]{visibility:hidden}</style>',lambda v:v.replace('IVA $123,45','<span style="font-size:12pt">IVA $123,45</span>')),
+    ('<link rel="stylesheet" href="https://example.invalid/s.css"/>',lambda v:'<div>'+v+'</div>'),
+    ('<iframe src="https://example.invalid/"/>',lambda v:'<div>'+v+'</div>'),
+])
+def test_nonexact_readback_with_active_template_requires_exact_bytes(css,decorate):
+    from am_hub_zoho_drafts import _exact_or_wrapped_html
+    expected='<p>IVA $123,45</p><br>'+css+'Depto. Contable'
+    assert _exact_or_wrapped_html(expected,expected)
+    assert not _exact_or_wrapped_html(decorate(expected),expected)
