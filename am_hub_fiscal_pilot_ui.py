@@ -61,6 +61,13 @@ def render(st):
     else:
         st.session_state.pop("ccma_manual_export", None)
     st.info("Datos ficticios. No consulta portales, no registra resultados en AM Hub, no genera VEP y no envía avisos.")
+    if os.getenv("AMHUB_FISCAL_LOCAL_DRIVE_REVIEW") == "1":
+        from am_hub_fiscal_drive_purchases_ui import enabled as drive_review_enabled, render as render_drive_review
+        if drive_review_enabled(st) and st.checkbox("Revisar compras privadas ARCA y Drive"):
+            st.session_state.pop("fiscal_coordinated_closure_review", None)
+            st.warning("Este bloque usa los respaldos autorizados del legajo local, no datos de prueba.")
+            render_drive_review(st)
+            return
     if os.getenv("AMHUB_FISCAL_LOCAL_CASE_DIR"):
         from am_hub_fiscal_intake_ui import (enabled as local_case_enabled, render as render_local_case,
                                               notice_review_enabled, render_notice_review)

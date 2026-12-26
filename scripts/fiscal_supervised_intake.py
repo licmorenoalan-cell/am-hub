@@ -13,6 +13,9 @@ def main():
     parser.add_argument("--receipt")
     parser.add_argument("--iva-historical-replay", action="store_true",
                         help="Read reviewed historical IVA source packet (private manifest JSON on stdin); no writes")
+    parser.add_argument("--drive-policy-dir",type=Path,help="Registro privado estable por cliente; requiere --with-drive-purchases")
+    parser.add_argument("--with-drive-purchases",action="store_true",
+                        help="Cotejar también política privada y captura ARCA/Drive de la misma tarjeta/período")
     parser.add_argument("--iva-prefiling-readiness", action="store_true",
                         help="Review raw closed-period IVA and explicit private classification manifest on stdin; no writes")
     parser.add_argument("--replay-source-dir", type=Path, help="Private source folder for historical replay or IVA prefiling readiness")
@@ -28,6 +31,8 @@ def main():
     args = parser.parse_args()
     try:
         directory = args.private_dir
+        if (args.with_drive_purchases and not args.iva_prefiling_readiness) or (args.drive_policy_dir is not None and not args.with_drive_purchases):
+            raise ValueError
         if args.iva_prefiling_readiness:
             import sys
             from am_hub_fiscal_iva_prefiling_readiness import review_prefiling_packet, MAX_MANIFEST
@@ -35,7 +40,14 @@ def main():
                     args.dossier_as_of,args.confirmed_notice,args.iva_historical_replay,args.iva_portal_handoff,
                     args.iva_payable_as_of,args.notice_review_at)):
                 raise ValueError
-            result=review_prefiling_packet(directory,args.replay_source_dir,sys.stdin.buffer.read(MAX_MANIFEST+1))
+            drive_args={}
+            if args.with_drive_purchases:
+                from am_hub_fiscal_drive_purchases import MAX_MANIFEST as MAX_DRIVE_MANIFEST
+                from am_hub_fiscal_iva_historical_replay import read_private
+                from am_hub_fiscal_drive_purchases_ui import MANIFEST_NAME
+                drive_args["drive_manifest_bytes"]=read_private(directory,MANIFEST_NAME,limit=MAX_DRIVE_MANIFEST)
+                if args.drive_policy_dir is not None:drive_args["drive_policy_dir"]=args.drive_policy_dir
+            result=review_prefiling_packet(directory,args.replay_source_dir,sys.stdin.buffer.read(MAX_MANIFEST+1),**drive_args)
             print(json.dumps(result,default=str,ensure_ascii=False))
             return
         if args.iva_historical_replay:

@@ -1,0 +1,3 @@
+# Optional CPU-only reader, used only by the private local Drive review.
+# Not installed by AM Hub's hosting requirements. No API or paid OCR service.
+zxing-cpp==2.3.0
