@@ -11,6 +11,8 @@ def main():
     parser.add_argument("--private-dir", type=Path, required=True)
     parser.add_argument("--detail")
     parser.add_argument("--receipt")
+    parser.add_argument("--iva-accepted-historical-replay", action="store_true",
+                        help="Review original accepted LIVA and original Mis Comprobantes XLSX (private manifest JSON on stdin); no writes")
     parser.add_argument("--iva-historical-replay", action="store_true",
                         help="Read reviewed historical IVA source packet (private manifest JSON on stdin); no writes")
     parser.add_argument("--drive-policy-dir",type=Path,help="Registro privado estable por cliente; requiere --with-drive-purchases")
@@ -34,6 +36,16 @@ def main():
         directory = args.private_dir
         if (args.with_drive_purchases and not args.iva_prefiling_readiness) or ((args.drive_policy_dir is not None or args.drive_capture_dir is not None) and not args.with_drive_purchases):
             raise ValueError
+        if args.iva_accepted_historical_replay:
+            import sys
+            from am_hub_fiscal_iva_accepted_book_replay import review_accepted_packet,MAX_MANIFEST
+            if args.replay_source_dir is None or any((args.detail,args.receipt,args.observation,args.external_receipt,
+                    args.dossier_as_of,args.confirmed_notice,args.iva_historical_replay,args.iva_prefiling_readiness,
+                    args.iva_portal_handoff,args.iva_payable_as_of,args.notice_review_at,args.with_drive_purchases)):
+                raise ValueError
+            result=review_accepted_packet(directory,args.replay_source_dir,sys.stdin.buffer.read(MAX_MANIFEST+1))
+            print(json.dumps(result,default=str,ensure_ascii=False))
+            return
         if args.iva_prefiling_readiness:
             import sys
             from am_hub_fiscal_iva_prefiling_readiness import review_prefiling_packet, MAX_MANIFEST
