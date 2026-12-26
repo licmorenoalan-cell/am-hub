@@ -227,3 +227,29 @@ def test_positive_base_at_zero_rate_holds_even_with_coherent_totals():
 def test_zero_base_zero_rate_zero_tax_does_not_change_taxable_totals():
     annex=ANNEX.replace(ACT2+"\n",ACT2+"\n345678 $ 0,00 0,00 $ 0,00\n")
     assert arba(SUMMARY+"\f"+annex,ACK_NOV,observed_on=date(2026,12,24))[2]=="Conciliado"
+
+
+# Observed one-page modern original: exactly three explicit rows and no annex
+# notice. One zero-activity row demonstrates no hidden positive base.
+SINGLE = SUMMARY.replace(ACT1+"\nSi desea visualizar detalle de actividades secundarias, ver hoja 2\n",
+                         ACT1+"\n"+ACT2+"\n345678 $ 0,00 4,50 $ 0,00\n")
+
+def test_modern_single_page_exact_three_rows_and_all_totals():
+    assert arba(SINGLE,ACK_NOV,expected_cuit="00-00000001-9",expected_period="2026-11",
+                expected_transaction="999999990",expected_legal_due=date(2026,12,29))[2]=="Conciliado"
+    assert str(arba_footer(SINGLE)[0])=="-150.00"
+
+@pytest.mark.parametrize("bad",[
+    SINGLE.replace(ACT2+"\n",""),
+    SINGLE.replace(ACT2,ACT1),
+    SINGLE.replace(ACT2,ACT2.replace("3,50","99,99")),
+    SINGLE.replace(ACT2,ACT2.replace("$ 150,00","$ 151,00")),
+    SINGLE.replace("345678 $ 0,00 4,50 $ 0,00","345678 $ 1,00 4,50 $ 0,00"),
+    SINGLE.replace(ACT2,ACT2+"\nSi desea visualizar detalle de actividades secundarias, ver hoja 2"),
+    SINGLE.replace(ACT2,ACT2+"\n456789 $ 0,00 0,00 $ 0,00"),
+    SINGLE.replace("Total ingresos no gravados:\nTotal ingresos gravados:","Total ingresos gravados:\nTotal ingresos no gravados:"),
+    SINGLE.replace("Deducciones del contribuyenteDeducciones de los agentes","Otro"),
+    SINGLE+"\f"+ANNEX,
+])
+def test_modern_single_page_rejects_missing_conflicting_or_unknown_layout(bad):
+    with pytest.raises(ValueError):arba(bad,ACK_NOV)

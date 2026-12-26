@@ -155,24 +155,35 @@ def _arba_filing_date(filed, month, year, observed):
 def arba_detail_summary(detail, *, observed_on=None):
     """Historical one page or strictly reviewed two-page full-taxable annex."""
     pages = [_clean_lines(p) for p in normalized(detail).split("\f")]
-    if len(pages) == 1:
-        if (_ARBA_NOTICE in pages[0] or "anexo - detalle actividades" in pages[0]
-                or _ARBA_HEADER.search(pages[0])):
+    if len(pages)==1 and not _ARBA_HEADER.search(pages[0]):
+        if _ARBA_NOTICE in pages[0] or "anexo - detalle actividades" in pages[0]:
             raise ValueError("El detalle requiere su anexo original.")
         return pages[0], None
-    if len(pages) != 2:
+    if len(pages) not in (1,2):
         raise ValueError("Anexo fuera del layout revisado.")
-    summary, annex = pages
+    summary=pages[0]
+    single=len(pages)==1
+    annex=pages[1] if not single else None
     headers = [list(_ARBA_HEADER.finditer(p)) for p in pages]
     if any(len(m) != 1 for m in headers):
         raise ValueError("Cabecera del resumen o anexo ausente o ambigua.")
-    left, right = (m[0] for m in headers)
-    if (summary[:left.start()].strip()!=_ARBA_SUMMARY_PREFIX or annex[:right.start()].strip()!=_ARBA_ANNEX_PREFIX
-            or summary.count(_ARBA_NOTICE)!=1 or _ARBA_NOTICE in annex):
+    left=headers[0][0]
+    # Actual single-sheet modern original observed with precisely three
+    # explicit activity rows, no annex notice and full independent sums.
+    # Do not accept a missing/truncated multi-sheet summary as this layout.
+    if summary[:left.start()].strip()!=_ARBA_SUMMARY_PREFIX:
         raise ValueError("Orden de rótulos o cabecera documental no reconocido.")
-    a,b=(tuple(v.strip() for v in m.groups()) for m in (left,right))
-    if a!=b:
-        raise ValueError("El anexo pertenece a otra DDJJ, fecha o identidad.")
+    a=tuple(v.strip() for v in left.groups())
+    if single:
+        if _ARBA_NOTICE in summary or "anexo - detalle actividades" in summary:
+            raise ValueError("El detalle requiere su anexo original.")
+    else:
+        right=headers[1][0]
+        if (annex[:right.start()].strip()!=_ARBA_ANNEX_PREFIX
+                or summary.count(_ARBA_NOTICE)!=1 or _ARBA_NOTICE in annex):
+            raise ValueError("Orden de rótulos o cabecera documental no reconocido.")
+        if a!=tuple(v.strip() for v in right.groups()):
+            raise ValueError("El anexo pertenece a otra DDJJ, fecha o identidad.")
     ident,name,reference,started,issued,month,year,filed,due=a
     validate_cuit(ident)
     start_date,issue_date,filed_date,_=(datetime.strptime(x,"%d/%m/%Y").date() for x in (started,issued,filed,due))
@@ -181,13 +192,30 @@ def arba_detail_summary(detail, *, observed_on=None):
     if not start_date<=filed_date<=issue_date<=observed:
         raise ValueError("Fechas de inicio, envío y expedición no concilian.")
     tail=summary[left.end():].strip().splitlines()
-    # Principal, annex notice, total tax, two exact deduction labels,
-    # five exact four-column deduction rows and exactly seventeen scalars.
-    if len(tail)!=27 or tail[1]!=_ARBA_NOTICE or tail[3:5]!=_DEDUCTION_HEAD:
-        raise ValueError("Renglones del resumen incompletos o desconocidos.")
-    principal=_ARBA_ACTIVITY.fullmatch(tail[0]); total=_scalar(tail[2])
+    # Deduction section is identical, after exact activity/notice layout.
+    if single:
+        if len(tail)!=28:
+            raise ValueError("Renglones del resumen de una hoja incompletos o desconocidos.")
+        rows=[_ARBA_ACTIVITY.fullmatch(line) for line in tail[:3]]
+        if not all(rows):
+            raise ValueError("Actividades de una hoja incompletas o desconocidas.")
+        tax_idx=3
+    else:
+        if len(tail)!=27 or tail[1]!=_ARBA_NOTICE:
+            raise ValueError("Renglones del resumen incompletos o desconocidos.")
+        principal=_ARBA_ACTIVITY.fullmatch(tail[0])
+        annex_lines=annex[right.end():].strip().splitlines()
+        rows=[_ARBA_ACTIVITY.fullmatch(line) for line in annex_lines[:-1]]
+        if not principal or len(rows)<2 or not all(rows) or principal.groups()!=rows[0].groups():
+            raise ValueError("Actividades del anexo incompletas o no reconocidas.")
+        tax_idx=2
+    total=_scalar(tail[tax_idx])
+    if not single and _scalar(annex_lines[-1])!=total:
+        raise ValueError("Total de impuesto del anexo no concilia.")
+    if tail[tax_idx+1:tax_idx+3]!=_DEDUCTION_HEAD:
+        raise ValueError("Rótulos de deducciones desconocidos.")
     ded=[]
-    for line in tail[5:10]:
+    for line in tail[tax_idx+3:tax_idx+8]:
         m=re.fullmatch((_ARBA_MONEY+r"[ \t]+")*3+_ARBA_MONEY,line)
         if not m:
             raise ValueError("Renglón de deducciones desconocido.")
@@ -195,9 +223,9 @@ def arba_detail_summary(detail, *, observed_on=None):
         if min(row)<0 or row[0]+row[1]-row[2]!=row[3]:
             raise ValueError("Deducciones no concilian.")
         ded.append(row)
-    if any(ded[0][i]!=sum(row[i] for row in ded[1:]) for i in range(4)):
+    if len(ded)!=5 or any(ded[0][i]!=sum(row[i] for row in ded[1:]) for i in range(4)):
         raise ValueError("Totales de deducciones no concilian.")
-    scalars=tuple(_scalar(line) for line in tail[10:])
+    scalars=tuple(_scalar(line) for line in tail[tax_idx+8:])
     (compensation,deductions,*other,period_balance,prior,accumulated,cooperative,prior_year,
         gross,exempt,nontaxable,taxable)=scalars
     if (len(other)!=6 or compensation!=0 or any(other) or deductions!=ded[0][3]
@@ -206,14 +234,9 @@ def arba_detail_summary(detail, *, observed_on=None):
             or period_balance!=(total-deductions).quantize(Decimal("0.1"),rounding=ROUND_DOWN)
             or period_balance-prior!=accumulated):
         raise ValueError("Saldo, bases o ajustes fuera del layout conciliado.")
-    annex_lines=annex[right.end():].strip().splitlines()
-    rows=[_ARBA_ACTIVITY.fullmatch(line) for line in annex_lines[:-1]]
-    if (not principal or len(rows)<2 or not all(rows) or principal.groups()!=rows[0].groups()
-            or _scalar(annex_lines[-1])!=total):
-        raise ValueError("Actividades del anexo incompletas o no reconocidas.")
     values=[m.groups() for m in rows]
     if len({row[0] for row in values})!=len(values):
-        raise ValueError("Actividad duplicada en el anexo.")
+        raise ValueError("Actividad duplicada.")
     # The reviewed normal-rate layout truncates calculated tax to one
     # decimal. No minimum, exemptions, other exceptions or signed bases
     # are interpreted: any difference requires manual evidence.
