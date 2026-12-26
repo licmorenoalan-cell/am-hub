@@ -115,12 +115,12 @@ def test_only_exact_pending_cards_proposed_no_completed_or_in_progress_mutation(
     profiles=[dict(id="PF-"+c,cliente=c,cuit="00000000019") for c in ("DEMO-A","DEMO-B","DEMO-C","DEMO-D","DEMO-E")]
     before=deepcopy(cards)
     r=preview_pending_calendar_changes(cards,profiles,baseline,candidate,include_private_patches=True)
-    assert cards==before and r["suggested_count"]==2,r
+    assert cards==before and r["suggested_count"]==1,r
     assert r["counts"]["not_pending_untouched"]==3 and r["counts"]["ambiguous_card"]==1
     p={x["card"]:x for x in r["private_patches"]}
     assert p["DEMO-1"]["after"]["fecha_limite"]=="2027-01-20"
-    assert p["DEMO-4"]["after"]["fecha_limite"]=="" and "Calendario oficial" in p["DEMO-4"]["after"]["comentarios"]
-    assert metadata(dict(id_externo=p["DEMO-4"]["after"]["id_externo"]))["estado"]=="pendiente"
+    assert r["counts"]["legacy_date_unverified"]==1 and "DEMO-4" not in p
+    assert cards[3]["fecha_limite"]=="2027-02-22"
     for row in cards:
         if row["id"] in p:row.update(p[row["id"]]["after"])
     replay=preview_pending_calendar_changes(cards,profiles,candidate,candidate)

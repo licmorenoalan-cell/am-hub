@@ -121,8 +121,30 @@ class PacketFiles:
         self.directory = directory
         self.cache = {}
         self.size = 0
+        self.typed_source_pins=set()
+        self.typed_source_names={}
 
-    def read(self, spec, *, limit=10_000_000):
+    def reserve_typed_source(self,refs):
+        cached_pins={sha256(raw).hexdigest() for raw in self.cache.values()}
+        cached_names={name.casefold() for name in self.cache}
+        pins=set(self.typed_source_pins);names=dict(self.typed_source_names)
+        for spec in refs:
+            specimen(spec);name=spec["name"].casefold()
+            require(spec["sha256"] not in pins|cached_pins and name not in names and name not in cached_names,"typed_source_evidence_reused")
+            pins.add(spec["sha256"]);names[name]=spec["sha256"]
+        self.typed_source_pins=pins;self.typed_source_names=names
+
+    def read_typed_source(self,spec,*,limit=10_000_000):
+        specimen(spec)
+        require(self.typed_source_names.get(spec["name"].casefold())==spec["sha256"],"typed_source_not_reserved")
+        return self._read_original(spec,limit=limit)
+
+    def read(self,spec,*,limit=10_000_000):
+        specimen(spec)
+        require(spec["sha256"] not in self.typed_source_pins and spec["name"].casefold() not in self.typed_source_names,"typed_source_evidence_reused")
+        return self._read_original(spec,limit=limit)
+
+    def _read_original(self, spec, *, limit=10_000_000):
         specimen(spec)
         name = spec["name"]
         if name in self.cache:
@@ -181,6 +203,27 @@ class Native:
 
 def raw_inventory(reader, source_specs, expected_scope, observed):
     exact_keys(source_specs, ROLES, "source_roles")
+    # Explicit typed route only: no file sniffing, no conversion to legacy ZIP.
+    if any(type(spec) is dict and "source_kind" in spec for spec in source_specs.values()):
+        from am_hub_fiscal_iva_typed_sources import review_typed_ledger,MAX_REVIEW,XLSX,ZIP
+        result={};pins={};evidence_pins=set();names=set()
+        for role in ROLES:
+            spec=source_specs[role]
+            exact_keys(spec,("name","sha256","source_kind","review","query_evidence"),"typed_source_spec")
+            source_kind=spec["source_kind"]
+            bare={k:spec[k] for k in ("name","sha256")};specimen(bare)
+            require(source_kind in (ZIP,XLSX) and bare["name"].lower().endswith(".xlsx" if source_kind==XLSX else ".zip"),"typed_source_extension")
+            for file in (bare,spec["review"],spec["query_evidence"]):
+                specimen(file);require(file["sha256"] not in evidence_pins and file["name"].casefold() not in names,"typed_source_role_reused")
+                evidence_pins.add(file["sha256"]);names.add(file["name"].casefold())
+            reader.reserve_typed_source((bare,spec["review"],spec["query_evidence"]))
+            audited=review_typed_ledger(raw=reader.read_typed_source(bare),source_kind=source_kind,role=role,owner=expected_scope["owner"],period=expected_scope["period"],observed_on=observed,
+                                        review_bytes=reader.read_typed_source(spec["review"],limit=MAX_REVIEW),query_evidence_bytes=reader.read_typed_source(spec["query_evidence"]),include_private_native=True)
+            require(audited["disposition"] in ("typed_inventory_review_only","empty_export_and_observation_review_only"),"typed_source_unverified")
+            native=audited["private_native"];require(not set(result).intersection(native),"typed_row_reused")
+            result.update(native);pins[role]=bare["sha256"]
+        require(len(result)<=MAX_ROWS,"source_row_count")
+        return result,pins
     files = {}; pins = {}
     for role in ROLES:
         spec = source_specs[role]
@@ -659,6 +702,9 @@ def fill_prefiling_classifications(case_directory, source_directory, packet_byte
             drive_args["drive_manifest_bytes"]=drive_manifest_bytes
             if drive_source_dir is not None:drive_args["drive_source_dir"]=drive_source_dir
         if drive_policy_dir is not None:drive_args["drive_policy_dir"]=drive_policy_dir
+        packet=read_unique_json(packet_bytes)
+        if any(type(spec) is dict and "source_kind" in spec for spec in packet["sources"].values()):
+            return dict(out,disposition="HOLD",reason="typed_prefiling_manifest_not_yet_supported")
         recurring=propose_recurrence(source_directory,packet_bytes,today=today,_prepared_reader=_prepared_reader)
         require(recurring["disposition"] in {"recurrence_proposals_complete",
                                             "recurrence_proposals_with_exceptions"},"recurrence_unverified")
