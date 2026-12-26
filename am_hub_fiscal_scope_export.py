@@ -66,7 +66,7 @@ def project(*, role, username, allowed, client, card, reference, sequence, clien
     return build_projection(client, item, reference, sequence, clients, profiles, calendar=calendar, fixture=fixture)
 
 
-def build_projection(client, item, reference, sequence, clients, profiles, *, calendar=None, fixture=False):
+def _minimal_projection(client, item, clients, profiles, *, calendar=None, fixture=False):
     if (len(clients) != 1 or len(profiles) != 1
             or any(rows[0].get("cliente") != client for rows in (clients, profiles))
             or item["cliente"] != client):
@@ -97,10 +97,42 @@ def build_projection(client, item, reference, sequence, clients, profiles, *, ca
     revision = agenda_revision(dict(card=card,tax="IVA",jurisdiction="NACIONAL",period=period,
                                     legal_due=legal,legal_source=row["source"]))
     result = dict(client=client,profile=profile["id"],cuit=profile["cuit"],card=card,period=period,
-                  route=("IVA","NACIONAL"),reference=reference,sequence=sequence,
+                  route=("IVA","NACIONAL"),
                   clients=[account],profiles=[profile],cards=[selected],reviewed_agenda_revision=revision)
-    select_case(**result, calendar=calendar, fixture=fixture)
     return result, legal
+
+
+def build_projection(client, item, reference, sequence, clients, profiles, *, calendar=None, fixture=False):
+    result,legal=_minimal_projection(client,item,clients,profiles,calendar=calendar,fixture=fixture)
+    result.update(reference=reference,sequence=sequence)
+    select_case(**result,calendar=calendar,fixture=fixture)
+    return result,legal
+
+
+def build_prefiling_projection(client,item,clients,profiles,*,today=None):
+    """Same minimal card/profile projection, no filing reference or grant.
+
+    The protected one-card operator exporter is responsible for authentication,
+    duplicate checks, fresh account snapshot and consuming its existing lease.
+    The scope itself cannot attest an unfiled DDJJ or authorize portal access.
+    """
+    from datetime import datetime
+    from am_hub_fiscal_card_schedule import TZ
+    from am_hub_fiscal_operator_scope import card_revision
+    from am_hub_fiscal_iva_prefiling_readiness import decode_prefiling_scope
+    today=datetime.now(TZ).date() if today is None else today
+    if type(today) is not date:
+        raise ValueError("Fecha de revisión no verificable.")
+    period=metadata(item).get("periodo")
+    if not matches_scope(item,client,period) or item.get("estado")!="Pendiente" or period>=today.isoformat()[:7]:
+        raise ValueError("Preliquidación requiere período cerrado y tarjeta Pendiente.")
+    result,legal=_minimal_projection(client,item,clients,profiles)
+    # Revision of the minimal exported card, not its original annotations.
+    # The operator's live grant separately binds the full original card.
+    result["route"]=["IVA","NACIONAL"]
+    result["reviewed_card_revision"]=card_revision(result["cards"][0])
+    decode_prefiling_scope(json.dumps(result,ensure_ascii=False).encode())
+    return result,legal
 
 
 def render(st, *, row, allowed, load, lookup):
