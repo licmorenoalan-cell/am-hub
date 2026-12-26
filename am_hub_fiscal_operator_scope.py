@@ -1,12 +1,14 @@
 """Single-use IVA export scoped to a recently password-authenticated admin."""
 import base64
 from dataclasses import dataclass
+from datetime import datetime
 from hashlib import sha256
 import json
 import os
 import secrets
 
-from am_hub_fiscal_scope_export import CARD_FIELDS, build_projection, matches_scope, pin_for, unique_in_scope
+from am_hub_fiscal_scope_export import CARD_FIELDS, build_projection, build_prefiling_projection, matches_scope, pin_for, unique_in_scope
+from am_hub_fiscal_card_schedule import TZ
 from am_hub_tax_calendar import metadata
 from am_hub_fiscal_operator_pg import new_id
 
@@ -74,16 +76,18 @@ def _account_snapshot(client, accounts, profiles):
 
 
 def delivery_markup(value):
+    # Fixed allowlist; never interpolate a caller-supplied filename.
+    filename="alcance-preliquidacion.json" if "reviewed_card_revision" in value and "reference" not in value and "sequence" not in value else "alcance.json"
     data = base64.b64encode(json.dumps(value, ensure_ascii=False, indent=2).encode()).decode("ascii")
     # Base64 alphabet only: no client field can inject markup or JavaScript.
-    return f'''<button id="download" type="button">Guardar alcance.json</button><script>
+    return f'''<button id="download" type="button">Guardar {filename}</button><script>
 const button = document.getElementById("download");
 button.addEventListener("click", () => {{
   button.disabled = true;
   const a = document.createElement("a");
   const url = URL.createObjectURL(new Blob([Uint8Array.from(atob("{data}"), c => c.charCodeAt(0))],
     {{type: "application/json"}}));
-  a.href = url; a.download = "alcance.json";
+  a.href = url; a.download = "{filename}";
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }}, {{once: true}});
@@ -144,14 +148,23 @@ def render(st, *, row, allowed, active_admin, lookup, load, deliver=browser_deli
                     st.rerun()
             return
         st.caption("Una descarga, hasta 3 minutos. No autoriza operaciones fiscales.")
+        purposes=["Cotejo de DDJJ presentada"]
+        if row.get("estado")=="Pendiente" and period<datetime.now(TZ).date().isoformat()[:7]:
+            purposes.append("Preparación de período cerrado")
+        purpose=st.radio("Finalidad del alcance",purposes,key=key+"_purpose_"+grant.id)
+        prefiling=purpose=="Preparación de período cerrado"
         with st.form(key=key+"_"+grant.id):
-            reference = st.text_input("Transacción del acuse archivado", max_chars=24).strip()
-            sequence = st.text_input("Secuencia del F.2051", "original", max_chars=30).strip().lower()
+            reference=sequence=None
+            if prefiling:
+                st.caption("Solo proyección de la tarjeta. No acredita que esté sin presentar ni autoriza consultas o descargas en ARCA.")
+            else:
+                reference = st.text_input("Transacción del acuse archivado", max_chars=24).strip()
+                sequence = st.text_input("Secuencia del F.2051", "original", max_chars=30).strip().lower()
             confirm = st.checkbox("Confirmo el alcance de esta tarjeta")
             export = st.form_submit_button("Exportar alcance privado")
         if not export or not confirm:
             return
-        if not reference:
+        if not prefiling and not reference:
             st.warning("Ingresá la transacción del acuse.")
             return
         try:
@@ -165,7 +178,10 @@ def render(st, *, row, allowed, active_admin, lookup, load, deliver=browser_deli
             if (grant.account_snapshot != _account_snapshot(client, accounts, profiles)
                     or (accounts, profiles) != load(client)):
                 raise PermissionError()
-            value, _ = build_projection(client, final, reference, sequence, accounts, profiles)
+            if prefiling:
+                value,_=build_prefiling_projection(client,final,accounts,profiles)
+            else:
+                value,_=build_projection(client, final, reference, sequence, accounts, profiles)
             if not eligible(state, row, allowed) or not active_admin(actor):
                 raise PermissionError()
             if card_revision(final) != grant.revision or pin_for(final) != grant.pin:
