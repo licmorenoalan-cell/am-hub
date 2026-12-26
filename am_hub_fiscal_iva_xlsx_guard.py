@@ -20,10 +20,10 @@ def inspect_xlsx_envelope(raw, *, width, max_rows, max_bytes, max_unpacked,
                           allow_missing_merge=False):
     """Return physical row count; reject ambiguity before openpyxl iteration.
 
-    Coordinates are bounded to A..Z; callers still validate schema, every
+    Coordinates are bounded to A..AD; callers still validate schema, every
     cell and exact reader row count with reset_dimensions().
     """
-    _require(type(raw) is bytes and 0 < len(raw) <= max_bytes and 1 <= width <= 26)
+    _require(type(raw) is bytes and 0 < len(raw) <= max_bytes and 1 <= width <= 30)
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
     rel = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
     pkg = "{http://schemas.openxmlformats.org/package/2006/relationships}"
@@ -73,7 +73,7 @@ def inspect_xlsx_envelope(raw, *, width, max_rows, max_bytes, max_unpacked,
                  and len(merges[0]) == 1 and merges[0][0].tag == ns+"mergeCell"
                  and merges[0][0].get("ref") == allowed_merge)
     rows = areas[0].findall(ns+"row")
-    end = chr(64+width)
+    end = chr(64+width) if width <= 26 else "A"+chr(64+width-26)
     _require(2 <= len(rows) <= max_rows and len(rows) == len(areas[0])
              and (not dimensions or dimensions[0].get("ref") == f"A1:{end}{len(rows)}"))
     for i, row in enumerate(rows, start=1):
@@ -83,9 +83,10 @@ def inspect_xlsx_envelope(raw, *, width, max_rows, max_bytes, max_unpacked,
                  and (not complete_rows or len(cells) == width))
         previous = 0
         for cell in cells:
-            found = re.fullmatch(r"([A-Z])([1-9][0-9]*)", cell.get("r", ""))
+            found = re.fullmatch(r"([A-Z]|A[A-D])([1-9][0-9]*)", cell.get("r", ""))
             _require(found is not None and int(found.group(2)) == i)
-            col = ord(found.group(1))-64
+            letters=found.group(1)
+            col = ord(letters[-1])-64+(26 if len(letters)==2 else 0)
             _require(previous < col <= width)
             previous = col
     return len(rows)

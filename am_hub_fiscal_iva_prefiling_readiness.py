@@ -145,13 +145,13 @@ def _read_manifest(raw, today):
     return m,tuple(entries)
 
 
-def review_prefiling_packet(private_dir, source_dir, manifest_bytes, *, today=None):
+def review_prefiling_packet(private_dir, source_dir, manifest_bytes, *, today=None, drive_manifest_bytes=None, drive_policy_dir=None):
     if today is None: today=datetime.now(TZ).date()
     result=dict(mode="IVA_PREFILING_READINESS_ONLY",disposition="source_or_scope_unverified",
                 calculation="HOLD",presentacion_allowed=False,import_allowed=False,vep_allowed=False,
                 draft_allowed=False,payment_allowed=False,external_actions=0,
                 authority_verified=False,eligibility_verified=False,
-                prior_applied_history="HOLD_requires_separate_reviewed_evidence")
+                prior_applied_history="HOLD_requires_separate_reviewed_evidence",purchase_source_gate="HOLD_policy_not_checked")
     try:
         m,entries=_read_manifest(manifest_bytes,today)
         scope_bytes=read_private(private_dir,SCOPE_NAME,limit=65536)
@@ -174,6 +174,19 @@ def review_prefiling_packet(private_dir, source_dir, manifest_bytes, *, today=No
         require(len({e.row_pin for e in entries}) == len(entries)
                 and all(e.row_pin in by_pin and e.role == by_pin[e.row_pin].role
                         and e.source_native_vat == by_pin[e.row_pin].native_vat for e in entries))
+        if drive_manifest_bytes is not None:
+            from am_hub_fiscal_drive_purchases import review_packet as review_drive
+            scope_info=read_unique_json(scope_bytes)
+            source_review=review_drive(private_dir,source_dir,drive_manifest_bytes,today=today,
+                                      expected_scope=(scope_info["client"],scope_info["profile"],scope.owner,scope.period),
+                                      expected_arca_sha256=pins["compras_raw"],policy_dir=drive_policy_dir)
+            result["purchase_source_review"]=source_review
+            if source_review.get("disposition")=="drive_not_required_explicit":
+                result["purchase_source_gate"]="official_only_explicit"
+            elif source_review.get("disposition")=="documentary_comparison_only":
+                result["purchase_source_gate"]="documentary_compared_only"
+            else:
+                result["purchase_source_gate"]="HOLD_purchase_source_exceptions"
         counts={}
         for role in ROLES:
             group=[r for r in rows if r.role==role]

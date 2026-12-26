@@ -1,3 +1,5 @@
 -r requirements.txt
 pytest==8.4.2
 playwright==1.60.0
+
+-r requirements-fiscal-drive-local.txt

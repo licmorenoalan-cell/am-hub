@@ -159,3 +159,21 @@ def test_prefiling_rejects_contradictory_nested_or_multiple_scope(tmp_path,monke
         scope["clients"][0]["sequence"]="original"
     scope["reviewed_card_revision"]=card_revision(row);m["scope_sha256"]=save_scope(p,scope)
     r=run(p,s,m);held(r);assert r["disposition"]=="source_or_scope_unverified" and "inventory" not in r
+
+
+def test_prefiling_drive_scope_and_policy_explicit(tmp_path,monkeypatch):
+    from am_hub_fiscal_drive_purchases import FORMAT as DRIVE_FORMAT,POLICY_FORMAT,POLICY_NAME
+    p,s,m,scope=setup(tmp_path,monkeypatch)
+    policy={"format":POLICY_FORMAT,"clients":[dict(client=scope["client"],profile=scope["profile"],cuit=scope["cuit"],
+        decision="official_only",folder_id=None,review_sha256="a"*64)]}
+    data=json.dumps(policy).encode()
+    (p/POLICY_NAME).write_bytes(data);(p/POLICY_NAME).chmod(0o600)
+    drive=dict(format=DRIVE_FORMAT,client=scope["client"],profile=scope["profile"],cuit=scope["cuit"],
+               period=PERIOD,policy_sha256=sha256(data).hexdigest(),arca=None,drive=None)
+    default=review_prefiling_packet(p,s,json.dumps(m).encode(),today=AS_OF);held(default)
+    assert default["purchase_source_gate"]=="HOLD_policy_not_checked"
+    out=review_prefiling_packet(p,s,json.dumps(m).encode(),today=AS_OF,drive_manifest_bytes=json.dumps(drive).encode())
+    held(out);assert out["purchase_source_gate"]=="official_only_explicit"
+    drive["client"]="different"
+    out=review_prefiling_packet(p,s,json.dumps(m).encode(),today=AS_OF,drive_manifest_bytes=json.dumps(drive).encode())
+    held(out);assert out["purchase_source_gate"]=="HOLD_purchase_source_exceptions"
