@@ -506,7 +506,7 @@ def _flags():
             "authority_verified":False,"eligibility_verified":False,"external_actions":0}
 
 
-def propose_recurrence(directory, packet_bytes, *, today=None):
+def propose_recurrence(directory, packet_bytes, *, today=None, _prepared_reader=None):
     """Return private line proposals + exceptions; never modify source files.
 
     Only proposals are shaped like ReviewedEntry. Their lineage references
@@ -525,7 +525,7 @@ def propose_recurrence(directory, packet_bytes, *, today=None):
                 s["period"]<today.isoformat()[:7],"packet_scope")
         require(type(p["history"]) is list and len(p["history"])<=MAX_HISTORY and
                 type(p["rules"]) is list and len(p["rules"])<=MAX_RULES,"packet_count")
-        reader=PacketFiles(directory)
+        reader=_prepared_reader if _prepared_reader is not None else PacketFiles(directory)
         acts,profile_revision=read_profile(reader,p["profile"],s,observed)
         current,pins=raw_inventory(reader,p["sources"],s,observed)
         row_errors={}
@@ -636,7 +636,7 @@ def propose_recurrence(directory, packet_bytes, *, today=None):
 
 
 def fill_prefiling_classifications(case_directory, source_directory, packet_bytes, prefiling_bytes,
-                                  *, today=None, drive_manifest_bytes=None, drive_policy_dir=None, drive_source_dir=None):
+                                  *, today=None, drive_manifest_bytes=None, drive_policy_dir=None, drive_source_dir=None, _prepared_reader=None):
     """Fill only missing entries in the *same* reviewed prefiling packet.
 
     Returns a replacement for its classifications list, not a write. Existing
@@ -659,7 +659,7 @@ def fill_prefiling_classifications(case_directory, source_directory, packet_byte
             drive_args["drive_manifest_bytes"]=drive_manifest_bytes
             if drive_source_dir is not None:drive_args["drive_source_dir"]=drive_source_dir
         if drive_policy_dir is not None:drive_args["drive_policy_dir"]=drive_policy_dir
-        recurring=propose_recurrence(source_directory,packet_bytes,today=today)
+        recurring=propose_recurrence(source_directory,packet_bytes,today=today,_prepared_reader=_prepared_reader)
         require(recurring["disposition"] in {"recurrence_proposals_complete",
                                             "recurrence_proposals_with_exceptions"},"recurrence_unverified")
         p=read_unique_json(packet_bytes);s=scope(p["scope"])
