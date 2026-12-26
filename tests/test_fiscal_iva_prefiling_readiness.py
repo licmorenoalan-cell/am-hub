@@ -135,3 +135,27 @@ def test_cli_separate_prefiling_dispatch(monkeypatch,capsys):
         monkeypatch.setattr(sys,"argv",base+[extra])
         with pytest.raises(SystemExit):cli.main()
     assert len(calls)==1
+
+
+@pytest.mark.parametrize("mutation",["unrelated_card","nested_reference","nested_sequence","filed_metadata","duplicate_metadata_key",
+                                     "profile_extra","client_extra"])
+def test_prefiling_rejects_contradictory_nested_or_multiple_scope(tmp_path,monkeypatch,mutation):
+    from am_hub_tax_calendar import metadata,encode_metadata
+    p,s,m,scope=setup(tmp_path,monkeypatch)
+    row=scope["cards"][0]
+    if mutation=="unrelated_card":
+        scope["cards"].append(dict(row,id="DEMO-OTHER",cliente="DEMO-OTHER"))
+    elif mutation=="nested_reference":
+        row["reference"]="9999999990"
+    elif mutation=="nested_sequence":
+        row["sequence"]="original"
+    elif mutation=="filed_metadata":
+        row["id_externo"]=encode_metadata(dict(metadata(row),estado="Presentada",evidence_type="acuse"))
+    elif mutation=="duplicate_metadata_key":
+        row["id_externo"]=row["id_externo"].replace('"periodo":', '"periodo": "2026-11", "periodo":')
+    elif mutation=="profile_extra":
+        scope["profiles"][0]["reference"]="9999999990"
+    elif mutation=="client_extra":
+        scope["clients"][0]["sequence"]="original"
+    scope["reviewed_card_revision"]=card_revision(row);m["scope_sha256"]=save_scope(p,scope)
+    r=run(p,s,m);held(r);assert r["disposition"]=="source_or_scope_unverified" and "inventory" not in r

@@ -18,7 +18,8 @@ from am_hub_fiscal_iva_raw_classification import (
 )
 from am_hub_fiscal_onboarding import validate_cuit
 from am_hub_fiscal_operator_scope import card_revision
-from am_hub_fiscal_scope_export import unique_in_scope
+from am_hub_fiscal_scope_export import unique_in_scope, CLIENT_FIELDS, PROFILE_FIELDS, CARD_FIELDS
+from am_hub_tax_calendar import metadata, encode_metadata
 from am_hub_fiscal_supervised_agenda import agenda_revision
 
 FORMAT = "AMHUB-IVA-PREFILING-READINESS-1"
@@ -68,7 +69,18 @@ def decode_prefiling_scope(raw, *, fixture=False):
             and type(obj["period"]) is str and bool(re.fullmatch(r"20[0-9]{2}-(0[1-9]|1[0-2])", obj["period"])))
     for role in ("clients","profiles","cards"):
         require(type(obj[role]) is list and all(type(row) is dict for row in obj[role]))
-    require(len(obj["clients"]) == len(obj["profiles"]) == 1)
+    require(len(obj["clients"]) == len(obj["profiles"]) == len(obj["cards"]) == 1)
+    # Same reduced projection as the existing one-card exporter, not arbitrary
+    # nested data that can contradict an asserted unfiled scope.
+    client_fields=set(CLIENT_FIELDS)|({"id"} if fixture else set())
+    require(set(obj["clients"][0]) == client_fields and set(obj["profiles"][0]) == set(PROFILE_FIELDS)
+            and set(obj["cards"][0]) == set(CARD_FIELDS))
+    selected_meta=metadata(obj["cards"][0])
+    needed={"impuesto","obligacion","jurisdiccion","periodo"}
+    require(needed <= set(selected_meta) <= needed|{"terminacion","modo_fecha"}
+            and obj["cards"][0]["id_externo"] == encode_metadata(selected_meta))
+    # Canonical comparison also rejects duplicate JSON keys/unknown raw
+    # projections rather than dropping them silently.
     require(obj["clients"][0].get("cliente") == obj["client"]
             and obj["profiles"][0].get("cliente") == obj["client"]
             and obj["profiles"][0].get("id") == obj["profile"]
