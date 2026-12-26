@@ -14,6 +14,7 @@ def main():
     parser.add_argument("--iva-historical-replay", action="store_true",
                         help="Read reviewed historical IVA source packet (private manifest JSON on stdin); no writes")
     parser.add_argument("--drive-policy-dir",type=Path,help="Registro privado estable por cliente; requiere --with-drive-purchases")
+    parser.add_argument("--drive-capture-dir",type=Path,help="Legajo de adquisición Drive separado; requiere --with-drive-purchases")
     parser.add_argument("--with-drive-purchases",action="store_true",
                         help="Cotejar también política privada y captura ARCA/Drive de la misma tarjeta/período")
     parser.add_argument("--iva-prefiling-readiness", action="store_true",
@@ -31,7 +32,7 @@ def main():
     args = parser.parse_args()
     try:
         directory = args.private_dir
-        if (args.with_drive_purchases and not args.iva_prefiling_readiness) or (args.drive_policy_dir is not None and not args.with_drive_purchases):
+        if (args.with_drive_purchases and not args.iva_prefiling_readiness) or ((args.drive_policy_dir is not None or args.drive_capture_dir is not None) and not args.with_drive_purchases):
             raise ValueError
         if args.iva_prefiling_readiness:
             import sys
@@ -45,7 +46,14 @@ def main():
                 from am_hub_fiscal_drive_purchases import MAX_MANIFEST as MAX_DRIVE_MANIFEST
                 from am_hub_fiscal_iva_historical_replay import read_private
                 from am_hub_fiscal_drive_purchases_ui import MANIFEST_NAME
-                drive_args["drive_manifest_bytes"]=read_private(directory,MANIFEST_NAME,limit=MAX_DRIVE_MANIFEST)
+                capture_dir=args.drive_capture_dir or directory
+                try:
+                    drive_args["drive_manifest_bytes"]=read_private(capture_dir,MANIFEST_NAME,limit=MAX_DRIVE_MANIFEST)
+                except FileNotFoundError:
+                    # The stable policy alone is sufficient for explicit
+                    # official-only clients. Explicit capture paths must exist.
+                    if args.drive_capture_dir is not None or args.drive_policy_dir is None:raise
+                if args.drive_capture_dir is not None:drive_args["drive_source_dir"]=capture_dir
                 if args.drive_policy_dir is not None:drive_args["drive_policy_dir"]=args.drive_policy_dir
             result=review_prefiling_packet(directory,args.replay_source_dir,sys.stdin.buffer.read(MAX_MANIFEST+1),**drive_args)
             print(json.dumps(result,default=str,ensure_ascii=False))

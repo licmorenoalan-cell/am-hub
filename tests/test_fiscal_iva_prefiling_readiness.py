@@ -177,3 +177,24 @@ def test_prefiling_drive_scope_and_policy_explicit(tmp_path,monkeypatch):
     drive["client"]="different"
     out=review_prefiling_packet(p,s,json.dumps(m).encode(),today=AS_OF,drive_manifest_bytes=json.dumps(drive).encode())
     held(out);assert out["purchase_source_gate"]=="HOLD_purchase_source_exceptions"
+
+
+@pytest.mark.parametrize("decision,gate,expected",[
+    ("official_only","official_only_explicit","drive_not_required_explicit"),
+    ("drive","HOLD_purchase_source_exceptions","missing_source_capture"),
+    ("pending","HOLD_purchase_source_exceptions","confirm_client_source_policy"),
+])
+def test_exact_policy_without_monthly_manifest(tmp_path,monkeypatch,decision,gate,expected):
+    from am_hub_fiscal_drive_purchases import POLICY_FORMAT,POLICY_NAME
+    p,s,m,scope=setup(tmp_path,monkeypatch)
+    registry=tmp_path/"registry";registry.mkdir(mode=0o700)
+    policy=dict(format=POLICY_FORMAT,clients=[dict(client=scope["client"],profile=scope["profile"],
+            cuit=scope["cuit"],decision=decision,folder_id="demo-folder" if decision=="drive" else None,
+            review_sha256="a"*64 if decision!="pending" else None)])
+    raw=json.dumps(policy).encode()
+    (registry/POLICY_NAME).write_bytes(raw);(registry/POLICY_NAME).chmod(0o600)
+    result=review_prefiling_packet(p,s,json.dumps(m).encode(),today=AS_OF,drive_policy_dir=registry)
+    held(result)
+    assert result["purchase_source_gate"]==gate
+    assert result["purchase_source_review"]["disposition"]==expected
+    assert result["purchase_source_review"]["policy_sha256"]==sha256(raw).hexdigest()

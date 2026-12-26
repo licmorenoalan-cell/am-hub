@@ -475,3 +475,42 @@ def test_drive_policy_without_manifest_is_rejected(tmp_path):
     d=tmp_path/"private";p,_=setup(d);c=tmp_path/"case";m=prefiling_packet(c,p)
     out=fill_prefiling_classifications(c,d,json.dumps(p).encode(),json.dumps(m).encode(),today=TODAY,drive_policy_dir=c)
     held(out);assert out["disposition"]=="held_prefiling_patch" and "classifications" not in out
+
+
+def test_prefiling_patch_carries_separate_drive_capture_dir_both_times(tmp_path,monkeypatch):
+    from am_hub_fiscal_iva_prefiling_readiness import review_prefiling_packet as original
+    d=tmp_path/"private";p,_=setup(d);c=tmp_path/"case";m=prefiling_packet(c,p)
+    policy=tmp_path/"policy";policy.mkdir(mode=0o700)
+    capture=tmp_path/"capture";capture.mkdir(mode=0o700)
+    monkeypatch.setattr("am_hub_fiscal_iva_prefiling_readiness.decode_prefiling_scope",
+                        lambda raw:decode_prefiling_scope(raw,fixture=True))
+    calls=[]
+    def gate_review(case_dir,src,manifest,*,today,drive_manifest_bytes,drive_policy_dir,drive_source_dir):
+        calls.append((drive_manifest_bytes,drive_policy_dir,drive_source_dir))
+        review=original(case_dir,src,manifest,today=today)
+        review.update(purchase_source_gate="documentary_compared_only",purchase_source_review={"disposition":"documentary_compared_only"})
+        return review
+    monkeypatch.setattr("am_hub_fiscal_iva_prefiling_readiness.review_prefiling_packet",gate_review)
+    result=fill_prefiling_classifications(c,d,json.dumps(p).encode(),json.dumps(m).encode(),today=TODAY,
+                  drive_manifest_bytes=b"private gate",drive_policy_dir=policy,drive_source_dir=capture)
+    held(result)
+    assert result["disposition"]=="prefiling_classification_patch_only"
+    assert calls==[(b"private gate",policy,capture)]*2
+
+
+def test_recurring_official_only_policy_no_monthly_drive_manifest(tmp_path,monkeypatch):
+    from am_hub_fiscal_drive_purchases import POLICY_FORMAT,POLICY_NAME
+    d=tmp_path/"private";p,_=setup(d);c=tmp_path/"case";m=prefiling_packet(c,p)
+    registry=tmp_path/"registry";registry.mkdir(mode=0o700)
+    selected=p["scope"]
+    policy=dict(format=POLICY_FORMAT,clients=[dict(client=selected["client"],profile=selected["profile"],
+            cuit=selected["owner"],decision="official_only",folder_id=None,review_sha256="a"*64)])
+    raw=json.dumps(policy).encode()
+    (registry/POLICY_NAME).write_bytes(raw);(registry/POLICY_NAME).chmod(0o600)
+    monkeypatch.setattr("am_hub_fiscal_iva_prefiling_readiness.decode_prefiling_scope",
+                        lambda raw:decode_prefiling_scope(raw,fixture=True))
+    result=fill_prefiling_classifications(c,d,json.dumps(p).encode(),json.dumps(m).encode(),today=TODAY,
+                                         drive_policy_dir=registry)
+    held(result)
+    assert result["disposition"]=="prefiling_classification_patch_only"
+    assert result["purchase_source_gate"]=="official_only_explicit"

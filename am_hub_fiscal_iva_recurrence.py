@@ -636,7 +636,7 @@ def propose_recurrence(directory, packet_bytes, *, today=None):
 
 
 def fill_prefiling_classifications(case_directory, source_directory, packet_bytes, prefiling_bytes,
-                                  *, today=None, drive_manifest_bytes=None, drive_policy_dir=None):
+                                  *, today=None, drive_manifest_bytes=None, drive_policy_dir=None, drive_source_dir=None):
     """Fill only missing entries in the *same* reviewed prefiling packet.
 
     Returns a replacement for its classifications list, not a write. Existing
@@ -650,14 +650,15 @@ def fill_prefiling_classifications(case_directory, source_directory, packet_byte
     out=_flags()
     try:
         today=datetime.now(TZ).date() if today is None else today
-        require(type(today) is date and (drive_policy_dir is None or drive_manifest_bytes is not None),
+        require(type(today) is date and (drive_source_dir is None or drive_manifest_bytes is not None),
                 "packet_input")
         drive_args={}
         if drive_manifest_bytes is not None:
             require(type(drive_manifest_bytes) is bytes and 0<len(drive_manifest_bytes)<=MAX_PACKET,
                     "drive_manifest_input")
             drive_args["drive_manifest_bytes"]=drive_manifest_bytes
-            if drive_policy_dir is not None:drive_args["drive_policy_dir"]=drive_policy_dir
+            if drive_source_dir is not None:drive_args["drive_source_dir"]=drive_source_dir
+        if drive_policy_dir is not None:drive_args["drive_policy_dir"]=drive_policy_dir
         recurring=propose_recurrence(source_directory,packet_bytes,today=today)
         require(recurring["disposition"] in {"recurrence_proposals_complete",
                                             "recurrence_proposals_with_exceptions"},"recurrence_unverified")
