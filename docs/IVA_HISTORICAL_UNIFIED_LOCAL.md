@@ -26,3 +26,45 @@ El JSON de revisión se entrega por stdin (también puede construirse en memoria
 - `coverage_holds` y `deduction_comparison.holds`: siguen bloqueadas autorización de origen, computabilidad, saldo disponible/usos anteriores independientes, fuente actual, previa aplicación de percepciones/retenciones y cualquier diferencia de inventario. No se permite inferir que una deducción anterior no se usó por no hallar su clave en estos archivos; un archivo histórico sin pareja y alcance exactos no constituye prueba verificable para un mes nuevo.
 
 El resultado no contiene nombres de cliente, identificadores fiscales, números de comprobante, rutas de archivo, registros ni huellas. Los importes y recuentos agregados pertenecen al expediente privado, no deben publicarse. Todas las acciones son `False`, `calculation=HOLD`; no escribe DB, no consulta portales, no emite, presenta, paga o prepara correo. La vía real de cálculo previo requiere evidencia contemporánea de todos los insumos, identidad, inventario, computabilidad y deducciones/arrastres/uso previo, además del alcance de operación separado.
+
+### Optional historical SCT movement corroboration
+
+The separate existing historical replay (not this pre-filing mode) accepts
+one additional file role, `sct_movement`, in the existing private case
+directory next to the filed F2051 and accepted acuse. The manifest adds
+`files.sct_movement={name,sha256}`; all three files must be unchanged
+distinct originals with the same reviewed archived context. The original
+historical replay without this optional evidence is unchanged.
+
+The optional mode additionally requires the exact observed positive original
+receipt (22-line SETI F2051 V101 inventory and matching integrity token),
+and Portal IVA original-presented ordinary-credit V100 printed detail
+(30 body lines, optional exact seven-line print footer). Unknown extra or
+missing text, ambiguous status, different versions/fields are held. The
+existing general pair validator is unchanged.
+
+Observed SCT server-generated F2051 V101 movement detail, one page: exact
+CUIT and normalized holder, establishment 0, tax 30, concept/subconcept 19,
+period, operation date/minute matched to the filed original receipt. All
+39 ordered financial rubrics, labels, and empty prior-holder/reorganization
+footer are checked. Only the observed ordinary technical-/free-credit
+result layout is supported; special treatments and other unobserved
+adjustments must be explicit zero. No inferred missing values. The reader
+compares gross previous free balance less recorded compensations and
+refunds/transfers to DDJJ net previous free; gross ret/perceptions plus
+payments on account minus restitutions to declared net deductions; exact
+technical/free result and prior balances. If the independent signed
+deduction exports also exist, compare gross and refunds separately, not
+merely equal net (nonzero payment-on-account needs separate evidence).
+
+`review_sct_filed_movement` also accepts these three local pinned PDFs alone,
+with exact reviewed owner, period, expected original-pair reference,
+observation day (not future), and distinct SHA256 pins. The movement document
+itself contains **no transaction or sequence**. Same minute, context and
+figures mean corroboration of *filing-recorded* amounts, not independent
+transaction-level linkage. Original-pair status comes from DDJJ+acuse,
+not the SCT movement. Do not infer current availability from historical
+filing, a saldo by origin, or an empty compensation consultation. Technical
+snapshots are not additive. Current balance and prior-use/eligibility
+remain held; all execution flags false. No new portal, importer, writer, or
+production connection.

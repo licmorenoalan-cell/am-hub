@@ -20,6 +20,7 @@ FORMAT='AMHUB-IVA-HISTORICAL-REPLAY-1'
 SOURCE_ROLES=('ventas_libro','compras_libro','ventas_raw','compras_raw')
 DEDUCTION_ROLES=('source_ret','source_perc','applied_ret','applied_perc')
 PAIR=('ddjj','acuse')
+SCT_MOVEMENT='sct_movement'
 ROLES=SOURCE_ROLES+DEDUCTION_ROLES+PAIR
 MAX_BYTES=10_000_000
 
@@ -64,14 +65,14 @@ def _manifest(raw, *, today):
              re.fullmatch(r'20[0-9]{2}-(0[1-9]|1[0-2])',obj['period']) and type(obj['observed_on']) is str)
     observed=date.fromisoformat(obj['observed_on'])
     _require(observed.isoformat()==obj['observed_on'] and observed<=today and obj['period']<observed.isoformat()[:7])
-    files=obj['files'];_require(type(files) is dict and set(files)==set(ROLES))
+    files=obj['files'];_require(type(files) is dict and set(files) in (set(ROLES),set(ROLES)|{SCT_MOVEMENT}))
     by_ext={'ventas_libro':'.xlsx','compras_libro':'.xlsx','ventas_raw':'.zip','compras_raw':'.zip',
-            'source_ret':'.xlsx','source_perc':'.xlsx','applied_ret':'.csv','applied_perc':'.csv','ddjj':'.pdf','acuse':'.pdf'}
+            'source_ret':'.xlsx','source_perc':'.xlsx','applied_ret':'.csv','applied_perc':'.csv','ddjj':'.pdf','acuse':'.pdf',SCT_MOVEMENT:'.pdf'}
     for role,spec in files.items():
         _require(type(spec) is dict and set(spec)=={'name','sha256'} and type(spec['name']) is str and
                  spec['name'].lower().endswith(by_ext[role]) and _sha(spec['sha256']))
-    _require(len({spec['sha256'] for spec in files.values()})==len(ROLES) and obj['scope_sha256'] not in {spec['sha256'] for spec in files.values()})
-    _require(len({spec['name'].casefold() for spec in files.values()})==len(ROLES))
+    _require(len({spec['sha256'] for spec in files.values()})==len(files) and obj['scope_sha256'] not in {spec['sha256'] for spec in files.values()})
+    _require(len({spec['name'].casefold() for spec in files.values()})==len(files))
     return obj,observed
 
 
@@ -132,7 +133,7 @@ def review_historical_packet(private_dir,source_dir,manifest_bytes,*,today=None)
         _require(case.route==('IVA','NACIONAL') and case.sequence=='original' and case.period==manifest['period'])
         files={}
         for role,spec in manifest['files'].items():
-            folder=private_dir if role in PAIR else source_dir
+            folder=private_dir if role in PAIR+(SCT_MOVEMENT,) else source_dir
             raw=read_private(folder,spec['name'])
             _require(_digest(raw)==spec['sha256'])
             files[role]=raw
@@ -153,6 +154,25 @@ def review_historical_packet(private_dir,source_dir,manifest_bytes,*,today=None)
         if any(not v['raw_components_reconciled'] for v in exported.values()):result['coverage_holds'].append('raw_component_residual')
         if not pair['declared_control']['coincide_aritmetica']:result['coverage_holds'].append('debit_credit_arithmetic_difference')
         values=_declared(files['ddjj'])
+        # Optional actual SCT movement is documentary corroboration of
+        # filing-recorded figures only. It cannot promote current balance
+        # availability or override any of the existing verification holds.
+        sct=None
+        if SCT_MOVEMENT in files:
+            from am_hub_fiscal_iva_sct_movement import review_sct_filed_movement
+            sct=review_sct_filed_movement(files[SCT_MOVEMENT],files['ddjj'],files['acuse'],
+                owner=case.cuit,period=case.period,expected_reference=case.reference,observed_on=observed,today=today,
+                pins={k:manifest['files'][k]['sha256'] for k in (SCT_MOVEMENT,)+PAIR})
+            result['sct_movement_corroboration']=sct
+            if not sct['contextual_corroboration']:
+                result['coverage_holds'].append('sct_movement_context_or_rubric_conflict')
+            elif ded.get('historical_match') is True:
+                signed_match=(ded['ret']['gross']+ded['perc']['gross']==sct['gross_ret_perc']
+                              and ded['ret']['restitution']+ded['perc']['restitution']==sct['reported_restitutions']
+                              and sct['reported_payments_on_account']==Decimal(0)
+                              and ded['total_net']==sct['deductions_net'])
+                result['sct_deduction_gross_restitution_control']={'matches':signed_match}
+                if not signed_match:result['coverage_holds'].append('sct_deduction_gross_or_restitution_conflict')
         if ded.get('historical_match') is not True:
             result['coverage_holds'].append('deductions_unmatched');return result
         matched_ded=ded['total_net']==values['deducciones']
@@ -174,6 +194,10 @@ def review_historical_packet(private_dir,source_dir,manifest_bytes,*,today=None)
             'prior_free_net_reported':free,'gross_prior_free':'not_verified','prior_uses':'not_verified',
             'mathematical_application_only':calc['uso_libre_disponibilidad'],'technical_favor':actual[0],
             'free_favor':actual[1],'payable':actual[2],'matches_reported':actual==expected}
+        if sct and sct['contextual_corroboration']:
+            result['reported_position_arithmetic'].update(
+                gross_prior_free_reported_sct=sct['gross_prior_free'],prior_uses_reported_sct=sct['prior_uses'],
+                sct_recorded_contextual_only=True)
         if actual!=expected:result['coverage_holds'].append('declared_position_difference')
         return result
     except Exception:
