@@ -58,3 +58,23 @@ files from the export directory. Both directories and all files must satisfy
 the existing private filesystem controls: owner-only, no symlinks or hard
 links, exact immutable bytes. Results contain aggregate values and statuses,
 never file paths, hashes, document IDs, owner CUIT, or transaction references.
+
+### Different export shape diagnostics (not acceptance)
+
+After all byte pins and the exact filed pair have passed, an accepted-book,
+purchase or sales reader failure may include a fixed `source_format_hint`.
+This recognizes only a bounded candidate layout: accepted LIVA ZIP, Mis
+Comprobantes UI XLSX, the separately observed F2083 book XLSX, or the old
+Mis Comprobantes single-member CSV ZIP. Unknown, ambiguous, wrong-scope and
+unsafe layouts remain unrecognized. Unsupported invoice types and absent
+document-range fields may be called out without emitting invoice data.
+These hints never change HOLD, reveal source records, authorize any other
+reader automatically, or substitute one source for another. Retain original
+bytes and obtain the correct scoped source, or independently review the other
+complete replay mode. The F2083 layout with blank final number must never be
+relabelled as a fresh UI XLSX.
+
+Both file and hash mappings are captured once before exact-byte validation.
+Later parsing and diagnostics use only that immutable-byte snapshot, even
+when a caller mutates its own dictionaries. A diagnostic failure gives only
+a generic hint and never masks the original HOLD or exposes exception text.

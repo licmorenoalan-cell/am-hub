@@ -248,8 +248,13 @@ def review_accepted_historical(*,files,pins,reviewed_owner,period,reference,obse
         need(type(observed_on) is date and observed_on<=datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
              and re.fullmatch(r"20[0-9]{2}-(?:0[1-9]|1[0-2])",period) is not None
              and period<observed_on.isoformat()[:7] and re.fullmatch(r"[0-9]{8,16}",reference) is not None)
+        # Capture the two mappings once. The inputs themselves are immutable
+        # bytes/strings; all later parsing and hints must use this same pinned
+        # snapshot, not a caller's subsequently mutated collection.
+        need(type(files) is dict and type(pins) is dict)
+        files=dict(files);pins=dict(pins)
         need(set(files)==set(pins)==ROLES and len(set(pins.values()))==len(ROLES))
-        need(all(type(v) is bytes and 0<len(v)<=LIMIT and sha256(v).hexdigest()==pins[k] for k,v in files.items()))
+        need(all(type(v) is bytes and type(pins[k]) is str and 0<len(v)<=LIMIT and sha256(v).hexdigest()==pins[k] for k,v in files.items()))
         stage="filed_pair"; ack=pdf(files["acuse"])
         pair=compare(pdf(files["ddjj"]),ack,expected_cuit=owner,expected_period=period,expected_transaction=reference,expected_sequence="original")
         filed=date.fromisoformat(field(r"^\s*fecha (?:de )?presentacion\s*:\s*(\d{4}-\d{2}-\d{2})(?:[ \t]+(?:hora\s*:\s*)?\d{2}:\d{2}:\d{2})?\s*$",normalized(ack)))
@@ -269,7 +274,22 @@ def review_accepted_historical(*,files,pins,reviewed_owner,period,reference,obse
             treatment["zero" if cf==0 else ("full_positive" if cf>0 else "full_negative") if cf==vat else "partial"]+=1
         return dict(report,purchase_credit_treatment=treatment,disposition="historical_documentary_comparison",filed_pair_match=True,source_owner_authority="contextual_review_not_in_archive",purchase_comparison=compare_inventories(p,fp),sales_comparison=compare_inventories(s,fs),dni_hold=dni,bridge=bridge,perception_count=len(percs),perception_total=total,reported_payable=declared["saldo_pagar"],coverage_holds=["current_source_not_proven","unmatched_or_non_cuit_needs_review","historical_eligibility_not_current","prior_application_not_independently_verified"])
     except Exception:
-        return dict(report,disposition="source_or_scope_unverified",stage=stage)
+        result=dict(report,disposition="source_or_scope_unverified",stage=stage)
+        # Only after exact source pins and historical filing scope succeeded,
+        # distinguish a different export shape without ingesting it. A hint
+        # never changes the disposition, mode, monetary output or gates.
+        roles={"accepted_zip":"accepted_book","fresh_purchases":"fresh_purchases","fresh_sales":"fresh_sales"}
+        if stage in roles:
+            try:
+                from am_hub_fiscal_iva_source_hints import historical_source_hint
+                role=roles[stage]
+                result["source_format_hint"]=historical_source_hint(files[role],role,owner,period)
+            except Exception:
+                # Diagnostics are optional and must never replace the hold or
+                # surface raw exception text (including a source identity).
+                result["source_format_hint"]={"layout":"unrecognized_or_unverified",
+                                              "holds":["review_original_capture_and_exact_format"]}
+        return result
 
 
 def review_accepted_packet(private_dir,source_dir,manifest_bytes):
