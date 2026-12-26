@@ -216,6 +216,10 @@ def build_combined_facts(directory,sale_packet_bytes,purchase_packet_bytes,*,tod
                     sale_exceptions=sales["exceptions"],purchase_exceptions=purchases["exceptions"],
                     sale_document_exceptions=sales["document_exceptions"],
                     purchase_document_exceptions=purchases["document_exceptions"],
+                    sale_source_coverage_asserted=sales["source_coverage_asserted"],
+                    purchase_source_coverage_asserted=purchases["source_coverage_asserted"],
+                    identical_document_copies_ignored=(sales["identical_document_copies_ignored"]+
+                                                       purchases["identical_document_copies_ignored"]),
                     purchase_classification_decisions=0,coverage_verified=False)
     except RecurrenceHold as e:return dict(out,disposition="held_combined_facts",reason=str(e))
     except Exception:return dict(out,disposition="held_combined_facts",reason="combined_packet_unverified")
