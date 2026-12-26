@@ -56,6 +56,15 @@ def money(value):
 
 
 def source(raw, kind, period, observed):
+    return _read_source(raw, kind, period, observed)[0]
+
+
+def source_perception_inventory(raw, period, observed):
+    """Return validated source-only certificate observations, not applied identities."""
+    return _read_source(raw, "perc", period, observed)
+
+
+def _read_source(raw, kind, period, observed):
     physical = inspect_xlsx_envelope(raw, width=12, max_rows=MAX_ROWS+1,
                                      max_bytes=MAX_BYTES, max_unpacked=25*MAX_BYTES,
                                      complete_rows=True)
@@ -67,7 +76,7 @@ def source(raw, kind, period, observed):
         sheet.reset_dimensions()
         rows = sheet.iter_rows()
         require(tuple(c.value for c in next(rows)) == HEADER, "xlsx_header")
-        keys, identities = [], set()
+        keys, identities, observed_perceptions = [], set(), []
         for row in rows:
             require(len(row) == 12 and not any(c.data_type in ("f", "e") for c in row), "xlsx_cell")
             agent, tax, regime, when, cert, op, val, doc, doc_date, doc_type, entered, security = (c.value for c in row)
@@ -92,9 +101,10 @@ def source(raw, kind, period, observed):
                 require(regime in ("493", "602") and op == "PERCEPCION" and doc_type in ("FACTURA", "OTRO COMPROBANTE", "NOTA DE CREDITO"), "perc_unsupported")
                 require((amount < ZERO) == (doc_type == "NOTA DE CREDITO"), "perc_sign_conflict")
                 keys.append((regime, agent, when, doc, doc_type, amount))
+                observed_perceptions.append((tax, regime, agent, cert, when, doc, doc_type, amount))
         require(len(keys) == physical-1, "xlsx_reader_count")
         require(keys, "empty_source")
-        return keys
+        return keys, observed_perceptions
     finally:
         wb.close()
 
