@@ -259,7 +259,7 @@ def test_cli_entrypoint(tmp_path):
     out=json.loads(result.stdout);hold(out);assert out["disposition"]=="drive_not_required_explicit"
 
 
-def drive_copy_xlsx(*,incomplete=False,formula=False,title=None):
+def drive_copy_xlsx(*,incomplete=False,formula=False,title=None,dni=False,usd=False):
     from openpyxl import Workbook
     from am_hub_fiscal_drive_purchases import COPY_HEADER
     book=Workbook();sheet=book.active;sheet.title="Datos observados"
@@ -273,6 +273,12 @@ def drive_copy_xlsx(*,incomplete=False,formula=False,title=None):
         row[19]=row[20]=row[24]=row[28]=None
     if formula:row[-1]="=100+21"
     sheet.append(row)
+    if dni:
+        other=list(row);other[3]=other[4]=3;other[9]="DNI";other[10]=12345678
+        sheet.append(other)
+    if usd:
+        other=list(row);other[3]=other[4]=4;other[11]=1200;other[12]="USD"
+        sheet.append(other)
     data=BytesIO();book.save(data);return data.getvalue()
 
 
@@ -297,6 +303,36 @@ def test_xlsx_copy_missing_vat_never_zero():
     from am_hub_fiscal_drive_purchases import read_arca_drive_copy
     found=read_arca_drive_copy(drive_copy_xlsx(incomplete=True),OWNER,PERIOD)
     assert len(found)==1 and found[0].invoice.vat is None and found[0].invoice.residual is None
+
+
+def test_copy_dni_is_explicit_unverified_and_does_not_discard_valid_rows(tmp_path):
+    from am_hub_fiscal_drive_purchases import read_arca_drive_copy
+    raw_copy=drive_copy_xlsx(dni=True,usd=True)
+    with pytest.raises(ValueError):
+        read_arca_drive_copy(raw_copy,OWNER,PERIOD)
+    issues=[]
+    kept=read_arca_drive_copy(raw_copy,OWNER,PERIOD,row_issues=issues)
+    assert len(kept)==2 and {e.invoice.currency for e in kept}=={"ARS","USD"}
+    assert len(issues)==1 and issues[0][0]=="arca_copy_recipient_dni_unverified"
+    assert issues[0][1].slot==4
+    p,source,m=packet(tmp_path,files=[("a.pdf","application/pdf",pdf_bytes(text_fields())),
+               ("copy.xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",raw_copy)])
+    m["arca"].update(file=m["drive"]["files"][1]["file"],coverage="partial",provenance="drive_copy_xlsx")
+    out=run(p,source,m);hold(out)
+    assert out["matched_documentary"]==1 and out["unique_arca"]==2
+    assert out["unique_drive_candidates"]==1
+    assert out["counts"]["arca_copy_recipient_dni_unverified"]==1
+    assert not out["source_covers_arca_asserted"] and out["disposition"]=="review_exceptions"
+
+
+def test_copy_dni_is_not_assumed_from_wrong_cuit(tmp_path):
+    from openpyxl import load_workbook
+    from am_hub_fiscal_drive_purchases import read_arca_drive_copy
+    book=load_workbook(BytesIO(drive_copy_xlsx(dni=True)))
+    book.active["J4"]="CUIT";book.active["K4"]=int(OTHER)
+    stream=BytesIO();book.save(stream);issues=[]
+    with pytest.raises(ValueError):
+        read_arca_drive_copy(stream.getvalue(),OWNER,PERIOD,row_issues=issues)
 
 
 def test_registry_reusable_across_private_periods(tmp_path):

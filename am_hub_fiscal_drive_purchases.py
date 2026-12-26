@@ -190,11 +190,14 @@ def read_arca(raw,owner,period):
     return out
 
 
-def read_arca_drive_copy(raw,owner,period):
+def read_arca_drive_copy(raw,owner,period,*,row_issues=None):
     """Observed Mis Comprobantes Recibidos XLSX *copy* layout, review only.
 
     The real source was a Drive workbook view, not separately obtained from
     ARCA. Never use this adapter to clear a prefiling source gate.
+    The documentary reviewer may retain valid rows when a recipient is explicitly
+    identified only by DNI, recording each excluded row as an unresolved exception.
+    The strict default still rejects a copy containing such a row.
     """
     from openpyxl import load_workbook
     from am_hub_fiscal_iva_xlsx_guard import inspect_xlsx_envelope
@@ -213,7 +216,7 @@ def read_arca_drive_copy(raw,owner,period):
         title=values(next(rows))
         require(title and title[0]=="Mis Comprobantes Recibidos - CUIT "+owner and all(v is None for v in title[1:]))
         require(values(next(rows))==COPY_HEADER)
-        out=[];file_pin=pin(raw)
+        out=[];file_pin=pin(raw);excluded=0
         def cuit_cell(v):
             require(type(v) in (int,str) and re.fullmatch(r"[0-9]{1,11}",str(v)) is not None)
             # Existing 00-prefixed synthetic test fixtures only. Actual
@@ -226,11 +229,22 @@ def read_arca_drive_copy(raw,owner,period):
             v=values(row);require(len(v)==30 and any(x is not None for x in v))
             dated,kind,pv,nro,last,auth,doc,supplier,name,rec_doc,rec_id,fx,currency=v[:13]
             require(last is None or _integer(last,8)==_integer(nro,8))
-            require(doc in ("CUIT","80",80) and rec_doc in ("CUIT","80",80) and type(name) is str)
-            issuer=cuit_cell(supplier);receiver=cuit_cell(rec_id)
+            require(doc in ("CUIT","80",80) and type(name) is str)
+            issuer=cuit_cell(supplier)
+            if row_issues is not None and rec_doc in ("DNI","96",96):
+                require(type(rec_id) in (int,str) and re.fullmatch(r"[0-9]{7,8}",str(rec_id)) is not None
+                        and issuer!=owner)
+                row_issues.append(("arca_copy_recipient_dni_unverified",Ref(file_pin,idx)))
+                excluded+=1
+                continue
+            require(rec_doc in ("CUIT","80",80))
+            receiver=cuit_cell(rec_id)
             require(issuer!=owner and receiver==owner)
             auth=str(auth);require(re.fullmatch(r"[0-9]{14}",auth) is not None)
-            fx=_decimal_excel(fx,6);currency=_currency(currency,fx,"xlsx")
+            fx=_decimal_excel(fx,6)
+            # Mis Comprobantes can label USD explicitly rather than the Libro
+            # IVA XLSX 002 code. The downstream review still holds foreign FX.
+            currency=_currency(currency,fx,"csv" if currency=="USD" else "xlsx")
             net,untaxed,exempt,other,vat,total=(amount(x) for x in v[24:30])
             require(total is not None)
             # Entirely blank VAT/net fields (observed in C) remain unknown.
@@ -248,7 +262,7 @@ def read_arca_drive_copy(raw,owner,period):
             out.append(Evidence(Invoice((issuer,_xlsx_type(kind),_integer(pv,5),_integer(nro,8)),
                                         _date(dated,period),receiver,currency,fx,auth,total,net,vat,other,residual,
                                         untaxed,exempt),Ref(file_pin,idx),"drive_copy"))
-        require(len(out)==row_count-2)
+        require(len(out)+excluded==row_count-2)
         return out
     finally:workbook.close()
 
@@ -535,7 +549,8 @@ def reconcile(arca,drive, *, arca_complete,drive_complete):
     def fields(a,b,names):
         return tuple(name for name in names if getattr(a,name)!=getattr(b,name))
     for key in sorted(set(official)|set(other)):
-        left,right=official[key],other[key]
+        # A union lookup must not insert empty keys into either inventory.
+        left,right=official.get(key,[]),other.get(key,[])
         if len(left)>1:
             finding("duplicate_arca_identity",left+right);continue
         # Identical copies are counted once. A contradiction in *any* shared
@@ -622,13 +637,14 @@ def review_packet(private_dir,source_dir,manifest_bytes,*,today=None,expected_sc
         arca_bytes=_read_bytes(source_dir,m["arca"]["file"],limit=10_000_000)
         # Original filename capture timestamp must match asserted day.
         from am_hub_fiscal_iva_raw_classification import _capture_date
+        copy_issues=[]
         if provenance=="official_zip":
             _capture_date(arca_bytes,period,a_day)
             arca=read_arca(arca_bytes,owner,period)
         else:
-            arca=read_arca_drive_copy(arca_bytes,owner,period)
-        require(len(arca)<=MAX_DOCUMENTS)
-        drive=[];issues=[];partial=not folder_complete;packet_bytes=len(arca_bytes)
+            arca=read_arca_drive_copy(arca_bytes,owner,period,row_issues=copy_issues)
+        require(len(arca)+len(copy_issues)<=MAX_DOCUMENTS)
+        drive=[];issues=[dict(reason=reason,refs=[ref.public()],fields=[]) for reason,ref in copy_issues];partial=not folder_complete;packet_bytes=len(arca_bytes)
         if missing_items:
             issues.append(dict(reason="enumerated_files_not_captured",
                                refs=[Ref(m["drive"]["enumeration_sha256"],0).public()],fields=[]))

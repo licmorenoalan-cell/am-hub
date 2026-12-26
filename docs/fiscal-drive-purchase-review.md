@@ -121,10 +121,14 @@ ocultas por dimensiones incoherentes ni campos inventados. Usar
 terminado en .xlsx. Si el XLSX es simultáneamente parte del inventario,
 incluirlo con la misma ficha de archivo. Se devuelve siempre revisión con
 provenencia no independiente; no puede despejar la puerta de la
-preliquidación, incluso si el resto de los documentos coincide. Esta
-estructura de libro se implementó a partir del encabezado visible; los
-bytes originales de ese libro no estuvieron disponibles para verificar
-variantes de formato. Si no coincide, se bloquea sin inferir layout.
+preliquidación, incluso si el resto de los documentos coincide. El
+lector documental conserva las filas con CUIT exacto cuando encuentra
+un receptor explícitamente identificado solo por DNI: lo excluye y
+registra una excepción por fila, sin derivar CUIT desde DNI ni atribuir
+crédito. El modo estricto sigue rechazando ese libro completo. El
+exportador puede rotular moneda extranjera USD directamente; su
+cotización se conserva y requiere revisión, no se convierte ni suma
+como ARS. Si el resto del layout no coincide, se bloquea sin inferirlo.
 
 Si la política es negativa o pendiente, usar `arca: null, drive: null`:
 el circuito fiscal ordinario obtiene sus propias fuentes; este control
