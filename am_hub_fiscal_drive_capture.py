@@ -46,7 +46,8 @@ def build_manifest(metadata_bytes,*,policy_dir,source_dir,today=None):
     a,d=obj["arca"],obj["drive"]
     if a is None or d is None:return encode(manifest)
     require(exact_keys(a,{"local_name","observed_on","coverage","provenance"}) and identifier(a["local_name"]))
-    require(exact_keys(d,{"folder_id","parent_id","period","observed_on","coverage","folders","files"})
+    require(type(d) is dict and set(d) in ({"folder_id","parent_id","period","observed_on","coverage","folders","files"},
+                                                  {"folder_id","parent_id","period","observed_on","coverage","folders","files","acquisition_evidence"})
             and d["coverage"] in ("complete","partial") and type(d["folders"]) is list and type(d["files"]) is list
             and len(d["folders"])+len(d["files"])<=MAX_FILES)
     ids={d["folder_id"]};require(token(d["folder_id"]));children=Counter();partial=set();folders=[]
@@ -70,6 +71,11 @@ def build_manifest(metadata_bytes,*,policy_dir,source_dir,today=None):
     manifest["drive"]=dict(folder_id=d["folder_id"],parent_id=d["parent_id"],period=d["period"],
                            observed_on=d["observed_on"],coverage="partial" if d["folder_id"] in partial else d["coverage"],
                            enumeration_sha256=pin(encode(d)),expected_count=children[d["folder_id"]],folders=folders,files=files)
+    if "acquisition_evidence" in d:
+        evidence=d["acquisition_evidence"]
+        from am_hub_fiscal_drive_purchases import _spec
+        _spec(evidence,".json")
+        manifest["drive"]["acquisition_evidence"]=evidence
     manifest["arca"]=dict(file=dict(name=a["local_name"],sha256="0"*64),observed_on=a["observed_on"],
                           coverage=a["coverage"],review_sha256=pin(encode(a)),provenance=a["provenance"])
     # Check full scope/tree before touching *any* artifact bytes.
@@ -82,5 +88,10 @@ def build_manifest(metadata_bytes,*,policy_dir,source_dir,today=None):
             raw=read_private(source_dir,name,limit=MAX_BYTES)
             known[name]=pin(raw);packet_total+=len(raw);require(packet_total<=MAX_PACKET_BYTES)
         spec["sha256"]=known[name]
+    if "acquisition_evidence" in manifest["drive"]:
+        from am_hub_fiscal_drive_purchases import _read_bytes
+        from am_hub_fiscal_drive_acquisition import verify_acquisition_evidence
+        proof=_read_bytes(source_dir,manifest["drive"]["acquisition_evidence"],limit=MAX_MANIFEST)
+        verify_acquisition_evidence(proof,manifest,policy["folder_id"])
     require(read_private(policy_dir,POLICY_NAME,limit=MAX_MANIFEST)==policy_bytes)
     return encode(manifest)

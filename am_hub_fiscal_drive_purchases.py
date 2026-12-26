@@ -485,8 +485,10 @@ def _capture(obj,period,today):
 
 
 def _drive_capture(obj,policy_folder,period,today):
-    require(exact_keys(obj,{"folder_id","parent_id","period","observed_on","coverage","enumeration_sha256",
-                            "expected_count","folders","files"}))
+    fields={"folder_id","parent_id","period","observed_on","coverage","enumeration_sha256",
+            "expected_count","folders","files"}
+    require(type(obj) is dict and set(obj) in (fields,fields|{"acquisition_evidence"}))
+    if "acquisition_evidence" in obj:_spec(obj["acquisition_evidence"],".json")
     fid=obj["folder_id"]
     require(token(fid) and ((fid==policy_folder and obj["parent_id"] is None)
                             or (fid!=policy_folder and obj["parent_id"]==policy_folder))
@@ -600,7 +602,7 @@ def review_packet(private_dir,source_dir,manifest_bytes,*,today=None,expected_sc
         policy_bytes=read_private(registry_dir,POLICY_NAME,limit=MAX_MANIFEST)
         require(pin(policy_bytes)==m["policy_sha256"])
         policy=policy_for_client(policy_bytes,client=m["client"],profile=m["profile"],owner=owner)
-        out["policy"]=policy["decision"]
+        out["policy"]=policy["decision"];out["policy_sha256"]=pin(policy_bytes)
         if policy["decision"]=="pending":
             return dict(out,disposition="confirm_client_source_policy")
         if policy["decision"]=="official_only":
@@ -612,6 +614,11 @@ def review_packet(private_dir,source_dir,manifest_bytes,*,today=None,expected_sc
         if expected_arca_sha256 is not None:
             require(provenance=="official_zip" and m["arca"]["file"]["sha256"]==expected_arca_sha256)
         d_day,folder_complete,missing_items=_drive_capture(m["drive"],policy["folder_id"],period,today)
+        acquisition_transport=None
+        if "acquisition_evidence" in m["drive"]:
+            from am_hub_fiscal_drive_acquisition import verify_acquisition_evidence
+            proof=_read_bytes(source_dir,m["drive"]["acquisition_evidence"],limit=MAX_MANIFEST)
+            acquisition_transport=verify_acquisition_evidence(proof,m,policy["folder_id"])
         arca_bytes=_read_bytes(source_dir,m["arca"]["file"],limit=10_000_000)
         # Original filename capture timestamp must match asserted day.
         from am_hub_fiscal_iva_raw_classification import _capture_date
@@ -663,7 +670,7 @@ def review_packet(private_dir,source_dir,manifest_bytes,*,today=None,expected_sc
         require(read_private(registry_dir,POLICY_NAME,limit=MAX_MANIFEST)==policy_bytes)
         return dict(out,disposition="review_exceptions" if report["exceptions"] or not arca_complete or not drive_complete
                     else "documentary_comparison_only",period=period,policy_sha256=pin(policy_bytes),
-                    same_capture_day=comparable_cutoff,arca_provenance=provenance,arca_sha256=pin(arca_bytes),source_covers_arca_asserted=arca_complete,
+                    same_capture_day=comparable_cutoff,acquisition_transport=acquisition_transport,arca_provenance=provenance,arca_sha256=pin(arca_bytes),source_covers_arca_asserted=arca_complete,
                     source_covers_drive_asserted=drive_complete,enumerated_files=len(m["drive"]["files"]),missing_captured_items=missing_items,
                     **report)
     except Exception:

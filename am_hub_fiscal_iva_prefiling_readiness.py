@@ -9,6 +9,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
 import re
+import json
 
 from am_hub_fiscal_card_schedule import TZ, preview_existing_scope, plan
 from am_hub_fiscal_intake import read_unique_json
@@ -145,7 +146,7 @@ def _read_manifest(raw, today):
     return m,tuple(entries)
 
 
-def review_prefiling_packet(private_dir, source_dir, manifest_bytes, *, today=None, drive_manifest_bytes=None, drive_policy_dir=None):
+def review_prefiling_packet(private_dir, source_dir, manifest_bytes, *, today=None, drive_manifest_bytes=None, drive_policy_dir=None, drive_source_dir=None):
     if today is None: today=datetime.now(TZ).date()
     result=dict(mode="IVA_PREFILING_READINESS_ONLY",disposition="source_or_scope_unverified",
                 calculation="HOLD",presentacion_allowed=False,import_allowed=False,vep_allowed=False,
@@ -153,6 +154,7 @@ def review_prefiling_packet(private_dir, source_dir, manifest_bytes, *, today=No
                 authority_verified=False,eligibility_verified=False,
                 prior_applied_history="HOLD_requires_separate_reviewed_evidence",purchase_source_gate="HOLD_policy_not_checked")
     try:
+        require(drive_source_dir is None or drive_manifest_bytes is not None)
         m,entries=_read_manifest(manifest_bytes,today)
         scope_bytes=read_private(private_dir,SCOPE_NAME,limit=65536)
         require(sha256(scope_bytes).hexdigest() == m["scope_sha256"])
@@ -174,10 +176,21 @@ def review_prefiling_packet(private_dir, source_dir, manifest_bytes, *, today=No
         require(len({e.row_pin for e in entries}) == len(entries)
                 and all(e.row_pin in by_pin and e.role == by_pin[e.row_pin].role
                         and e.source_native_vat == by_pin[e.row_pin].native_vat for e in entries))
-        if drive_manifest_bytes is not None:
-            from am_hub_fiscal_drive_purchases import review_packet as review_drive
+        if drive_manifest_bytes is not None or drive_policy_dir is not None:
+            from am_hub_fiscal_drive_purchases import (review_packet as review_drive,FORMAT as DRIVE_FORMAT,
+                                                        POLICY_NAME,MAX_MANIFEST as MAX_DRIVE_MANIFEST)
             scope_info=read_unique_json(scope_bytes)
-            source_review=review_drive(private_dir,source_dir,drive_manifest_bytes,today=today,
+            if drive_manifest_bytes is None:
+                # Known official-only clients should not need a monthly Drive
+                # file or extra capture. This is just the exact dated policy
+                # against the already validated one-card scope.
+                policy_raw=read_private(drive_policy_dir,POLICY_NAME,limit=MAX_DRIVE_MANIFEST)
+                drive_manifest_bytes=json.dumps(dict(format=DRIVE_FORMAT,
+                    client=scope_info["client"],profile=scope_info["profile"],cuit=scope.owner,period=scope.period,
+                    policy_sha256=sha256(policy_raw).hexdigest(),arca=None,drive=None),
+                    ensure_ascii=False,separators=(",",":")).encode()
+            source_review=review_drive(private_dir,drive_source_dir if drive_source_dir is not None else source_dir,
+                                      drive_manifest_bytes,today=today,
                                       expected_scope=(scope_info["client"],scope_info["profile"],scope.owner,scope.period),
                                       expected_arca_sha256=pins["compras_raw"],policy_dir=drive_policy_dir)
             result["purchase_source_review"]=source_review
