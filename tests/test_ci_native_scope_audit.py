@@ -45,7 +45,7 @@ def fixture():
                run_started_at=START, updated_at=UPDATED)
     job = dict(id=audit.JOB_ID, run_id=audit.RUN_ID, run_attempt=ATTEMPT, head_sha=audit.BASE,
                head_branch="main", workflow_name="Calidad", name=audit.JOB_NAME, status="completed",
-               conclusion="success", labels=["macos-15"], runner_id=478239, runner_group_id=2,
+               conclusion="success", labels=["macos-15"], runner_id=478239, runner_group_id=0,
                runner_name="GitHub Actions 42", runner_group_name="GitHub Actions", started_at=BEGIN,
                completed_at=END, steps=[
                    dict(name="Set up job", number=1, status="completed", conclusion="success",
@@ -163,6 +163,10 @@ class AuditTests(unittest.TestCase):
             (ARM, "labels", ["self-hosted","macos-15"], "hosted_arm_job"),
             (ARM, "labels", [], "hosted_arm_job"),
             (ARM, "runner_group_name", "Self-hosted", "hosted_arm_job"),
+            (ARM, "runner_group_id", 2, "hosted_arm_job"),
+            (ARM, "runner_group_id", -1, "hosted_arm_job"),
+            (ARM, "runner_group_id", False, "hosted_arm_job"),
+            (ARM, "runner_group_id", "0", "hosted_arm_job"),
             (ARM, "runner_id", 0, "hosted_arm_job"),
             (ARM, "runner_name", "", "hosted_arm_job"),
             (ARM, "runner_name", "GitHub Actions 43", "hosted_arm_job"),
@@ -198,6 +202,21 @@ class AuditTests(unittest.TestCase):
             lambda x: x["steps"][2].update(completed_at="2026-12-28T10:03:59Z"),
         ):
             d=fixture(); mutation(d[ARM]); self.check_hold(Reader(d),"hosted_arm_job")
+
+    def test_hosted_default_group_zero_is_exact_not_a_relaxation(self):
+        for change in (
+            {"runner_group_id": 2},
+            {"runner_group_id": -1},
+            {"runner_group_id": False},
+            {"runner_group_id": "0"},
+            {"runner_group_name": "Default"},
+            {"runner_group_name": "Self-hosted", "labels": ["self-hosted", "macos-15"]},
+        ):
+            with self.subTest(change=change):
+                d = fixture()
+                d[ARM].update(change)
+                d[JOBS]["jobs"][0].update(change)
+                self.check_hold(Reader(d), "attempt_jobs")
 
     def test_scope_mutation_holds_without_receipt_reads(self):
         cases = [

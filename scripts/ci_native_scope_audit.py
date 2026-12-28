@@ -141,7 +141,11 @@ def validate_job(job, attempt, run_times, now):
             and job["conclusion"] == "success" and job["labels"] == ["macos-15"])
     # A hosted label is not self-hosted. Require actual nonempty runner metadata;
     # never infer an absent architecture string or an omitted attempt.
-    require(positive_int(job["runner_id"]) and positive_int(job["runner_group_id"])
+    # The authenticated hosted job uses group ID 0 (GitHub Actions default
+    # hosted group sentinel). Accept this exact pair, not other groups, bools,
+    # missing fields or arbitrary nonnegative IDs.
+    require(positive_int(job["runner_id"])
+            and type(job["runner_group_id"]) is int and job["runner_group_id"] == 0
             and type(job["runner_name"]) is str and bool(job["runner_name"].strip())
             and job["runner_group_name"] == "GitHub Actions")
     started, completed = iso(job["started_at"]), iso(job["completed_at"])

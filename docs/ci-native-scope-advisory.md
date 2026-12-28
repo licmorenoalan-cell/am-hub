@@ -37,7 +37,8 @@ job anterior `zoho-native-fixtures` ID 161632814541 en la lista de jobs de ese
 mismo intento y en su endpoint específico; los dos registros deben concordar.
 Los otros dos jobs del run también deben figurar exitosos. El runner anterior
 debe registrar label exacta `macos-15` (sin label de self-hosted ni Intel),
-grupo de runner GitHub Actions y metadatos de runner e intento presentes,
+grupo de runner GitHub Actions con ID exacto 0 (centinela del grupo hospedado
+predeterminado observado por API autenticada) y metadatos de runner e intento presentes,
 con todos sus pasos exitosos, incluidos checkout y ensayo nativo, en orden.
 Si la API omite atributos o fechas obligatorios, o devuelve otro grupo de
 runner, **no** se presume que la evidencia es válida. No se toma el estado de
