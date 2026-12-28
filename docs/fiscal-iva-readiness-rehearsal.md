@@ -57,3 +57,77 @@ a restricted acquisition and current-scope provider, independently reviewed
 deduction eligibility/uses and balance inputs, a supported original-source
 layout, current treatment coverage and an independently reviewed production
 bridge. Nothing here changes those gates.
+
+## Ensayo integrado del flujo vigente V2 (una tarjeta)
+
+La versión actual del piloto dispone además de un recorrido **sintético
+independiente** que encadena la selección privada de nombres, la captura
+tipificada V2, el lector real de una tarjeta, la recurrencia y candidato
+técnico, las consultas documentales de deducciones/saldos y el estimador
+existente de insumos independientes en un solo ensayo. No requiere crear
+índices extra, convertir XLSX a TXT, transcribir montos desde un informe
+documental o ejecutar una presentación.
+
+```sh
+python -m pytest -q tests/test_fiscal_iva_typed_one_card_preview_rehearsal.py
+```
+
+El ensayo ejerce exactamente `review_one_card` desde su módulo operador,
+con las mismas validaciones y selección por nombres, no un sustituto
+simplificado. La proyección sintética se limita al mismo contrato
+`ReviewedScope` / `ReviewedInput` DEMO/00 del ensayo anterior, y el
+harness de prueba contiene la sustitución habitual de alcance ficticio;
+**no se cambia el verificador real ni su entrada productiva cerrada**.
+La puerta revisada de no presentación se verifica antes de leer fuentes
+optativas y no se abre un expediente ya presentado o incierto para
+prepararlo de nuevo.
+
+El subconjunto de este ensayo es deliberadamente estrecho:
+
+- Titular ficticio, período cerrado y política explícita de solo fuentes
+  oficiales. Se ejecutan recorridos XLSX del candidato técnico (sin crear
+  CSV/ZIP intermedio), recurrencia exacta con crédito potencial en compras
+  ordinarias ARS A y todos los controles del expediente presente.
+- Cinco períodos históricos ficticios y documentos de consulta de saldos/usos
+  de prueba permiten alcanzar el triaje actual; la consulta de origen debe
+  tener cobertura documental completa, y la de usos completa o explícitamente
+  sin filas observadas, nunca parcial. Ambas exportaciones actuales
+  ordinarias R/P son originales **sintéticos con encabezado físico exacto**
+  y revisiones de consulta independientes con cero filas. No se generaliza
+  esa ausencia a deducciones de un caso auténtico.
+- El estimador recibe, por separado, los seis archivos fijos de prueba y
+  controles de montos, deducciones, arrastres/usos y ajustes revisados
+  sintéticamente. El código no los genera desde el XLSX, no fija deducciones
+  en cero a partir de la observación documental ni calcula disponibilidad
+  desde una DDJJ histórica. Se requiere concordancia de identidad de cada
+  comprobante, neto/IVA de cada alícuota, tratamiento candidato e inventario
+  completo, no solo de importes agregados. La vista de cálculo continúa
+  limitada al estimador de prueba.
+- Casos ejecutables: factura ordinaria con crédito, factura ordinaria con
+  resultado ficticio a pagar, y un período sin comprobantes ni R/P actuales
+  (el saldo anterior **independientemente aportado** no desaparece por estar
+  vacío el período). Los números de este ensayo son de ejemplo ficticio,
+  nunca saldos de clientes. La huella y el resumen agregado identifican
+  únicamente la comprobación de ensayo.
+- Evidencias faltantes o alteradas, observación previa presentada/incierta,
+  identidad de factura distinta pese a tener igual total, deducción
+  independiente contradictoria, saldo inválido, y modificación en la etapa
+  final bloquean la cadena. Se vuelven a cotejar los archivos seleccionados
+  y las referencias exactas después de repetir el lector real; un resumen
+  agregado idéntico por sí solo no puede sustituir los bytes originales.
+
+**Salida:** el resultado de ensayo es
+`typed_fixture_chain_matched_no_fiscal_authority` con `calculation:HOLD`,
+todos los permisos de operación falsos, y totales agregados solo dentro
+del paquete de auditoría sintético. No expone documentos, CUIT, nombres,
+rutas ni destinatarios. El puente real de cálculo continúa bloqueado.
+
+Al cierre de diciembre sigue siendo necesario obtener el alcance real y
+fuentes oficiales autorizados, verificar la observación vigente de no
+presentación, recuperar los originales y tratamientos aplicables, revisar
+crédito computable, alcance/uso de deducciones y disponibilidad/correcciones
+de saldos independientes y ejecutar una validación operativa restringida
+del lector real. Luego, con autorización y evidencia separadas, se requiere
+el par oficial presentado/aceptado y los controles de pago/VEP y del aviso.
+El ensayo no abre un portal, no sustituye esas fuentes y no habilita
+escritura, presentación, pago, cierre de tarjeta o correo.
