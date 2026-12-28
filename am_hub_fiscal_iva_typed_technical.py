@@ -16,8 +16,9 @@ from am_hub_fiscal_iva_acquired_intake import (review_acquired_intake, FORMAT_TY
 from am_hub_fiscal_iva_historical_replay import read_private
 from am_hub_fiscal_iva_prefiling_readiness import decode_prefiling_scope, SCOPE_NAME
 from am_hub_fiscal_iva_acquisition_plan import MAX_REQUEST
-from am_hub_fiscal_iva_recurrence import PacketFiles, propose_recurrence, MAX_PACKET, money
+from am_hub_fiscal_iva_recurrence import PacketFiles, propose_recurrence, MAX_PACKET, money, specimen
 from am_hub_fiscal_iva_typed_sources import ZIP
+from am_hub_fiscal_iva_presentation_observation import strict_evidence_pins
 from am_hub_fiscal_drive_purchases import POLICY_NAME, MAX_MANIFEST, policy_for_client, review_packet
 
 FORMAT="AMHUB-IVA-TYPED-TECHNICAL-1"
@@ -51,7 +52,8 @@ def _refs(obj):
 
 
 def review_typed_technical(case_dir, source_dir, policy_dir, request_bytes, capture_bytes, recurrence_bytes,
-                           *, today=None, history_dir=None, drive_manifest_bytes=None, drive_source_dir=None):
+                           *, today=None, history_dir=None, drive_manifest_bytes=None, drive_source_dir=None,
+                           _reserved_selection_pin=None):
     """One closed typed packet, same private source/scope/policy/recurrence.
 
     Aggregates are documentary candidates only and not a balance. In
@@ -73,11 +75,16 @@ def review_typed_technical(case_dir, source_dir, policy_dir, request_bytes, capt
         packet_pins={_pin(request_bytes),_pin(capture_bytes),_pin(recurrence_bytes),
                      *([] if drive_manifest_bytes is None else [_pin(drive_manifest_bytes)])}
         _need(request==expected and len(packet_pins)==(3 if drive_manifest_bytes is None else 4))
+        if _reserved_selection_pin is not None:
+            specimen(dict(name="selection",sha256=_reserved_selection_pin))
+            _need(_reserved_selection_pin not in packet_pins)
+            packet_pins.add(_reserved_selection_pin)
         capture=read_unique_json(capture_bytes)
         _need(capture["format"]==FORMAT_TYPED and capture["prepare_request"] is None
               and not packet_pins.intersection({capture["scope_sha256"],*_refs(capture)}))
         stage="acquired_current_sources"
-        acquired=review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,today=today,history_dir=history_dir)
+        acquired=review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,today=today,history_dir=history_dir,
+            _reserved_selection_pin=_reserved_selection_pin)
         if acquired["disposition"]!="acquired_documentary_review_only":return _hold(stage,capture_stage=acquired["stage"])
         _need(acquired["source_states"]["profile"]=="reviewed_reference_only"
               and all(acquired["source_states"][r] in ("typed_inventory_review_only","empty_export_and_observation_review_only") for r in LEDGER_ROLES))
@@ -88,6 +95,8 @@ def review_typed_technical(case_dir, source_dir, policy_dir, request_bytes, capt
         selected=decode_prefiling_scope(raw_scope);scope_obj=read_unique_json(raw_scope)
         expected_scope=dict(client=scope_obj["client"],profile=scope_obj["profile"],owner=selected.owner,period=selected.period)
         _need(selected.period==capture["period"] and selected.period<today.strftime("%Y-%m"))
+        observation_pins=strict_evidence_pins(case_dir,capture,owner=selected.owner,today=today)
+        _need(not observation_pins.intersection(packet_pins))
         plan_raw=read_private(case_dir,capture["plan"]["name"],limit=MAX_REQUEST)
         _need(_pin(plan_raw)==capture["plan"]["sha256"])
         plan=read_unique_json(plan_raw)
@@ -109,6 +118,10 @@ def review_typed_technical(case_dir, source_dir, policy_dir, request_bytes, capt
                 return _hold(stage,reason="typed_xlsx_drive_independent_comparison_not_supported")
             if drive_manifest_bytes is None:return _hold(stage,reason="drive_required_missing")
             drive_manifest=read_unique_json(drive_manifest_bytes)
+            drive_refs={*_refs(drive_manifest),drive_manifest["arca"]["review_sha256"],
+                        drive_manifest["drive"]["enumeration_sha256"]}
+            _need(not observation_pins.intersection(drive_refs)
+                  and (_reserved_selection_pin is None or _reserved_selection_pin not in drive_refs))
             arca=drive_manifest["arca"]
             _need(arca["file"]==capture["sources"]["compras_raw"]["file"] and
                   arca["observed_on"]==today.isoformat() and arca["review_sha256"]==capture["sources"]["compras_raw"]["review"]["sha256"] and
@@ -130,7 +143,7 @@ def review_typed_technical(case_dir, source_dir, policy_dir, request_bytes, capt
         _need(recurrence["inventory_rows"]==sum(counts.values()))
         # Do not reuse separately scoped current deduction/balance/unfiled
         # evidence as invoice facts or a historical classification criterion.
-        other_pins={*packet_pins,_pin(raw_scope),_pin(plan_raw),_pin(policy_raw),
+        other_pins={*packet_pins,*observation_pins,_pin(raw_scope),_pin(plan_raw),_pin(policy_raw),
                     *_refs(capture["unfiled"]),*_refs(capture["deductions"]),*_refs(capture["current_balances"]),*_refs(capture["prior_history"])}
         _need(not other_pins.intersection(_pin(raw) for raw in reader.cache.values()))
         if recurrence["exception_rows"] or recurrence["disposition"]!="recurrence_proposals_complete":
@@ -151,7 +164,8 @@ def review_typed_technical(case_dir, source_dir, policy_dir, request_bytes, capt
         # No stale cached classification is returned if originals changed.
         for name,raw in reader.cache.items():
             _need(read_private(source_dir,name,limit=len(raw))==raw)
-        _need(review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,today=today,history_dir=history_dir)==acquired)
+        _need(review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,today=today,history_dir=history_dir,
+            _reserved_selection_pin=_reserved_selection_pin)==acquired)
         if policy=="drive":
             _need(review_packet(case_dir,drive_source_dir if drive_source_dir is not None else source_dir,drive_manifest_bytes,
                 today=today,expected_scope=(expected_scope["client"],expected_scope["profile"],selected.owner,selected.period),

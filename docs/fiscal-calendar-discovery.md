@@ -23,9 +23,9 @@ need explicit review. Do not assume no revisions merely because the candidate
 list is empty. The compiler in fiscal-calendar-publications.md remains the
 only proposed offline publication version/previous-pin review pathway.
 
-ARCA Agenda exact regime/month/CUIT group selection, ARCA normative
-prórroga review and AGIP exact ordinary local calendar are manual until verified
-machine-readable layouts exist. The publicly observed ARBA page on 28/12/2026
+ARCA Agenda exact regime/month/CUIT group observation is opt-in using
+the verified public response format below. ARCA normative prórroga review
+and AGIP exact ordinary local calendar remain manual. The publicly observed ARBA page on 28/12/2026
 still identified fiscal year 2026; its December 2026 row explicitly rolls
 into January 2027. It gives no authority for subsequent 2027 periods.
 COMARB RG 14/2026 annual 2027 annex and CM05 2026 are already published.
@@ -33,8 +33,8 @@ COMARB's consolidated index includes prórrogas/dispositions, which are not
 automatically applied. No forecast from weekdays, prior months, holidays,
 general extensions or missing source rows.
 
-Exit 0 means both automated public-source observations returned comparison
-results (not legal readiness); exit 2 means a partial or held source observation.
+Exit 0 means the requested automated public-source observations returned
+comparison results (not legal readiness); exit 2 means a partial or held source observation.
 Manual regimes and candidate revisions remain unverified in either case.
 
 This one-shot CLI does not write any file, client card/calendar, database or
@@ -53,8 +53,27 @@ validated annual layout, URL, resolution (where present), and evidence hash.
 A 2026 calendar cannot fill a 2027 fiscal period. CM05/special obligations
 remain separate. An unavailable or invalid source remains unverified; no
 missing date is zero and no missing observation deletes an existing date.
-ARCA and AGIP explicitly remain manual exact-regime and revision review:
-the January dates already catalogued do not establish later official dates
-or a machine-readable format. The matrix never applies dates or installs
+ARCA and AGIP revision review explicitly remains manual:
+January dates already catalogued do not establish later official dates.
+ARCA automatic public observation is available only for explicit requested
+due months (see below); AGIP source remains manual. The matrix never applies dates or installs
 a schedule; independent official publication and revision review remains
 required for every route.
+
+ARCA public monthly observation is now available in this same review, with
+**explicit bounded scope**, at most two calendar months of due dates:
+
+    python -m scripts.fiscal_discover_public_calendar --arca-current-next
+    python -m scripts.fiscal_discover_public_calendar --arca-due-month 2027-01 --arca-due-month 2027-02
+
+Without either option the existing COMARB/ARBA-only observation is unchanged.
+Requested due months must be within the displayed horizon, current month or
+later. The matrix maps IVA and Autónomos from the observed prior **fiscal**
+period, and Monotributo from the observed same period. Not-requested,
+unavailable, malformed or stale observation metadata are distinct from
+candidate observation and never generate a date. A failed ARCA month does
+not erase another successfully checked month or any catalog date.
+Independent ARCA normativa/prórroga and AGIP review remain manual; no
+calendar or task mutation, automatic application, credentials, scheduler or
+new production configuration. An exit 0 is only successful observation of
+requested direct sources, not legal readiness or complete horizon coverage.

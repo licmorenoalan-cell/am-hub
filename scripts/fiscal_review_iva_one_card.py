@@ -19,8 +19,11 @@ from am_hub_fiscal_iva_prefiling_readiness import SCOPE_NAME
 from am_hub_fiscal_iva_recurrence import MAX_PACKET,specimen
 from am_hub_fiscal_iva_typed_technical import FORMAT as TECHNICAL,_refs
 from am_hub_fiscal_drive_purchases import MAX_MANIFEST
+from am_hub_fiscal_iva_capture_selection import assemble_selected_capture,AssemblyError,MAX_SELECTION
+from am_hub_fiscal_iva_archive_selection import FORMAT as ARCHIVE_SELECTION, assemble_archive_selection
 
 FORMAT="AMHUB-IVA-ONE-CARD-PILOT-1"
+ASSEMBLED_FORMAT="AMHUB-IVA-ONE-CARD-ASSEMBLED-1"
 NAME="one-card-pilot.json"
 ROLES=("profile","ventas_raw","compras_raw","source_ret","source_perc","prior_history","current_balances")
 STATES={
@@ -39,6 +42,7 @@ STATES={
 }
 CHECKPOINTS={
     "packet":"Revisar el índice privado y sus referencias.",
+    "selection":"Revisar los nombres seleccionados del expediente privado, sin reconstruir evidencia.",
     "scope":"Revisar el alcance aprobado de una única tarjeta, plan, política y período cerrado.",
     "capture":"Falta el índice de captura V2 exacto o no coincide su huella.",
     "capture_manifest":"Actualizar la captura del período cerrado a la fecha local de hoy.",
@@ -174,33 +178,141 @@ def _summary(checkpoint,*,review=None,acquired=None,ignored_preparation=False,tr
             out["optional_document_conflict"]=review.get("optional_document_review_conflict") is True
             out["do_not_repeat_notice_without_mailbox_review"]=True
             out["prior_notice_attachment_observed"]=bool((review.get("archived_mail") or {}).get("exact_filing_attachment_observed") is True)
+        if review.get("archived_filing_pair_document_matched") is True:
+            position=archived.get("declared_position")
+            if position in ("positive_payable","zero_final_payable","reported_credit"):
+                out["archived_declared_position"]=position
+            if review.get("archived_sct_context_matched") is True:
+                out["archived_sct_context_matched"]=True
+            elif review.get("archived_sct_context_conflict") is True:
+                out["archived_sct_context_conflict"]=True
+            # Priority matters: ambiguous evidence must be resolved before
+            # any current status/draft check. These fixed labels are not a
+            # declaration of a current liability, available credit or payment.
+            if review.get("optional_document_review_conflict") is True or review.get("archived_sct_context_conflict") is True:
+                follow="Revisar la documentación contradictoria; no repetir DDJJ, VEP ni avisos."
+            elif archived.get("payment_document_matched") is True:
+                follow="Cotejar imputación vigente y buzón por separado; no repetir el pago ni el aviso."
+            elif position=="positive_payable":
+                follow="Cotejar deuda, imputación y VEP vigente; no emitir otro volante."
+            elif position in ("zero_final_payable","reported_credit"):
+                follow="Cotejar saldos vigentes y buzón; el resultado histórico no acredita disponibilidad."
+            else:
+                follow="Revisar estado vigente, pago/imputación y buzón por separado."
+            out["archived_next_review"]=follow
     if triage is not None:out.update(_triage_summary(triage))
     return out
 
 
+def _selected_json(folder,name,*,limit):
+    """Hash a single explicitly selected existing private JSON, never discover."""
+    _need(folder is not None and type(name) is str and name.lower().endswith(".json"))
+    raw=read_private(folder,name,limit=limit)
+    ref=dict(name=name,sha256=_pin(raw))
+    specimen(ref)
+    return raw,ref
+
+
 def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
-                    drive_dir=None, archive_dir=None, today=None):
+                    drive_dir=None, archive_dir=None, today=None, capture_name=None,
+                    recurrence_name=None,drive_manifest_name=None,archive_index_name=None,
+                    capture_selection_name=None):
     """Review only explicitly supplied private evidence; no discovery or writer."""
-    stage="packet";acquired=None;ignored=False
+    stage="packet";acquired=None;ignored=False;assembly=None;archive_assembly=None;selection_pin=None
     try:
         today=datetime.now(TZ).date() if today is None else today
         _need(type(today) is date)
-        packet_raw=read_private(case_dir,NAME,limit=MAX_REQUEST)
+        assembled=capture_selection_name is not None
+        explicit=capture_name is not None or assembled
+        _need(not (assembled and capture_name is not None) and
+              (explicit or all(x is None for x in (recurrence_name,drive_manifest_name,archive_index_name))))
+        if explicit:
+            # Only pin the exact artifacts the operator selected. Existing
+            # inner references and approvals remain unchanged and validated.
+            stage="scope"
+            seed_scope=read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST)
+            stage="capture"
+            if assembled:
+                try:
+                    assembly=assemble_selected_capture(case_dir,source_dir,policy_dir,capture_selection_name,
+                        today=today,history_dir=history_dir,archive_selected=archive_index_name is not None)
+                except AssemblyError as exc:
+                    return _summary(str(exc))
+                seed_cap=assembly.capture_bytes
+                selection_pin=assembly.selection_ref["sha256"]
+                ignored=assembly.preparation_ignored
+            else:
+                seed_cap,cap_ref=_selected_json(case_dir,capture_name,limit=MAX_CAPTURE)
+            preliminary=read_unique_json(seed_cap)
+            _need(preliminary["format"]==FORMAT_TYPED and preliminary["scope_sha256"]==_pin(seed_scope)
+                  and preliminary["prepare_request"] is None)
+            observed=preliminary["unfiled"]["status"]
+            if observed=="unfiled_observed" and source_dir is None:
+                return _summary("source_dir")
+            acquired=review_acquired_intake(case_dir,source_dir or case_dir,policy_dir,seed_cap,today=today,
+                history_dir=history_dir,_reserved_selection_pin=selection_pin)
+            if assembly is not None:
+                stage="input_recheck"
+                assembly.recheck()
+            status=acquired.get("reported_status")
+            if acquired.get("disposition")!="acquired_documentary_review_only" and status not in ("already_filed","uncertain"):
+                return _summary(acquired.get("stage"),acquired=acquired)
+            # Never read preparation/archived sources before the exact
+            # current closed-period observation and scope gate.
+            if status=="uncertain":return _summary("uncertain",review={"filing_observation":"uncertain"})
+            rec_ref=drive_ref=archive_ref=None
+            if status=="already_filed":
+                ignored=ignored or recurrence_name is not None or drive_manifest_name is not None
+                if archive_index_name is not None:
+                    stage="archive"
+                    _need(archive_dir is not None)
+                    _,archive_ref=_selected_json(case_dir,archive_index_name,limit=MAX_REQUEST)
+            else:
+                _need(observed=="unfiled_observed" and acquired.get("disposition")=="acquired_documentary_review_only")
+                if archive_index_name is not None:return _summary("contradictory_archive",acquired=acquired)
+                if recurrence_name is None:return _summary("technical_missing",acquired=acquired)
+                stage="recurrence"
+                _,rec_ref=_selected_json(source_dir,recurrence_name,limit=MAX_PACKET)
+                if drive_manifest_name is not None:
+                    stage="drive"
+                    _,drive_ref=_selected_json(drive_dir,drive_manifest_name,limit=MAX_MANIFEST)
+            # The index is ephemeral. No pathname is inferred, no existing
+            # index is overwritten or silently amended; nothing is printed.
+            if assembled:
+                # The real selection filename remains distinct from the
+                # derived in-memory capture. Never fabricate a disk ref.
+                packet_raw=_bytes(dict(format=ASSEMBLED_FORMAT,scope_sha256=_pin(seed_scope),
+                    capture_selection=assembly.selection_ref,capture_sha256=_pin(seed_cap),
+                    recurrence=rec_ref,drive=drive_ref,archive=archive_ref))
+            else:
+                packet_raw=_bytes(dict(format=FORMAT,scope_sha256=_pin(seed_scope),capture=cap_ref,
+                    recurrence=rec_ref,drive=drive_ref,archive=archive_ref))
+        else:
+            packet_raw=read_private(case_dir,NAME,limit=MAX_REQUEST)
+        stage="packet"
         packet=read_unique_json(packet_raw)
-        _need(type(packet) is dict and set(packet)=={"format","scope_sha256","capture","recurrence","drive","archive"}
-              and packet["format"]==FORMAT)
+        common={"format","scope_sha256","recurrence","drive","archive"}
+        _need(type(packet) is dict and set(packet)==common|({"capture_selection","capture_sha256"} if assembled else {"capture"})
+              and packet["format"]==(ASSEMBLED_FORMAT if assembled else FORMAT))
         # Check even ignored references for malformed/duplicate role
         # declarations, but never read them on the already-filed branch.
-        refs=[packet[k] for k in ("capture","recurrence","drive","archive") if packet[k] is not None]
+        capture_role="capture_selection" if assembled else "capture"
+        refs=[packet[k] for k in (capture_role,"recurrence","drive","archive") if packet[k] is not None]
         for spec in refs:specimen(spec)
         stage="scope"
         scope_raw=read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST)
         _need(packet["scope_sha256"]==_pin(scope_raw))
-        top_pins={_pin(packet_raw),_pin(scope_raw),*(x["sha256"] for x in refs)}
-        _need(len(top_pins)==2+len(refs) and len({x["name"].casefold() for x in refs})==len(refs))
-        reader=_Pins((_pin(packet_raw),_pin(scope_raw)))
+        extra_pins=(_pin(seed_cap),assembly.observation_evidence_pin) if assembled else ()
+        top_pins={_pin(packet_raw),_pin(scope_raw),*extra_pins,*(x["sha256"] for x in refs)}
+        _need(len(top_pins)==2+len(refs)+len(extra_pins) and len({x["name"].casefold() for x in refs})==len(refs))
+        reader=_Pins((_pin(packet_raw),_pin(scope_raw),*extra_pins))
         stage="capture"
-        cap_raw=reader.read(case_dir,packet["capture"],limit=MAX_CAPTURE,extension=".json")
+        if assembled:
+            _need(packet["capture_sha256"]==_pin(seed_cap))
+            reader.read(case_dir,packet["capture_selection"],limit=MAX_SELECTION,extension=".json")
+            cap_raw=seed_cap
+        else:
+            cap_raw=reader.read(case_dir,packet["capture"],limit=MAX_CAPTURE,extension=".json")
         cap=read_unique_json(cap_raw)
         _need(cap["format"]==FORMAT_TYPED and cap["scope_sha256"]==_pin(scope_raw) and cap["prepare_request"] is None
               and not top_pins.intersection(_refs(cap)))
@@ -210,7 +322,13 @@ def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
             stage="source_dir"
             # No invented source folder or claim of successful observation.
             return _summary(stage)
-        acquired=review_acquired_intake(case_dir,source_dir or case_dir,policy_dir,cap_raw,today=today,history_dir=history_dir)
+        if explicit:
+            # The current gate was reviewed on these same exact bytes.
+            # Re-read against pinned bytes; lifecycle/final validators
+            # still revalidate the underlying documents.
+            _need(scope_raw==seed_scope and cap_raw==seed_cap)
+        else:
+            acquired=review_acquired_intake(case_dir,source_dir or case_dir,policy_dir,cap_raw,today=today,history_dir=history_dir)
         status=acquired.get("reported_status")
         if acquired.get("disposition")!="acquired_documentary_review_only" and status not in ("already_filed","uncertain"):
             return _summary(acquired.get("stage"),acquired=acquired)
@@ -221,12 +339,16 @@ def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
         tech=rec=drive=None;arch=None
         if status=="uncertain":return _summary("uncertain",review={"filing_observation":"uncertain"})
         if status=="already_filed":
-            ignored=packet["recurrence"] is not None or packet["drive"] is not None
+            ignored=ignored or packet["recurrence"] is not None or packet["drive"] is not None
             if packet["archive"] is not None:
                 stage="archive"
                 _need(archive_dir is not None)
                 ar=reader.read(case_dir,packet["archive"],limit=MAX_REQUEST,extension=".json")
                 arch=read_unique_json(ar)
+                if type(arch) is dict and arch.get("format")==ARCHIVE_SELECTION:
+                    archive_assembly=assemble_archive_selection(archive_dir,ar,scope_sha256=_pin(scope_raw),
+                        today=today,reported_status=status,reserved_pins=top_pins|set(_refs(cap))|{plan["policy_sha256"]})
+                    arch=archive_assembly.index
                 _need(not top_pins.intersection(_refs(arch)) and arch["scope_sha256"]==_pin(scope_raw))
         else:
             if packet["archive"] is not None:return _summary("contradictory_archive",acquired=acquired)
@@ -248,7 +370,7 @@ def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
         reviewed=review_documentary_lifecycle(case_dir,source_dir or case_dir,policy_dir,lifecycle,cap_raw,
             today=today,technical_request_bytes=tech,recurrence_bytes=rec,history_dir=history_dir,
             drive_manifest_bytes=drive,drive_source_dir=drive_dir if drive is not None else None,
-            archive_dir=archive_dir if arch is not None else None)
+            archive_dir=archive_dir if arch is not None else None,_reserved_selection_pin=selection_pin)
         triage=None
         if (cap["unfiled"]["status"]=="unfiled_observed" and acquired.get("disposition")=="acquired_documentary_review_only"
                 and reviewed.get("filing_observation")=="unfiled_observed"
@@ -271,14 +393,18 @@ def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
                 triage=review_current_triage(case_dir,source_dir,policy_dir,history_dir,triage_request,
                     tech,cap_raw,rec,today=today,drive_manifest_bytes=drive,
                     drive_source_dir=drive_dir if drive is not None else None,
-                    _reserved_outer_pins=(_pin(packet_raw),_pin(lifecycle)))
+                    _reserved_outer_pins=(_pin(packet_raw),_pin(lifecycle))+(() if selection_pin is None else (selection_pin,)))
                 if triage.get("stage") in ("technical_candidate","final_recheck"):
                     stage="input_recheck"
                     _need(False)
         stage="input_recheck"
         reader.recheck()
-        _need(read_private(case_dir,NAME,limit=MAX_REQUEST)==packet_raw and read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST)==scope_raw
-              and review_acquired_intake(case_dir,source_dir or case_dir,policy_dir,cap_raw,today=today,history_dir=history_dir)==acquired)
+        _need((explicit or read_private(case_dir,NAME,limit=MAX_REQUEST)==packet_raw)
+              and read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST)==scope_raw
+              and review_acquired_intake(case_dir,source_dir or case_dir,policy_dir,cap_raw,today=today,
+                  history_dir=history_dir,_reserved_selection_pin=selection_pin)==acquired)
+        if assembly is not None:assembly.recheck()
+        if archive_assembly is not None:archive_assembly.recheck()
         checkpoint=reviewed["stage"]
         if checkpoint=="technical_preparation":
             checkpoint="technical_complete" if reviewed.get("technical_disposition")=="complete_technical_candidates_only" else reviewed.get("technical_stage")
@@ -308,7 +434,15 @@ def main(argv=None):
     parser.add_argument("--history-dir",type=Path)
     parser.add_argument("--drive-capture-dir",type=Path)
     parser.add_argument("--archive-dir",type=Path)
+    capture_group=parser.add_mutually_exclusive_group()
+    capture_group.add_argument("--capture-name",help="Use exact existing V2 capture basename; build one-card index only in memory")
+    capture_group.add_argument("--capture-selection-name",help="Use exact private reviewed-file selection; assemble V2 and outer index in memory")
+    parser.add_argument("--recurrence-name",help="Exact approved recurrence JSON basename in --source-dir")
+    parser.add_argument("--drive-manifest-name",help="Exact approved Drive capture manifest basename in --drive-capture-dir")
+    parser.add_argument("--archive-index-name",help="Exact approved archive index or reviewed archive selection basename in --private-case-dir")
     a=parser.parse_args(argv)
+    if a.capture_name is None and a.capture_selection_name is None and any(x is not None for x in (a.recurrence_name,a.drive_manifest_name,a.archive_index_name)):
+        parser.error("explicit_capture_required")
     sink=_Discard()
     previous_logging_level=logging.root.manager.disable
     try:
@@ -317,7 +451,10 @@ def main(argv=None):
         logging.disable(logging.CRITICAL)
         with redirect_stdout(sink),redirect_stderr(sink):
             output=review_one_card(a.private_case_dir,policy_dir=a.drive_policy_dir,source_dir=a.source_dir,
-                history_dir=a.history_dir,drive_dir=a.drive_capture_dir,archive_dir=a.archive_dir)
+                history_dir=a.history_dir,drive_dir=a.drive_capture_dir,archive_dir=a.archive_dir,
+                capture_name=a.capture_name,recurrence_name=a.recurrence_name,
+                drive_manifest_name=a.drive_manifest_name,archive_index_name=a.archive_index_name,
+                capture_selection_name=a.capture_selection_name)
     finally:
         logging.disable(previous_logging_level)
     print(json.dumps(output,ensure_ascii=False,sort_keys=True))

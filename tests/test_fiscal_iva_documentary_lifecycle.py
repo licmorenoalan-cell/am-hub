@@ -163,3 +163,53 @@ def test_mail_archive_mutation_during_readback_is_held(tmp_path,monkeypatch):
     monkeypatch.setattr(module,"_mail_attachment_evidence",changed)
     r=run(f,a,technical=False);safe(r)
     assert r["stage"]=="final_recheck" and r["duplicate_filing_reconciliation_required"] and not r.get("archived_mail")
+
+
+def archive_credit_sct(f, *, change=None):
+    """Synthetic supported archived credit pair at this fixture's closed period."""
+    from am_hub_fiscal_iva_sct_movement import _pdf
+    from test_fiscal_iva_sct_movement import strict_pair,movement_text
+    from test_fiscal_iva_historical_replay import pdf as movement_pdf
+    a=archive(f,paid=False,vep=False)
+    d,o=a
+    detail,ack=strict_pair()
+    detail=_pdf(detail,8).replace("15/01/2027","01/01/2027")
+    ack=_pdf(ack,1).replace("2027-01-15","2027-01-01")
+    movement=movement_text().replace("15/01/2027","01/01/2027")
+    if change:movement=movement.replace(*change)
+    o["files"]={k:save(d,k+".pdf",movement_pdf(v)) for k,v in
+                dict(ddjj=detail,acuse=ack,sct_movement=movement).items()}
+    o["reference"]="9999999990"
+    return a
+
+
+def test_archived_sct_context_only_with_credit_pair(tmp_path,monkeypatch):
+    f=fixture(tmp_path,monkeypatch);f[3]["unfiled"]["status"]="already_filed"
+    a=archive_credit_sct(f)
+    r=run(f,a,technical=False);safe(r)
+    assert r["stage"]=="archived_documentary_only",r
+    assert r["archive_review"]["declared_position"]=="reported_credit",r
+    assert r["archived_sct_context_matched"] and not r["archived_sct_context_conflict"]
+    assert not r["current_sct_verified"] and not r["fiscal_imputation_verified"]
+    assert not any(x in str(r) for x in ("66895.50","63.25","9999999990"))
+
+
+@pytest.mark.parametrize("change",[
+    ("10:00","10:01"),("Razón Social: DEMO","Razón Social: OTRO"),
+    ("total compensaciones $ 2,00","total compensaciones $ 2,01")])
+def test_archived_sct_conflict_keeps_independent_filing_match(tmp_path,monkeypatch,change):
+    f=fixture(tmp_path,monkeypatch);f[3]["unfiled"]["status"]="already_filed"
+    r=run(f,archive_credit_sct(f,change=change),technical=False);safe(r)
+    assert r["archived_filing_pair_document_matched"],r
+    assert r["archived_sct_context_conflict"] and not r["archived_sct_context_matched"]
+
+
+def test_archived_sct_role_cannot_reuse_pair_or_be_opened_when_uncertain(tmp_path,monkeypatch):
+    f=fixture(tmp_path,monkeypatch);f[3]["unfiled"]["status"]="already_filed"
+    a=archive_credit_sct(f)
+    a[1]["files"]["sct_movement"]=a[1]["files"]["ddjj"]
+    r=run(f,a,technical=False);safe(r)
+    assert not r.get("archived_sct_context_matched") and r["duplicate_filing_reconciliation_required"]
+    f[3]["unfiled"]["status"]="uncertain"
+    a[0].rename(tmp_path/"removed")
+    r=run(f,a,technical=False);safe(r);assert r["filing_observation"]=="uncertain"

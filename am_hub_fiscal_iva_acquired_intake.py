@@ -21,6 +21,7 @@ from am_hub_fiscal_iva_prepare import prepare_iva
 from am_hub_fiscal_iva_prior_history import review_prior_history,prior_periods,ROLES as PRIOR_ROLES
 from am_hub_fiscal_iva_recurrence import PacketFiles,read_profile,MAX_PACKET,specimen
 from am_hub_fiscal_drive_purchases import POLICY_NAME,MAX_MANIFEST
+from am_hub_fiscal_iva_presentation_observation import decode_observation,MAX_QUERY
 
 FORMAT="AMHUB-IVA-ACQUIRED-INTAKE-1"
 FORMAT_TYPED="AMHUB-IVA-ACQUIRED-INTAKE-2"
@@ -90,7 +91,8 @@ def _capture(folder,pins,item,*,extension,limit=10_000_000):
 
 
 def review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,*,today=None,history_dir=None,
-                           drive_manifest_bytes=None,drive_source_dir=None,include_private_audit=False):
+                           drive_manifest_bytes=None,drive_source_dir=None,include_private_audit=False,
+                           _reserved_selection_pin=None):
     """Review exact current captures and optionally stage private artifact in memory.
 
     No nonempty source is invented for an observed no-row query; no partial
@@ -125,14 +127,33 @@ def review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,*,today=
         policy_raw=read_private(policy_dir,POLICY_NAME,limit=MAX_MANIFEST)
         _need(_digest(policy_raw)==request["policy_sha256"])
         expected_scope=dict(client=data["client"],profile=data["profile"],owner=scope.owner,period=scope.period)
-        pins=_Pins((_digest(capture_bytes),plan_spec["sha256"],doc["scope_sha256"],request["policy_sha256"]))
-        _need(len(pins.pins)==4)
+        reserved=(_digest(capture_bytes),plan_spec["sha256"],doc["scope_sha256"],request["policy_sha256"])
+        if _reserved_selection_pin is not None:
+            # The containing names-only selection is a distinct private
+            # role, never an evidence file (even in a nested profile/history).
+            specimen(dict(name="selection",sha256=_reserved_selection_pin))
+            reserved+=(_reserved_selection_pin,)
+        pins=_Pins(reserved)
+        _need(len(pins.pins)==len(reserved))
         stage="unfiled_gate"
         uf=doc["unfiled"]
         _need(type(uf) is dict and set(uf)=={"status","review"}
               and uf["status"] in ("unfiled_observed","already_filed","uncertain"))
-        pins.read(case_dir,uf["review"])
+        observed=pins.read(case_dir,uf["review"])
+        # The optional structured observation is checked on EVERY intake
+        # re-entry, not only during name selection. Legacy observations
+        # retain their previous documentary-only semantics.
+        strict=None
+        if doc["format"]==FORMAT_TYPED and uf["review"]["name"].lower().endswith(".json"):
+            strict=decode_observation(observed,owner=scope.owner,period=scope.period,
+                scope_sha256=doc["scope_sha256"],today=today,status=uf["status"],required=False)
+            if strict is not None:pins.read(case_dir,strict["query_evidence"],limit=MAX_QUERY)
         if uf["status"]!="unfiled_observed":
+            if strict is not None:
+                _need(_digest(read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST))==doc["scope_sha256"]
+                      and _digest(read_private(policy_dir,POLICY_NAME,limit=MAX_MANIFEST))==request["policy_sha256"]
+                      and _digest(read_private(case_dir,plan_spec["name"],limit=MAX_REQUEST))==plan_spec["sha256"])
+                pins.recheck()
             return _held(stage,reported_status=uf["status"],handoff="historical_review_only_if_separately_authorized")
         # No subsequent acquisition or input is read before the exact first gate.
         stage="current_sources"

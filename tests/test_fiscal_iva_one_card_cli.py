@@ -242,3 +242,136 @@ def test_unknown_triage_result_never_echoes_private_data():
         disposition="HOLD",calculation="HOLD",external_actions=0,eligibility_verified=True,
         deduction_triage={"source_ret":{"amount":"PRIVATE"}}))
     assert not r["current_triage_documentary_only"] and "PRIVATE" not in str(r)
+
+
+def explicit_files(f,*,arc=None,recurrence=True):
+    """Choose filenames without constructing a top-level manifest."""
+    case,src,_,cap,rec=f
+    save(case,"capture-selected.json",encode(cap))
+    if recurrence:save(src,"recurrence-selected.json",encode(rec))
+    if arc:save(case,"archive-selected.json",encode(arc[1]))
+    return dict(capture_name="capture-selected.json",
+                recurrence_name="recurrence-selected.json" if recurrence else None,
+                archive_index_name="archive-selected.json" if arc else None)
+
+
+def explicit_run(f,*,arc=None,source=True,history=None,today=TODAY,**selected):
+    return cli.review_one_card(f[0],policy_dir=f[2],source_dir=f[1] if source else None,
+        archive_dir=arc[0] if arc else None,history_dir=history,today=today,**selected)
+
+
+def test_explicit_cli_same_complete_triage_without_index(tmp_path,monkeypatch,capsys):
+    f,h,_=triage_fixture(tmp_path,monkeypatch)
+    chosen=explicit_files(f)
+    before={str(p):pin(p.read_bytes()) for p in tmp_path.rglob("*") if p.is_file()}
+    original=cli.review_one_card
+    monkeypatch.setattr(cli,"review_one_card",lambda *a,**kw:original(*a,**kw,today=TODAY))
+    assert cli.main(["--private-case-dir",str(f[0]),"--source-dir",str(f[1]),"--drive-policy-dir",str(f[2]),
+        "--history-dir",str(h),"--capture-name",chosen["capture_name"],"--recurrence-name",chosen["recurrence_name"]])==2
+    captured=capsys.readouterr();r=json.loads(captured.out);safe(r)
+    assert r["current_triage_checkpoint"]=="documentary_triage" and r["technical_candidates_documentary_only"],r
+    assert "capture-selected" not in captured.out and "recurrence-selected" not in captured.out
+    assert not (f[0]/cli.NAME).exists()
+    assert before=={str(p):pin(p.read_bytes()) for p in tmp_path.rglob("*") if p.is_file()}
+    monkeypatch.setattr(cli,"review_one_card",original)
+    packet(f);assert r==run(f,history=h)
+
+
+def test_explicit_does_not_overwrite_or_fallback_to_existing_index(tmp_path,monkeypatch):
+    f=fixture(tmp_path,monkeypatch);selected=explicit_files(f)
+    old=save(f[0],cli.NAME,b'{"format":"invalid old index"}')
+    r=explicit_run(f,**selected);safe(r);assert r["checkpoint"]=="technical_complete"
+    assert pin((f[0]/cli.NAME).read_bytes())==old["sha256"]
+    selected["capture_name"]="nonexistent.json"
+    r=explicit_run(f,**selected);safe(r);assert r["checkpoint"]=="capture"
+    assert pin((f[0]/cli.NAME).read_bytes())==old["sha256"]
+
+
+def test_explicit_already_filed_never_opens_preparation(tmp_path,monkeypatch):
+    f=fixture(tmp_path,monkeypatch);arc=archive(f,mail="sent")
+    f[3]["unfiled"]["status"]="already_filed"
+    selected=explicit_files(f,arc=arc,recurrence=False)
+    selected.update(recurrence_name="not-there.json",drive_manifest_name="not-there-drive.json")
+    for p in f[1].iterdir():
+        if p.is_file():p.unlink()
+    f[1].rmdir()
+    r=explicit_run(f,arc=arc,source=False,**selected);safe(r)
+    assert r["checkpoint"]=="archived_documentary_only" and r["do_not_repeat_filing"]
+    assert r["preparation_refs_ignored_for_already_filed"]
+    assert r["archived_original_pair_matched"] and r["prior_notice_attachment_observed"]
+    assert "current_triage_checkpoint" not in r and not (f[0]/cli.NAME).exists()
+
+
+@pytest.mark.parametrize("kind",["uncertain","stale","open_period","wrong_scope","contradictory_archive"])
+def test_explicit_branch_gate_before_any_optional_file_read(tmp_path,monkeypatch,kind):
+    f=fixture(tmp_path,monkeypatch)
+    if kind=="uncertain":f[3]["unfiled"]["status"]="uncertain"
+    elif kind=="wrong_scope":f[3]["scope_sha256"]="f"*64
+    selected=explicit_files(f,recurrence=False)
+    selected.update(recurrence_name="missing-rec.json",drive_manifest_name="missing-drive.json")
+    if kind=="contradictory_archive":selected["archive_index_name"]="missing-archive.json"
+    before=cli._selected_json
+    def only_capture(folder,name,**kw):
+        assert name=="capture-selected.json"
+        return before(folder,name,**kw)
+    monkeypatch.setattr(cli,"_selected_json",only_capture)
+    r=explicit_run(f,today=date(2027,1,5) if kind=="stale" else date(2026,12,28) if kind=="open_period" else TODAY,**selected)
+    safe(r)
+    expected={"uncertain":"uncertain","stale":"capture_manifest","open_period":"capture_manifest",
+              "wrong_scope":"capture","contradictory_archive":"contradictory_archive"}
+    assert r["checkpoint"]==expected[kind],r
+    assert not (f[0]/cli.NAME).exists()
+
+
+def test_explicit_recurrence_pin_changed_between_selection_and_existing_reader(tmp_path,monkeypatch):
+    f=fixture(tmp_path,monkeypatch);selected=explicit_files(f)
+    original=cli._selected_json
+    def changed(folder,name,**kw):
+        result=original(folder,name,**kw)
+        if name==selected["recurrence_name"]:(Path(folder)/name).write_bytes(b"SYNTHETIC changed")
+        return result
+    monkeypatch.setattr(cli,"_selected_json",changed)
+    r=explicit_run(f,**selected);safe(r)
+    assert r["checkpoint"]=="recurrence" and not r.get("technical_candidates_documentary_only")
+    assert not (f[0]/cli.NAME).exists()
+
+
+@pytest.mark.parametrize("kind",["traversal","world_readable","reused_review_bytes","missing_capture","optional_without_capture"])
+def test_explicit_selection_refuses_invalid_private_references(tmp_path,monkeypatch,kind):
+    f=fixture(tmp_path,monkeypatch);selected=explicit_files(f)
+    if kind=="traversal":selected["capture_name"]="../escape.json"
+    elif kind=="world_readable":(f[0]/selected["capture_name"]).chmod(0o644)
+    elif kind=="reused_review_bytes":
+        raw=(f[0]/f[3]["unfiled"]["review"]["name"]).read_bytes()
+        save(f[1],selected["recurrence_name"],raw)
+    elif kind=="missing_capture":selected["capture_name"]="missing.json"
+    else:selected["capture_name"]=None
+    r=explicit_run(f,**selected);safe(r)
+    assert r["checkpoint"]!="technical_complete" and not r.get("technical_candidates_documentary_only")
+    assert not (f[0]/cli.NAME).exists()
+
+
+def test_explicit_missing_required_recurrence_no_hashes_in_output(tmp_path,monkeypatch):
+    f=fixture(tmp_path,monkeypatch);selected=explicit_files(f,recurrence=False)
+    r=explicit_run(f,**selected);safe(r)
+    assert r["checkpoint"]=="technical_missing" and not (f[0]/cli.NAME).exists()
+
+
+def test_archived_sct_context_and_position_are_redacted(tmp_path,monkeypatch):
+    from test_fiscal_iva_documentary_lifecycle import archive_credit_sct
+    f=fixture(tmp_path,monkeypatch);f[3]["unfiled"]["status"]="already_filed"
+    a=archive_credit_sct(f);packet(f,arc=a,recurrence=False)
+    r=run(f,arc=a,source=False);safe(r)
+    assert r["archived_original_pair_matched"] and r["archived_sct_context_matched"]
+    assert r["archived_declared_position"]=="reported_credit"
+    assert "saldos vigentes" in r["archived_next_review"]
+    assert not any(x in json.dumps(r) for x in ("9999999990","66895.50","63.25"))
+
+
+@pytest.mark.parametrize("paid,zero,expected",[(True,False,"imputación vigente"),(False,False,"deuda"),(False,True,"saldos vigentes")])
+def test_archive_next_review_distinguishes_position_receipt_and_zero(tmp_path,monkeypatch,paid,zero,expected):
+    f=fixture(tmp_path,monkeypatch);f[3]["unfiled"]["status"]="already_filed"
+    a=archive(f,paid=paid,zero=zero,vep=not zero)
+    packet(f,arc=a,recurrence=False);r=run(f,arc=a,source=False);safe(r)
+    assert expected in r["archived_next_review"],r
+    assert r["archived_declared_position"]==("zero_final_payable" if zero else "positive_payable")
