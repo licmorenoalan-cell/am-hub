@@ -93,7 +93,8 @@ def _counts(rows, historical, kind):
 
 def review_current_triage(case_dir, source_dir, policy_dir, history_dir, request_bytes,
                           technical_request_bytes, capture_bytes, recurrence_bytes, *,
-                          today=None, drive_manifest_bytes=None, drive_source_dir=None):
+                          today=None, drive_manifest_bytes=None, drive_source_dir=None,
+                          _reserved_outer_pins=()):
     """Read one closed current packet and distinct evidence, no persistence.
 
     The capture's current deduction review files carry the strictly scoped
@@ -115,8 +116,15 @@ def review_current_triage(case_dir, source_dir, policy_dir, history_dir, request
         if drive_manifest_bytes is not None:
             _need(type(drive_manifest_bytes) is bytes)
             packet_pins.add(_hash(drive_manifest_bytes))
-        _need(len(packet_pins) == (4 if drive_manifest_bytes is None else 5)
-              and not packet_pins.intersection({capture["scope_sha256"], *_refs(capture), *_refs(read_unique_json(recurrence_bytes))}))
+        _need(len(packet_pins) == (4 if drive_manifest_bytes is None else 5))
+        # A containing read-only workflow may additionally reserve its own
+        # manifests. This can only reject role reuse; never grants authority.
+        _need(type(_reserved_outer_pins) is tuple and len(_reserved_outer_pins)<=2
+              and all(digest(p) for p in _reserved_outer_pins)
+              and len(set(_reserved_outer_pins))==len(_reserved_outer_pins)
+              and not packet_pins.intersection(_reserved_outer_pins))
+        packet_pins.update(_reserved_outer_pins)
+        _need(not packet_pins.intersection({capture["scope_sha256"], *_refs(capture), *_refs(read_unique_json(recurrence_bytes))}))
         stage = "technical_candidate"
         args = dict(today=today, history_dir=history_dir, drive_manifest_bytes=drive_manifest_bytes,
                     drive_source_dir=drive_source_dir)

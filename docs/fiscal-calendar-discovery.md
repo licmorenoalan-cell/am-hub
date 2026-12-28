@@ -40,3 +40,21 @@ Manual regimes and candidate revisions remain unverified in either case.
 This one-shot CLI does not write any file, client card/calendar, database or
 production flag, does not install a scheduler, and has no auth/credentials.
 A repeated run is a new public observation; differing bytes are not legal proof.
+
+The same one-shot discovery now returns `monthly_readiness`: a matrix from
+the prior fiscal month through the requested horizon, grouped by ordinary
+route and exact CUIT ending. The previous month is intentional (many
+December obligations are due in January, but January Monotributo is not
+December). Each digit retains its catalog date separately from the actual
+parsed public observation and is matched/new/conflict/unobserved. A retained
+catalog date is **not** proof of fresh publication or absence of a prórroga.
+CM03 and ordinary ARBA use only the exact observed fiscal year and original
+validated annual layout, URL, resolution (where present), and evidence hash.
+A 2026 calendar cannot fill a 2027 fiscal period. CM05/special obligations
+remain separate. An unavailable or invalid source remains unverified; no
+missing date is zero and no missing observation deletes an existing date.
+ARCA and AGIP explicitly remain manual exact-regime and revision review:
+the January dates already catalogued do not establish later official dates
+or a machine-readable format. The matrix never applies dates or installs
+a schedule; independent official publication and revision review remains
+required for every route.

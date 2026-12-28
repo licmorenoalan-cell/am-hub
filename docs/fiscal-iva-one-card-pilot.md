@@ -1,8 +1,8 @@
 # Una tarjeta IVA: revisión local de preparación y archivo
 
 Este comando reúne los lectores existentes de captura V2, recurrencia
-tipificada y ciclo documental en una sola ejecución local. Evita rellenar
-manualmente otros dos índices que repiten huellas. No genera una
+tipificada, ciclo documental y triaje vigente de deducciones/arrastre en una sola ejecución local. Evita rellenar
+manualmente otros tres índices que repiten huellas. No genera una
 liquidación, no inicia sesión en ARCA ni consulta Drive, Zoho, correo u
 otro servicio. Tampoco descarga, sube, guarda resultados o modifica AM Hub.
 
@@ -98,8 +98,23 @@ rutas, huellas, valores de facturas ni importes candidatos. El código de
 salida 2 significa **HOLD**, incluso con el checkpoint documental completo;
 no interpretar como permiso para presentar o repetir una ejecución externa.
 
-El programa compone en memoria los índices técnico y de ciclo documental,
-relee los archivos privados y reaplica los validadores. Un original
+El programa compone en memoria los índices técnico, de ciclo documental y
+de triaje vigente a partir de los mismos bytes fijados por el índice único.
+No se requiere un tercer índice manual ni otra copia de la evidencia.
+Solo para período no presentado y candidato técnico completo agrega
+`current_triage_checkpoint` y el próximo paso en español, sin cambiar el
+checkpoint técnico existente. Si falta historial de cinco períodos,
+consulta exacta de retenciones/percepciones o respaldo de saldos/usos, no
+repite validaciones costosas ni convierte ausencia en cero. Cuando esos
+roles están presentes el lector [triaje vigente](fiscal-iva-current-triage.md)
+reaplica sus controles, incluyendo nueva revisión técnica y relectura final
+de huellas (no confía en resultados cacheados). Concilia únicamente
+excepciones documentales y devuelve recuentos de posibles colisiones,
+restituciones y cobertura de consultas, nunca importes de deducciones,
+saldo declarado anterior, datos de comprobantes ni saldo disponible.
+El expediente externo se coteja de nuevo al terminar; si cambió, HOLD
+sin devolver un resultado positivo de triaje. La ruta ya presentada o
+incierta no abre los archivos de preparación ni invoca el triaje. Un original
 documental positivo, saldo informado o VEP no reemplaza la verificación
 vigente de la cuenta corriente ni prueba aplicación de deducciones,
 pago o entrega de correo. Una ausencia de EML no prueba ausencia del aviso.

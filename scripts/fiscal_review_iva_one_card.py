@@ -13,6 +13,7 @@ from am_hub_fiscal_intake import read_unique_json
 from am_hub_fiscal_iva_acquired_intake import MAX_CAPTURE,FORMAT_TYPED,_Pins,review_acquired_intake
 from am_hub_fiscal_iva_acquisition_plan import MAX_REQUEST
 from am_hub_fiscal_iva_documentary_lifecycle import FORMAT as LIFECYCLE,review_documentary_lifecycle
+from am_hub_fiscal_iva_current_triage import FORMAT as TRIAGE,review_current_triage
 from am_hub_fiscal_iva_historical_replay import read_private
 from am_hub_fiscal_iva_prefiling_readiness import SCOPE_NAME
 from am_hub_fiscal_iva_recurrence import MAX_PACKET,specimen
@@ -74,6 +75,7 @@ CHECKPOINTS={
     "lifecycle_manifest":"Revisar referencias y alcance del ciclo documental.",
     "current_observation":"Revisar la observación actual de presentación.",
     "input_recheck":"Una referencia privada cambió durante la ejecución; repetir la revisión sin operar.",
+    "current_triage":"No se pudo revisar la evidencia de deducciones y saldos; detener sin operar.",
 }
 EXCEPTIONS={
     "invoice_identity_already_in_prior_period","source_identity_exception","source_arithmetic_exception",
@@ -83,13 +85,58 @@ EXCEPTIONS={
 }
 
 
+TRIAGE_STEPS={
+    "accepted_prior_history":"Completar el historial de cinco períodos anteriores y sus aplicaciones.",
+    "current_deduction_queries":"Revisar las consultas exactas de retenciones y percepciones; vacío no equivale a cero.",
+    "current_sct_queries":"Completar consultas vigentes de saldos por origen y usos.",
+    "documentary_triage":"Revisar candidatos repetidos, restituciones y disponibilidad real de saldos; no calcular ni presentar.",
+    "request":"Revisar referencias del mismo expediente, sin crear otro índice.",
+}
+TRIAGE_COUNTS=("rows","positive_rows","reversal_rows","candidate_prior_certificate_rows",
+    "candidate_prior_document_rows","candidate_prior_full_payload_rows","candidate_prior_undated_payload_rows",
+    "repeated_current_full_payload_rows","repeated_current_document_rows","no_prior_key_hit_rows")
+TRIAGE_COVERAGE={"complete_reviewed","partial","no_rows_observed"}
+
+
+def _triage_summary(report):
+    """Fixed vocabulary/count-only projection, not the private triage report."""
+    stage=report.get("stage")
+    if stage not in TRIAGE_STEPS:stage="request"
+    out=dict(current_triage_checkpoint=stage,current_triage_next_step=TRIAGE_STEPS[stage],
+             current_triage_documentary_only=False)
+    if stage!="documentary_triage" or report.get("disposition_detail")!="review_current_exceptions_only":
+        return out
+    # Reject malformed or future report shapes rather than echo private values.
+    if (report.get("disposition")!="HOLD" or report.get("calculation")!="HOLD"
+            or report.get("external_actions")!=0
+            or any(report.get(k) is not False for k in ("eligibility_verified","authority_verified",
+                "prior_actual_use_verified","independent_availability_verified","writer_enabled",
+                "presentacion_allowed","import_allowed","vep_allowed","draft_allowed","payment_allowed"))
+            or any(report.get(k) is not None for k in ("allowable_deductions","available_technical","available_free"))):
+        return dict(current_triage_checkpoint="request",current_triage_next_step=TRIAGE_STEPS["request"],current_triage_documentary_only=False)
+    counts=report.get("deduction_triage");cover=report.get("sct_query_coverage")
+    if type(counts) is not dict or set(counts)!={"source_ret","source_perc"} or type(cover) is not dict or set(cover)!={"balance_query","uses_query"}:
+        return dict(current_triage_checkpoint="request",current_triage_next_step=TRIAGE_STEPS["request"],current_triage_documentary_only=False)
+    clean={}
+    for role in ("source_ret","source_perc"):
+        row=counts[role]
+        if type(row) is not dict or any(type(row.get(k)) is not int or not 0<=row[k]<=200000 for k in TRIAGE_COUNTS):
+            return dict(current_triage_checkpoint="request",current_triage_next_step=TRIAGE_STEPS["request"],current_triage_documentary_only=False)
+        clean[role]={k:row[k] for k in TRIAGE_COUNTS}
+    if any(type(v) is not str or v not in TRIAGE_COVERAGE for v in cover.values()) or type(report.get("historical_period_count")) is not int or report["historical_period_count"]!=5:
+        return dict(current_triage_checkpoint="request",current_triage_next_step=TRIAGE_STEPS["request"],current_triage_documentary_only=False)
+    return dict(out,current_triage_documentary_only=True,current_deduction_exception_counts=clean,
+                current_sct_query_coverage={k:cover[k] for k in ("balance_query","uses_query")},
+                current_prior_period_count=5)
+
+
 def _pin(raw):return sha256(raw).hexdigest()
 def _bytes(obj):return json.dumps(obj,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()
 def _need(ok):
     if not ok:raise ValueError("one_card_pilot_unverified")
 
 
-def _summary(checkpoint,*,review=None,acquired=None,ignored_preparation=False):
+def _summary(checkpoint,*,review=None,acquired=None,ignored_preparation=False,triage=None):
     """Construct a fixed vocabulary output; never serialize a raw report."""
     checkpoint=checkpoint if checkpoint in CHECKPOINTS else "packet"
     out=dict(mode="IVA_ONE_CARD_PILOT_READ_ONLY",disposition="HOLD",checkpoint=checkpoint,
@@ -127,6 +174,7 @@ def _summary(checkpoint,*,review=None,acquired=None,ignored_preparation=False):
             out["optional_document_conflict"]=review.get("optional_document_review_conflict") is True
             out["do_not_repeat_notice_without_mailbox_review"]=True
             out["prior_notice_attachment_observed"]=bool((review.get("archived_mail") or {}).get("exact_filing_attachment_observed") is True)
+    if triage is not None:out.update(_triage_summary(triage))
     return out
 
 
@@ -201,6 +249,32 @@ def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
             today=today,technical_request_bytes=tech,recurrence_bytes=rec,history_dir=history_dir,
             drive_manifest_bytes=drive,drive_source_dir=drive_dir if drive is not None else None,
             archive_dir=archive_dir if arch is not None else None)
+        triage=None
+        if (cap["unfiled"]["status"]=="unfiled_observed" and acquired.get("disposition")=="acquired_documentary_review_only"
+                and reviewed.get("filing_observation")=="unfiled_observed"
+                and reviewed.get("technical_disposition")=="complete_technical_candidates_only"):
+            # Avoid re-running expensive exact validators when a known
+            # prerequisite is absent. No absence is treated as a zero.
+            if cap["prior_history"] is None or history_dir is None:
+                triage={"stage":"accepted_prior_history"}
+            elif any(cap["deductions"][r] is None or cap["deductions"][r]["coverage"]!="complete"
+                     for r in ("source_ret","source_perc")):
+                triage={"stage":"current_deduction_queries"}
+            elif cap["current_balances"] is None:
+                triage={"stage":"current_sct_queries"}
+            else:
+                stage="current_triage"
+                triage_request=_bytes(dict(format=TRIAGE,technical_request_sha256=_pin(tech),
+                    capture_sha256=_pin(cap_raw),recurrence_sha256=_pin(rec)))
+                # The existing validator deliberately revalidates the
+                # technical candidate and final pins; no cached output is trusted.
+                triage=review_current_triage(case_dir,source_dir,policy_dir,history_dir,triage_request,
+                    tech,cap_raw,rec,today=today,drive_manifest_bytes=drive,
+                    drive_source_dir=drive_dir if drive is not None else None,
+                    _reserved_outer_pins=(_pin(packet_raw),_pin(lifecycle)))
+                if triage.get("stage") in ("technical_candidate","final_recheck"):
+                    stage="input_recheck"
+                    _need(False)
         stage="input_recheck"
         reader.recheck()
         _need(read_private(case_dir,NAME,limit=MAX_REQUEST)==packet_raw and read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST)==scope_raw
@@ -209,7 +283,7 @@ def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
         if checkpoint=="technical_preparation":
             checkpoint="technical_complete" if reviewed.get("technical_disposition")=="complete_technical_candidates_only" else reviewed.get("technical_stage")
         if checkpoint=="current_observation":checkpoint=reviewed.get("observation_stage",checkpoint)
-        return _summary(checkpoint,review=reviewed,acquired=acquired,ignored_preparation=ignored)
+        return _summary(checkpoint,review=reviewed,acquired=acquired,ignored_preparation=ignored,triage=triage)
     except Exception:
         # No exception string, pathname, hashes or caller-controllable text.
         return _summary(stage,acquired=acquired if stage!="input_recheck" else None,ignored_preparation=ignored)
