@@ -43,7 +43,132 @@ si existen, con autorización separada. Ver
 certifica el estado efectivo de la presentación, pago, imputación o buzón.
 Si el estado es incierto, detener todo trámite adicional.
 
-## Índice privado mínimo
+## Opción directa: sin índice manual
+
+Una vez obtenidos **y revisados** por el operador los archivos existentes
+del expediente exacto, se puede prescindir de `one-card-pilot.json` usando
+nombres **explícitos** de los JSON privados ya seleccionados:
+
+```sh
+python -m scripts.fiscal_review_iva_one_card \
+  --private-case-dir /ruta/privada/tarjeta \
+  --drive-policy-dir /ruta/privada/politicas \
+  --source-dir /ruta/privada/fuentes \
+  --capture-name capture-v2.json \
+  --recurrence-name recurrence.json \
+  --history-dir /ruta/privada/historial
+```
+
+Los nombres son basenames, no rutas, glob ni descubrimiento de carpetas.
+Para Drive aprobado, añadir `--drive-capture-dir` y
+`--drive-manifest-name` exacto. Para la presentación previa, usar únicamente
+`--capture-name`, y si existe el archivo autorizado, `--archive-dir` y
+`--archive-index-name` exacto en la carpeta de tarjeta. No se abren las
+fuentes/recurrencia/Drive de una presentación previa, incluso si sus nombres
+siguen indicados. Una observación incierta detiene el recorrido antes de
+abrir cualquier manifiesto opcional. Una referencia de archivo de
+presentación en caso no presentado produce contradicción/HOLD sin abrirla.
+
+El comando calcula las huellas externas a partir de esos archivos seleccionados
+y compone el índice **solo en memoria**, sin imprimirlo ni escribir ningún
+archivo. El alcance original y el manifiesto V2 tienen que conciliar; no se
+reparan sus huellas, no se inventan fuentes, política, hechos ni revisiones.
+El lector valida primero el alcance, período cerrado, fecha vigente y
+observación de presentación, y después reaplica los mismos controles y
+relecturas que el modo de índice. Una modificación durante el recorrido
+produce HOLD. Calcular una huella no demuestra que el operador revisó el
+documento ni autentica la fuente; sólo usar esta opción con los expedientes
+exactos previamente aprobados, no para reemplazar una aprobación. Si
+falta un nombre requerido se informa el bloqueo; nunca se busca otro.
+Se trata de una modalidad explícita alternativa: no lee, modifica ni
+sobrescribe un índice anterior existente. No se crea ni descarga nada.
+
+## Opción de captura V2 sin transcribir las huellas
+
+Si los archivos originales, las consultas y las revisiones correspondientes
+ya están disponibles, puede sustituirse `--capture-name capture-v2.json`
+por `--capture-selection-name seleccion.json`. No hace falta generar un
+manifiesto V2 externo ni un índice de tarjeta. Esta opción **no realiza ni
+firma las revisiones pendientes**: usa solamente sus bytes existentes.
+
+Antes de consultar los originales del período, conservar en la carpeta
+privada de tarjeta la revisión explícita de DDJJ presentadas, con este
+formato (ejemplo de estructura, no datos):
+
+```json
+{
+  "format": "AMHUB-IVA-PRESENTATION-OBSERVATION-1",
+  "source": "Portal IVA / DDJJ presentadas",
+  "owner": "<titular exacto del alcance aprobado>",
+  "period": "<AAAA-MM exacto>",
+  "scope_sha256": "<huella exacta del alcance aprobado>",
+  "observed_on": "<fecha real de consulta AAAA-MM-DD>",
+  "status": "unfiled_observed",
+  "query_evidence": {"name": "consulta-presentadas.pdf", "sha256": "<huella exacta>"}
+}
+```
+
+La revisión y la consulta son **dos archivos distintos**. Solo registrar
+`unfiled_observed` si se constató el estado no presentado, `already_filed`
+si consta la presentación, o `uncertain` si no pudo determinarse. El
+lector comprueba titular, mes, alcance, fecha argentina vigente y la
+huella de la consulta original; no autentica el portal. Los estados
+`already_filed` y `uncertain` impiden abrir perfil, fuentes, deducciones,
+historial, saldos o cotejos de preparación.
+
+En la misma carpeta de tarjeta guardar una selección de nombres explícitos:
+```json
+{
+  "format": "AMHUB-IVA-ACQUIRED-SELECTION-1",
+  "plan": "plan-aprobado.json",
+  "unfiled_review": "revision-presentadas.json",
+  "profile": "perfil-revisado.json",
+  "sources": {
+    "ventas_raw": {"file": "ventas.zip", "review": "ventas-revisadas.json", "query_evidence": "consulta-ventas.pdf"},
+    "compras_raw": {"file": "compras.xlsx", "review": "compras-revisadas.json", "query_evidence": "consulta-compras.pdf"}
+  },
+  "deductions": {
+    "source_ret": {"coverage": "complete", "file": "retenciones.xlsx", "review": "retenciones-revisadas.pdf"},
+    "source_perc": null
+  },
+  "prior_history": "historial-cotejado.json",
+  "current_balances": "saldos-revisados.json"
+}
+```
+
+Los ejemplos de formatos ZIP/XLSX de ventas y compras son ilustrativos:
+el tipo se obtiene de cada revisión tipificada existente, no del nombre.
+Los archivos de perfil, fuentes, deducciones y saldos pertenecen al
+directorio privado de fuentes; el manifiesto de historial pertenece al
+directorio de historial. Se preservan todos los vínculos internos de
+evidencia ya revisada, incluidos los del plan y las revisiones tipificadas:
+no se sustituyen huellas discordantes por otras nuevas. Cada nombre de
+archivo es explícito y distinto; no se recorren carpetas ni se eligen
+automáticamente documentos de otros expedientes.
+
+Para un rol no adquirido, utilizar `null`; una deducción con
+`coverage:"no_rows_observed"` requiere una revisión existente y
+`file:null`. La ausencia nunca prueba importe cero.
+
+```sh
+python -m scripts.fiscal_review_iva_one_card \
+  --private-case-dir /ruta/privada/tarjeta \
+  --drive-policy-dir /ruta/privada/politicas \
+  --source-dir /ruta/privada/fuentes \
+  --capture-selection-name seleccion.json \
+  --recurrence-name recurrence.json \
+  --history-dir /ruta/privada/historial
+```
+
+No usar las dos opciones de captura a la vez. Para presentación previa,
+omitir los directorios y nombres de preparación y agregar únicamente,
+si existe, el archivo autorizado con `--archive-dir` y
+`--archive-index-name`. La captura compuesta existe solo en memoria;
+el comando no escribe ni imprime ningún dato privado. Una revisión
+inválida, faltante, discordante o modificada durante el recorrido produce
+HOLD, igual que los modos anteriores.
+
+## Índice privado mínimo (modo anterior, sigue disponible)
 
 Crear `one-card-pilot.json` en la misma carpeta privada de la tarjeta.
 El operador usa únicamente archivos ya obtenidos/revisados. Cada REF es
@@ -126,3 +251,55 @@ consulta actual verdadera, originales del mes, hechos/cobertura de
 comprobantes, usos y saldos vigentes y tratamiento de las excepciones;
 los permisos de lectura y de presentar siguen separados. Este comando
 no es un conector live, no inventa esa evidencia y no cambia escritores.
+
+### Selección de archivo ya presentado por nombres (sin recalcular huellas)
+
+Cuando la observación exacta actual informa **ya presentado**, el argumento
+`--archive-index-name` también admite una selección privada con formato
+`AMHUB-IVA-ARCHIVE-SELECTION-1`. Debe estar vinculada a la misma huella de
+alcance aprobado e indicar referencia oficial y fecha de la observación
+archivística revisada; no se inventan de los nombres ni de un VEP. Ejemplo
+estructural, no evidencia real:
+
+```json
+{"format":"AMHUB-IVA-ARCHIVE-SELECTION-1","scope_sha256":"<alcance exacto>",
+ "reference":"<referencia oficial>","observed_on":"<AAAA-MM-DD>",
+ "files":{"ddjj":"original.pdf","acuse":"acuse.pdf"},"mail":null}
+```
+
+Si existen comprobantes revisados, `files` puede incluir `payment` y
+`vep`; sólo se aceptan nombres exactos de PDF dentro del directorio de
+archivo autorizado. Para una copia de correo conocida, `mail` contiene
+`folder` (`drafts` o `sent`), `sender`, `recipient`, `file` (nombre EML) y
+`folder_review` (nombre de evidencia separada de carpeta). Esos datos
+son declaraciones del expediente revisado: la selección no certifica
+la identidad del buzón, pago, imputación ni entrega de mensaje.
+
+El índice se compone únicamente en memoria y el lector documental ya
+existente coteja los originales, pago/VEP y adjuntos. Relee las huellas
+antes de emitir su resumen agregado; cambios, aliases, archivos
+faltantes, otra referencia/alcance o datos contradictorios conservan
+HOLD. Las observaciones no presentadas o inciertas no abren este archivo
+ni documentos de archivo. No se vuelve a presentar, emitir VEP, mandar
+correo, cerrar tareas ni generar archivos. El índice anterior sigue
+admitido sin cambios.
+
+### Cotejo contextual de movimiento SCT archivado
+
+En una presentación previa ya observada, el archivo puede incluir un quinto
+rol opcional `sct_movement` con el PDF original de movimiento histórico SCT
+F2051 V101 del mismo titular y período. En el índice por referencias es un
+REF privado; en la selección por nombres es un basename PDF explícito y
+distinto. El lector aplica únicamente el layout ordinario de crédito ya
+admitido, cotejando la declaración, acuse, minuto de operación, rúbricas y
+aritmética exactos. Un conflicto se señala por separado sin eliminar el
+cotejo independiente del par original. No se acepta como constancia de
+pago, saldo actual o prueba de la transacción de SCT, que no incluye número
+ni secuencia. No se abre este rol si el estado es no presentado o incierto.
+
+La salida fija distingue posición **histórica** declarada a pagar, cero o
+saldo a favor, recibo coincidente, VEP previo y conflicto documental. Sugiere
+la siguiente revisión (saldos vigentes, imputación, VEP existente o buzón)
+sin mostrar importes ni nombres. Un VEP anterior conflictivo requiere
+revisión aunque exista recibo de otro volante. El resultado permanece HOLD,
+sin autorizar presentación, pago, borrador, aviso ni cierre.

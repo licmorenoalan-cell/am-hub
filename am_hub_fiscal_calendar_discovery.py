@@ -11,7 +11,8 @@ from am_hub_fiscal_calendar_comarb_capture import (
     _NoRedirect, fetch_annual_comarb, capture_annual_comarb, compare_public_capture,
 )
 from am_hub_fiscal_calendar_publications import watch_publication_coverage
-from am_hub_fiscal_calendar_monthly_readiness import monthly_readiness
+from am_hub_fiscal_calendar_monthly_readiness import monthly_readiness, arca_month_scope
+from am_hub_fiscal_calendar_arca_capture import fetch_arca_month, capture_arca, compare_arca_capture
 
 COMARB_INDEX = "https://www.ca.gob.ar/ordenamiento-juridico/resoluciones-generales-orden/vencimiento"
 MAX_HTML = 2_000_000
@@ -111,8 +112,13 @@ def discover_comarb(raw, *, as_of):
         return dict(base, reason="comarb_index_or_identity_unverified")
 
 
-def review_public_sources(catalog, *, as_of, horizon_months=12):
-    """Fixed public GETs, no credentials, client lookup, scheduler or writer."""
+def review_public_sources(catalog, *, as_of, horizon_months=12, arca_due_months=()):
+    """Fixed public observations, max two explicit anonymous ARCA queries."""
+    try:
+        requested=arca_month_scope(as_of,horizon_months,arca_due_months)
+    except Exception:
+        return dict(mode="PUBLIC_DISCOVERY_REVIEW_ONLY", disposition="HOLD", reason="arca_due_month_scope_unverified",
+                    writers_enabled=False,scheduler_installed=False,requires_independent_review=True)
     plan = watch_publication_coverage(catalog, as_of=as_of, horizon_months=horizon_months)
     out = dict(mode="PUBLIC_DISCOVERY_REVIEW_ONLY", writers_enabled=False,
                scheduler_installed=False, plan=plan, requires_independent_review=True)
@@ -139,20 +145,34 @@ def review_public_sources(catalog, *, as_of, horizon_months=12):
         arba = compare_arba_capture(catalog, arba_capture)
     except Exception:
         arba = dict(disposition="HOLD", reason="arba_fetch_unverified")
+    arca_captures={};arca_comparisons=[]
+    for month in requested:
+        try:
+            captured=capture_arca(fetch_arca_month(month),due_month=month,as_of=as_of)
+            arca_captures[month]=captured
+            comparison=compare_arca_capture(catalog,captured)
+        except Exception:
+            comparison=dict(disposition="HOLD",reason="arca_public_query_unavailable_or_unverified")
+        arca_comparisons.append(dict(due_month=month,comparison=comparison))
     # Do not infer that absent/failed sources have zero changes or zero obligations.
     complete = (discovery.get("disposition") == "candidate_links_only" and bool(comparisons)
                 and all(c["comparison"].get("disposition") == "public_comparison_only" for c in comparisons)
-                and arba.get("disposition") == "public_comparison_only")
+                and arba.get("disposition") == "public_comparison_only"
+                and all(c["comparison"].get("disposition")=="public_comparison_only" for c in arca_comparisons))
+    readiness=monthly_readiness(catalog, as_of=as_of, horizon_months=horizon_months,
+                                comarb_captures=captures, arba_capture=arba_capture,
+                                arca_due_months=requested,arca_captures=arca_captures,
+                                comarb_observation_complete=(discovery.get("disposition") == "candidate_links_only"
+                                    and bool(comparisons) and all(c["comparison"].get("disposition") == "public_comparison_only"
+                                                                 for c in comparisons)))
+    complete=complete and readiness.get("disposition")=="review_required"
     return dict(out, disposition="review_required", source_observation_complete=complete, comarb_discovery=discovery,
                 comarb_annual_comparisons=comparisons, arba_monthly_comparison=arba,
-                arca_agenda="manual_exact_filter_required",
+                arca_agenda="explicit_public_month_queries_review_only" if requested else "exact_due_month_not_requested",
+                arca_monthly_comparisons=arca_comparisons,
                 arca_normativa="manual_revision_review_required",
                 agip="manual_exact_regime_revision_review_required",
                 annual_and_special_obligations="explicit_enrollment_and_separate_review_only",
                 published_revision_effect="unknown_until_independently_reviewed",
-                monthly_readiness=monthly_readiness(catalog, as_of=as_of, horizon_months=horizon_months,
-                                                    comarb_captures=captures, arba_capture=arba_capture,
-                                                    comarb_observation_complete=(discovery.get("disposition") == "candidate_links_only"
-                                                        and bool(comparisons) and all(c["comparison"].get("disposition") == "public_comparison_only"
-                                                                                     for c in comparisons))),
+                monthly_readiness=readiness,
                 missing_dates="unknown_not_zero")

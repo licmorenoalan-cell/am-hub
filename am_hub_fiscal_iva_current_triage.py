@@ -18,6 +18,7 @@ from am_hub_fiscal_iva_acquired_intake import _Pins, MAX_CAPTURE
 from am_hub_fiscal_iva_acquisition_plan import MAX_REQUEST
 from am_hub_fiscal_iva_deduction_replay import source, source_perception_inventory, applied, MAX_BYTES
 from am_hub_fiscal_iva_historical_replay import read_private, _declared
+from am_hub_fiscal_iva_presentation_observation import strict_evidence_pins
 from am_hub_fiscal_iva_prefiling_readiness import SCOPE_NAME, decode_prefiling_scope
 from am_hub_fiscal_iva_prior_history import prior_periods, review_prior_history, ROLES
 from am_hub_fiscal_iva_typed_technical import review_typed_technical, _refs
@@ -119,7 +120,7 @@ def review_current_triage(case_dir, source_dir, policy_dir, history_dir, request
         _need(len(packet_pins) == (4 if drive_manifest_bytes is None else 5))
         # A containing read-only workflow may additionally reserve its own
         # manifests. This can only reject role reuse; never grants authority.
-        _need(type(_reserved_outer_pins) is tuple and len(_reserved_outer_pins)<=2
+        _need(type(_reserved_outer_pins) is tuple and len(_reserved_outer_pins)<=3
               and all(digest(p) for p in _reserved_outer_pins)
               and len(set(_reserved_outer_pins))==len(_reserved_outer_pins)
               and not packet_pins.intersection(_reserved_outer_pins))
@@ -153,6 +154,9 @@ def review_current_triage(case_dir, source_dir, policy_dir, history_dir, request
             return _hold(stage, reason="accepted_prior_inventory_unverified")
         history_pins = {item["sha256"] for period in hist["periods"].values() for item in period["files"].values()}
         all_capture_refs = {*_refs(capture), capture["scope_sha256"]}
+        observation_pins = strict_evidence_pins(case_dir,capture,owner=selected.owner,today=today)
+        _need(not observation_pins.intersection(packet_pins | all_capture_refs))
+        all_capture_refs.update(observation_pins)
         recurrence_packet = read_unique_json(recurrence_bytes)
         reader = PacketFiles(source_dir)
         _need(propose_recurrence(source_dir, recurrence_bytes, today=today,
@@ -166,7 +170,8 @@ def review_current_triage(case_dir, source_dir, policy_dir, history_dir, request
         reserved = set(_digests(plan)) | set(_digests(read_unique_json(policy_raw))) | {_hash(policy_raw)}
         if drive_manifest_bytes is not None:
             reserved.update(_digests(read_unique_json(drive_manifest_bytes)))
-        _need(not packet_pins.intersection(reserved | recurrence_refs | history_pins))
+        _need(not packet_pins.intersection(reserved | recurrence_refs | history_pins)
+              and not observation_pins.intersection(reserved | recurrence_refs | history_pins))
         _need(not history_pins.intersection(packet_pins | all_capture_refs))
         old = {"ret": [], "perc": []}
         for month in months:

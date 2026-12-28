@@ -17,7 +17,8 @@ from am_hub_fiscal_iva_historical_replay import read_private
 from am_hub_fiscal_iva_prefiling_readiness import SCOPE_NAME, decode_prefiling_scope
 from am_hub_fiscal_iva_typed_technical import review_typed_technical, _refs
 from am_hub_fiscal_recovered_iva_payment_review import review_archived_iva_payment, _observed_original_pair
-from am_hub_fiscal_iva_sct_movement import _pdf
+from am_hub_fiscal_iva_sct_movement import _pdf, review_sct_filed_movement
+from am_hub_fiscal_iva_presentation_observation import strict_evidence_pins
 
 FORMAT="AMHUB-IVA-DOCUMENTARY-LIFECYCLE-1"
 ADDRESS=r"[A-Za-z0-9_.+%-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
@@ -84,7 +85,7 @@ def _mail_attachment_evidence(raw,spec,pins,*,filed_at,observed_on):
 
 def review_documentary_lifecycle(case_dir,source_dir,policy_dir,lifecycle_bytes,capture_bytes,
         *,today=None,technical_request_bytes=None,recurrence_bytes=None,history_dir=None,
-        drive_manifest_bytes=None,drive_source_dir=None,archive_dir=None):
+        drive_manifest_bytes=None,drive_source_dir=None,archive_dir=None,_reserved_selection_pin=None):
     """One explicit scope, current observation and optional separate archive.
 
     For an already-filed observation, never reopen the preparation source
@@ -106,8 +107,10 @@ def review_documentary_lifecycle(case_dir,source_dir,policy_dir,lifecycle_bytes,
         _need(cap["format"]==FORMAT_TYPED and cap["scope_sha256"]==obj["scope_sha256"]
               and cap["prepare_request"] is None)
         stage="current_observation"
-        acquired=review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,today=today,history_dir=history_dir)
-        if acquired["stage"]!="unfiled_gate" and acquired["disposition"]!="acquired_documentary_review_only":
+        acquired=review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,today=today,history_dir=history_dir,
+                _reserved_selection_pin=_reserved_selection_pin)
+        if (acquired["disposition"]!="acquired_documentary_review_only"
+                and acquired.get("reported_status") not in ("already_filed","uncertain")):
             return _hold(stage,observation_stage=acquired["stage"])
         raw=read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST)
         _need(_pin(raw)==obj["scope_sha256"])
@@ -122,7 +125,7 @@ def review_documentary_lifecycle(case_dir,source_dir,policy_dir,lifecycle_bytes,
             stage="technical_preparation"
             result=review_typed_technical(case_dir,source_dir,policy_dir,technical_request_bytes,capture_bytes,
                 recurrence_bytes,today=today,history_dir=history_dir,drive_manifest_bytes=drive_manifest_bytes,
-                drive_source_dir=drive_source_dir)
+                drive_source_dir=drive_source_dir,_reserved_selection_pin=_reserved_selection_pin)
             return _hold(stage,filing_observation="unfiled_observed",technical_disposition=result["disposition"],
                 technical_stage=result["stage"],technical=result)
         _need(status=="already_filed" and acquired.get("reported_status")=="already_filed"
@@ -138,10 +141,16 @@ def review_documentary_lifecycle(case_dir,source_dir,policy_dir,lifecycle_bytes,
         observed=date.fromisoformat(archive["observed_on"])
         _need(observed.isoformat()==archive["observed_on"] and observed<=today)
         files=archive["files"]
-        _need(type(files) is dict and {"ddjj","acuse"}<=set(files)<={"ddjj","acuse","payment","vep"})
+        _need(type(files) is dict and {"ddjj","acuse"}<=set(files)<={"ddjj","acuse","payment","vep","sct_movement"})
         # Explicit archive scope plus globally distinct role pins. Current
         # unfiled/plan/source/profile evidence may never stand in for a PDF.
         existing={_pin(lifecycle_bytes),_pin(capture_bytes),_pin(raw),*_refs(cap)}
+        if _reserved_selection_pin is not None:
+            _need(_reserved_selection_pin not in existing)
+            existing.add(_reserved_selection_pin)
+        proof_pins=strict_evidence_pins(case_dir,cap,owner=selected.owner,today=today)
+        _need(not proof_pins.intersection(existing))
+        existing.update(proof_pins)
         plan=read_unique_json(read_private(case_dir,cap["plan"]["name"],limit=MAX_REQUEST))
         existing.add(plan["policy_sha256"])
         reader=_Pins(existing)
@@ -151,15 +160,35 @@ def review_documentary_lifecycle(case_dir,source_dir,policy_dir,lifecycle_bytes,
         scope_args=dict(owner=selected.owner,period=selected.period,reference=archive["reference"],observed_on=observed,today=today)
         pair=review_archived_iva_payment({k:documents[k] for k in ("ddjj","acuse")},
             {k:pins[k] for k in ("ddjj","acuse")},**scope_args)
-        report=review_archived_iva_payment(documents,pins,**scope_args)
+        payment_docs={k:v for k,v in documents.items() if k!="sct_movement"}
+        payment_pins={k:pins[k] for k in payment_docs}
+        report=review_archived_iva_payment(payment_docs,payment_pins,**scope_args)
         # A conflicting optional payment/vep cannot erase independently
         # observed filing paperwork. Keep both results; neither is current.
         if not pair["filing_document_matched"]:
             return _hold(stage,**base,archive_review=report)
         base["archived_filing_pair_document_matched"]=True
         if "vep" in documents or "payment" in documents:
-            base["optional_document_review_conflict"]=not report["filing_document_matched"]
+            base["optional_document_review_conflict"]=(not report["filing_document_matched"]
+                or report.get("old_vep_declared_amount_or_timing_conflict") is True)
         base["archive_review"]=report
+        # The historical SCT movement is not an account-current/payable
+        # query. Reuse only the narrow observed credit layout and preserve
+        # all holds. Its monetary result must never enter the outward summary.
+        if "sct_movement" in documents:
+            movement=review_sct_filed_movement(documents["sct_movement"],documents["ddjj"],documents["acuse"],
+                owner=selected.owner,period=selected.period,expected_reference=archive["reference"],
+                observed_on=observed,today=today,pins={k:pins[k] for k in ("sct_movement","ddjj","acuse")})
+            contextual=(movement.get("disposition")=="filing_recorded_contextual_match"
+                        and movement.get("contextual_corroboration") is True
+                        and movement.get("sct_transaction_linked") is False
+                        and movement.get("sct_sequence_linked") is False
+                        and movement.get("current_availability_verified") is False
+                        and movement.get("authority_verified") is False
+                        and movement.get("eligibility_verified") is False
+                        and movement.get("reported_only") is True)
+            base["archived_sct_context_matched"]=contextual
+            base["archived_sct_context_conflict"]=not contextual
         mail_state="not_observed"
         mail_result=None
         if archive["mail"] is not None and pair["filing_document_matched"]:
@@ -172,12 +201,13 @@ def review_documentary_lifecycle(case_dir,source_dir,policy_dir,lifecycle_bytes,
             mail_raw=reader.read(archive_dir,m["file"],limit=MAX_MAIL,extension=".eml")
             filed_at,_=_observed_original_pair(_pdf(documents["ddjj"],8),_pdf(documents["acuse"],1),
                 selected.owner,selected.period,archive["reference"])
-            mail_result=_mail_attachment_evidence(mail_raw,m,pins,filed_at=filed_at,observed_on=observed)
+            mail_result=_mail_attachment_evidence(mail_raw,m,payment_pins,filed_at=filed_at,observed_on=observed)
             mail_state="archive_match_operator_only"
         stage="final_recheck"
         reader.recheck()
         _need(read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST)==raw and
-              review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,today=today,history_dir=history_dir)==acquired)
+              review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,today=today,history_dir=history_dir,
+                _reserved_selection_pin=_reserved_selection_pin)==acquired)
         return _hold("archived_documentary_only",**base,mail_state=mail_state,
                      archived_mail=mail_result)
     except Exception:
