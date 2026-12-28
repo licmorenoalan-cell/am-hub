@@ -382,8 +382,8 @@ def _cm03_header(detail, *, observed_on=None):
     return d, cuit, period, sequence, trans, filed
 
 
-def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transaction=None, expected_sequence=None,
-         observed_on=None):
+def _cm03_facts(detail, *, expected_cuit=None, expected_period=None, expected_transaction=None, expected_sequence=None,
+                observed_on=None):
     """CM03 with unique official header, filing time and reconciled jurisdictional totals."""
     d, cuit, period, sequence, trans, filed = _cm03_header(detail, observed_on=observed_on)
     if ((expected_cuit is not None and cuit != validate_cuit(expected_cuit))
@@ -436,8 +436,16 @@ def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transacti
     printed = [tuple(money(value) for value in row[1:]) for row in rows]
     sums_match = all(sum(row[index] for row in printed[:-1]) == printed[-1][index]
                      for index in range(6))
-    return ("COMARB · CM03", trans, "Conciliado" if sums_match and printed[-1][-1] == total else
-            "Revisión de saldo", "Transacción impresa en DDJJ")
+    return dict(transaction=trans,filed_at=filed,rows=tuple(zip(canonical,printed[:-1])),
+                total=total,matched=sums_match and printed[-1][-1]==total)
+
+
+def cm03(detail, *, expected_cuit=None, expected_period=None, expected_transaction=None, expected_sequence=None,
+         observed_on=None):
+    facts=_cm03_facts(detail,expected_cuit=expected_cuit,expected_period=expected_period,
+                     expected_transaction=expected_transaction,expected_sequence=expected_sequence,observed_on=observed_on)
+    return ("COMARB · CM03",facts["transaction"],"Conciliado" if facts["matched"] else
+            "Revisión de saldo","Transacción impresa en DDJJ")
 
 
 def check_sifere_receipt(receipt, *, expected_cuit, expected_period, expected_transaction,
@@ -483,6 +491,16 @@ def check_cm03_pair(detail, receipt, *, expected_cuit, expected_period, expected
                          expected_transaction=expected_transaction, expected_filed_at=filed,
                          observed_on=observed_on)
     return result
+
+
+def verified_cm03_facts(detail,receipt,*,expected_cuit,expected_period,expected_transaction,
+                        expected_sequence,observed_on=None):
+    facts=_cm03_facts(detail,expected_cuit=expected_cuit,expected_period=expected_period,
+                      expected_transaction=expected_transaction,expected_sequence=expected_sequence,observed_on=observed_on)
+    check_sifere_receipt(receipt,expected_cuit=expected_cuit,expected_period=expected_period,
+                         expected_transaction=expected_transaction,expected_filed_at=facts["filed_at"],observed_on=observed_on)
+    if not facts["matched"]:raise ValueError("Totales CM03 no conciliados.")
+    return facts
 
 
 def summarize(checks):

@@ -115,7 +115,8 @@ def compare(ddjj, acknowledgement, *, expected_cuit=None, expected_period=None,
             return {"presentacion": "Acreditada" if verified else "No acreditada",
                     "pago": "Por verificar" if verified else "No evaluado", "controles": checks,
                     "resultado_ddjj": (("Saldo a pagar informado" if owes else "Saldo a favor informado")
-                                       if verified and final_amount > 0 else "Revisión de totales"),
+                                       if verified and final_amount > 0 else "Sin saldo final informado" if verified and final_amount == 0
+                                       else "Revisión de totales"),
                     "re_presentar": False, "accion": "Omitir presentación duplicada" if verified else "Revisión humana"}
         totals = [field(prefix + money, ddjj) for prefix in (
             r"^\s*saldo tecnico a favor de arca\s*",
