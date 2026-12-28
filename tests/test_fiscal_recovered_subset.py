@@ -229,3 +229,46 @@ def test_legacy_summary_only_and_saved_rows_cannot_prove_effective_coef():
     stored=[dict(x,id="DEMO-"+x["codigo"],cliente="DEMO",cuit=OWNER,ejercicio="2025",periodo_aplicacion="2026",archivo_id="DEMO-FILE") for x in old["coeficientes"]]
     r=review_saved_inventory(stored,expected_client="DEMO",expected_owner=OWNER,expected_file_id="DEMO-FILE",target_period="2026-12")
     safe(r);assert r["disposition"]=="stored_inventory_structural_review_only" and not r["source_table_attribution_checked"]
+
+
+OLDER_D="\n".join(["CUIT Denominación","00-00000001-9        DEMO","Período Secuencia","Impuesto al Valor Agregado 202611 Original",
+    "Fecha de presentación Nro. de transacción","15/12/2026 "+REF,"Código de identificación de presentación (MD5)",
+    "F.2051 V.100 "+"a"*32,"Determinación del impuesto","Total del débito fiscal del período $ 100,00",
+    "Total del crédito fiscal del período $ 40,00","Saldo técnico a favor del contribuyente del período anterior $ 10,00",
+    "Saldo técnico a favor de ARCA $ 50,00","Determinación de la posición mensual","Saldo técnico a favor de ARCA $ 50,00",
+    "Saldo a favor de libre disponibilidad del período anterior neto de usos $ 8,00",
+    "Total de retenciones, percepciones y pagos a cuenta neto de restituciones $ 2,00","Saldo de impuesto a favor de ARCA $ 40,00",
+    "Declaro que los datos consignados en este formulario son correctos, completos y que he confeccionado la presente utilizando la aplicación aprobada por ARCA, sin omitir ni falsear dato alguno que deba contener, siendo fiel expresión",
+    "de la verdad conforme lo dispuesto por el artículo 28 del Decreto 1397/79, texto sustituido por el artículo 1 de su similar N° 658/02"])
+OLDER_ACK=ACK.replace("Nro. verificador: 999999","Nro. verificador: 99999").replace("Usuario autenticado por: ARCA (ClaveFiscal)","Usuario autenticado por: ARCA (ClaveFiscal)\nPresentada por el usuario: 00000000027")
+
+
+def test_older_exact_accepted_pair_v101_operator_field_and_v100_full_print():
+    old=V.replace("expira en 15 día/s","expira hoy").replace("2026-12-31","2026-12-16").replace(VREF,"9999999995").replace("$ 40,00","$ 50,00")
+    r=payment(ddjj=OLDER_D,ack=OLDER_ACK,vep=old,paid=P);safe(r)
+    assert r["disposition"]=="archived_documentary_review_only",r
+    assert r["pair_layout"]=="older_v100_complete_original_print" and r["filing_document_matched"] and r["payment_document_matched"]
+    assert r["receipt_has_other_archived_vep"] and r["old_vep_declared_amount_or_timing_conflict"]
+
+
+@pytest.mark.parametrize("bad",["verifier_width","operator_width","operator_label","operator_extra","old_ack_mixed","old_detail_mixed","sequence","digest","reference","date","owner","rubric","footer","extra_line","missing_line","future","arithmetic"])
+def test_older_full_original_pair_rejects_non_observed_shape_or_mismatch(bad):
+    d=OLDER_D;a=OLDER_ACK
+    if bad=="verifier_width":a=a.replace("Nro. verificador: 99999","Nro. verificador: 999999")
+    if bad=="operator_width":a=a.replace("00000000027","0000027")
+    if bad=="operator_label":a=a.replace("Presentada por el usuario","Rechazada por el usuario")
+    if bad=="operator_extra":a=a.replace("Presentada por el usuario: 00000000027","Presentada por el usuario: 00000000027\nObservación")
+    if bad=="old_ack_mixed":a=ACK
+    if bad=="old_detail_mixed":d=D
+    if bad=="sequence":d=d.replace("202611 Original","202611 Rectificativa")
+    if bad=="digest":d=d.replace("a"*32,"b"*32)
+    if bad=="reference":d=d.replace(REF,"9999999992")
+    if bad=="date":d=d.replace("15/12/2026","16/12/2026")
+    if bad=="owner":d=d.replace("00-00000001-9","00-00000002-7")
+    if bad=="rubric":d=d.replace("Determinación de la posición mensual","Otra determinación")
+    if bad=="footer":d=d.replace("expresión","afirmación")
+    if bad=="extra_line":d+="\nObservación"
+    if bad=="missing_line":d=d.replace("Determinación del impuesto\n","")
+    if bad=="future":d=d.replace("15/12/2026","22/12/2026");a=a.replace("2026-12-15","2026-12-22")
+    if bad=="arithmetic":d=d.replace("Saldo de impuesto a favor de ARCA $ 40,00","Saldo de impuesto a favor de ARCA $ 41,00")
+    r=payment(ddjj=d,ack=a);safe(r);assert r["disposition"]=="HOLD" and not r["filing_document_matched"]

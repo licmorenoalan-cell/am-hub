@@ -64,3 +64,21 @@ current authority. The lost iterations on typed preparation/technical
 candidates, deduction triage, calendar monitoring, and full postfiling
 review are **not** restored here. They require independent development
 and proof; the earlier test count is not a claim about this new candidate.
+
+### Additional observed archived IVA original layout
+
+The retained older F2051 print has exactly twenty nonblank normalized rows:
+original owner/period/sequence, presentation date and transaction, declared
+MD5, complete positive payable determination/monthly tax panels and two
+legal attestation lines. The corresponding separately accepted SETI V101
+receipt has exactly twenty-three rows, a five-digit verifier and an extra
+eleven-digit authenticated-presenter label. It is validated separately
+with the same complete issuer/form/30/19/19, exact owner, period,
+transaction, date, independent declared MD5 tokens and receipt inventory
+controls. The printed operator and verifier are neither padded nor used as
+authority. The existing twenty-two-row modern receipt and explicit
+presented-original marker remain unchanged and cannot be interchanged with
+the older pair. The exact older positive print additionally requires all
+eight monetary labels and existing reconciled arithmetic; unknown or
+missing/extra labels, conflicting identity, or non-original sequence stay
+held. No inferred effective return, debt, imputation or payment authority.

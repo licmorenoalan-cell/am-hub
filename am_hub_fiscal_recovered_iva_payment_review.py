@@ -10,7 +10,7 @@ import re
 
 from am_hub_fiscal_card_schedule import TZ
 from am_hub_fiscal_iva_local_check import compare,field,normalized
-from am_hub_fiscal_iva_sct_movement import _accepted_original_receipt,_pdf
+from am_hub_fiscal_iva_sct_movement import _accepted_original_receipt,_pdf,_line
 from am_hub_fiscal_onboarding import validate_cuit
 from am_hub_fiscal_payment_document import MONEY,parse_native_paid_receipt,parse_native_vep
 
@@ -26,6 +26,63 @@ def _held(**extra):
 
 def _need(value):
     if not value:raise ValueError("archived_iva_documentary_unverified")
+
+
+def _observed_original_pair(ddjj,ack,owner,period,reference):
+    """Two exact observed original-pair layouts; no permissive fallback.
+
+    Older browser print lacks chrome indicating presented, but its exact
+    20-row original form and separately paired 23-row accepted V101 receipt
+    retain date, transaction, CUIT, form and declared MD5. The extra operator
+    field is layout only, not a claim of current authority or owner identity.
+    """
+    lines=[_line(v) for v in ack.splitlines() if v.strip()]
+    if len(lines)==22:
+        filed,digest=_accepted_original_receipt(ack,owner,period,reference)
+        field(r"^[ \t]*original[ \t]*-[ \t]*presentada[ \t]*$",normalized(ddjj))
+        return filed,"explicit_presented_original"
+    _need(len(lines)==23)
+    # Exact older V101 receipt: observed five-digit verifier and an additional
+    # 11-digit presenter's identifier. Neither is padded, substituted, used
+    # as authority, nor retained. All the other accepted receipt controls
+    # are independently repeated, with each actual label and full inventory.
+    expected_ack={
+        0:"presentacion de dj por internet",1:"acuse de recibo de dj",2:"organismo recaudador: arca",
+        3:"formulario: 2051 v101 - iva simple",5:"impuesto: 30 - iva",
+        6:"concepto: 19 - obligacion",7:"mensual/anual",8:"subconcepto: 19 - obligacion",9:"mensual/anual",
+        10:"periodo: "+period,14:"nro. de transaccion: "+reference,
+        16:"usuario autenticado por: arca (clavefiscal)",19:"verificador de integridad (algoritmo md5)",
+        21:"conserve este acuse de recibo como comprobante de presentacion",22:"datos sujetos a verificacion"}
+    _need(all(lines[i]==v for i,v in expected_ack.items()))
+    cuit=re.fullmatch(r"cuit: ([0-9]{2}-[0-9]{8}-[0-9])",lines[4])
+    _need(cuit is not None and validate_cuit(cuit[1])==owner
+          and re.fullmatch(r"nro\. verificador: [0-9]{5}",lines[11]) is not None
+          and re.fullmatch(r"cantidad de registros: [0-9]{2}",lines[12]) is not None
+          and re.fullmatch(r"codigo de control: [a-z0-9]{6}",lines[15]) is not None
+          and re.fullmatch(r"presentada por el usuario: [0-9]{11}",lines[17]) is not None)
+    token=re.fullmatch(r"\[[0-9]{6}f2051\.([0-9a-f]{32})\.b[0-9]{2}\]",lines[18])
+    checksum=re.fullmatch(r"\[([0-9a-f]{32})\]",lines[20])
+    timestamp=re.fullmatch(r"fecha de presentacion: ([0-9]{4}-[0-9]{2}-[0-9]{2}) hora: ([0-9]{2}:[0-9]{2}:[0-9]{2})",lines[13])
+    _need(token is not None and checksum is not None and token[1]==checksum[1] and timestamp is not None)
+    filed=datetime.fromisoformat(timestamp[1]+"T"+timestamp[2]);digest=checksum[1]
+    detail=[_line(v) for v in ddjj.splitlines() if v.strip()]
+    _need(len(detail)==20)
+    expected={
+        0:"cuit denominacion",2:"periodo secuencia",3:"impuesto al valor agregado "+period.replace("-","")+" original",
+        4:"fecha de presentacion nro. de transaccion",5:filed.strftime("%d/%m/%Y")+" "+reference,
+        6:"codigo de identificacion de presentacion (md5)",7:"f.2051 v.100 "+digest,
+        8:"determinacion del impuesto",13:"determinacion de la posicion mensual",
+        18:"declaro que los datos consignados en este formulario son correctos, completos y que he confeccionado la presente utilizando la aplicacion aprobada por arca, sin omitir ni falsear dato alguno que deba contener, siendo fiel expresion",
+        19:"de la verdad conforme lo dispuesto por el articulo 28 del decreto 1397/79, texto sustituido por el articulo 1 de su similar n° 658/02"}
+    _need(all(detail[i]==v for i,v in expected.items()))
+    holder=re.fullmatch(r"([0-9]{2}-[0-9]{8}-[0-9]) (.{1,200})",detail[1])
+    _need(holder is not None and validate_cuit(holder[1])==owner)
+    labels={9:"total del debito fiscal del periodo",10:"total del credito fiscal del periodo",
+        11:"saldo tecnico a favor del contribuyente del periodo anterior",12:"saldo tecnico a favor de arca",
+        14:"saldo tecnico a favor de arca",15:"saldo a favor de libre disponibilidad del periodo anterior neto de usos",
+        16:"total de retenciones, percepciones y pagos a cuenta neto de restituciones",17:"saldo de impuesto a favor de arca"}
+    _need(all(re.fullmatch(re.escape(label)+r" \$ "+MONEY,detail[i]) is not None for i,label in labels.items()))
+    return filed,"older_v100_complete_original_print"
 
 
 def review_archived_iva_payment(files,pins,*,owner,period,reference,observed_on,today=None):
@@ -50,10 +107,10 @@ def review_archived_iva_payment(files,pins,*,owner,period,reference,observed_on,
                       for k in files))
         stage="filing_pair"
         ddjj,ack=_pdf(files["ddjj"],8),_pdf(files["acuse"],1)
-        filed,_=_accepted_original_receipt(ack,owner,period,reference)
+        filed,pair_layout=_observed_original_pair(ddjj,ack,owner,period,reference)
         _need(period<filed.strftime("%Y-%m") and filed.date()<=observed_on)
         result=compare(ddjj,ack,expected_cuit=owner,expected_period=period,expected_transaction=reference,expected_sequence="original")
-        txt=normalized(ddjj);field(r"^[ \t]*original[ \t]*-[ \t]*presentada[ \t]*$",txt)
+        txt=normalized(ddjj)
         _need(result["presentacion"]=="Acreditada" and result["controles"].get("huella_declarada_coincide") is True
               and result["controles"]["saldos_en_ddjj"] and not re.search(r"\bf\.?\s*2083\b|libro iva digital",txt)
               and not re.search(r"(?m)^[ \t]*(?:estado|resultado)[ \t]*:[ \t]*(?:pendiente|rechaz\w*|no presentada|borrador|anulad\w*)",txt))
@@ -65,7 +122,7 @@ def review_archived_iva_payment(files,pins,*,owner,period,reference,observed_on,
         amount=Decimal(field(r"^[ \t]*"+label+r"[ \t]*\$[ \t]*("+MONEY+r")[ \t]*$",txt).replace(".","").replace(",","."))
         payable=amount if payable_row else Decimal("0.00")
         _need((kind=="Saldo a pagar informado")==bool(payable>0) and (kind=="Sin saldo final informado")==(amount==0))
-        report=dict(_held(),filing_document_matched=True,declared_position="positive_payable" if payable else
+        report=dict(_held(),filing_document_matched=True,pair_layout=pair_layout,declared_position="positive_payable" if payable else
                     "zero_final_payable" if amount==0 else "reported_credit")
         stage="archived_vep"
         original=None;conflict=False
