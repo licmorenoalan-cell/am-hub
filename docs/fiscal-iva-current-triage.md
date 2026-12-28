@@ -32,10 +32,19 @@ evidence validation; caller-provided results are not accepted.
   complete_reviewed, partial or no_rows_observed. They describe the reported
   query, not monetary availability or zero. The documents are not parsed as
   an unobserved official layout and user-entered balances are rejected.
-* A missing or partial R/P source, no-row observation, unsupported layout, or
-  missing current SCT query holds the packet. This reader deliberately does
-  not infer zero from a blank export; a future genuine verified empty source
-  layout requires separate support. ARCA ordinary observed R/P layouts only;
+* A missing or partial R/P source, a no-row observation **without the original
+  export**, unsupported layout, or missing current SCT query holds the packet.
+  Only in the current typed V2 route, an independently acquired original
+  workbook with the exact existing ordinary R/P header and **one physical
+  header row**, no data rows, plus the exact scoped and separate reviewed query
+  proof can pass documentary triage as an empty inventory. It must use the
+  explicit review coverage `complete_exact_filter_empty_export_reviewed`
+  and integer `row_count: 0` (see below). This is a row count, not an
+  eligible deduction amount. A missing file, blank worksheet, different
+  header, hidden/extra row or partial/contradictory review cannot pass.
+  Historical replay and applied-history validators still require nonempty
+  observed inputs; the new reader does not invent a historic empty layout.
+  ARCA ordinary observed R/P layouts only;
   customs and other regimes, delayed deduction windows or prior-use beyond
   this inventory are not handled.
 * Output reports aggregate signed **observed documentary amounts** only, not
@@ -47,3 +56,49 @@ evidence validation; caller-provided results are not accepted.
 This is a new private in-memory API; no production wiring, schema, flag or
 credentials. December 2026 is not closed at development time. Tests are
 synthetic; historic accepted files are not an unfiled current source.
+
+
+## Caso documental vacío en el período actual
+
+Conservar el XLSX original de la consulta: una hoja visible `Hoja1`, las
+12 columnas del encabezado ya implementado `HEADER`, dimensión exacta
+`A1:L1` y ningún otro renglón físico. No crear un Excel de encabezados
+a mano si el portal no ofrece descarga. Esta opción **no demuestra que
+el portal entregue esta forma**: solo acepta el original si efectivamente
+existe y sus bytes coinciden con el formato estricto. Mantener el expediente
+y sus referencias privadas, sin compartir sus hashes ni valores.
+
+En captura V2 (o selección por nombres), marcar el archivo de ese rol
+`coverage: "complete"` con su referencia a XLSX y al JSON de revisión
+existente. La revisión JSON usa el mismo formato `AMHUB-IVA-CURRENT-DEDUCTION-QUERY-1`
+y contiene solo estos campos (esquema ilustrativo, no datos):
+
+```json
+{
+  "format": "AMHUB-IVA-CURRENT-DEDUCTION-QUERY-1",
+  "scope": {
+    "owner": "<titular exacto>",
+    "period": "<AAAA-MM exacto>",
+    "observed_on": "<fecha argentina vigente>",
+    "scope_sha256": "<huella del alcance aprobado>"
+  },
+  "role": "source_ret",
+  "coverage": "complete_exact_filter_empty_export_reviewed",
+  "file_sha256": "<huella exacta del XLSX original>",
+  "query_evidence": {"name": "consulta-original.ext", "sha256": "<huella exacta>"},
+  "row_count": 0
+}
+```
+
+Para percepciones se utiliza `source_perc` con su consulta original
+independiente. No reutilizar el archivo, evidencia ni revisión de otro rol,
+período o contribuyente; si son indistinguibles por huella quedan HOLD.
+Las consultas con filas siguen usando `complete_exact_filter_reviewed`
+y conteo positivo. Las observaciones sin archivo son `no_rows_observed`
+y **no** transitan por esta excepción.
+
+Cuando todos los demás requisitos de triaje estén presentes, el resumen
+muestra cero **filas**, no importe cero. El campo de importes documentales
+de ese origen permanece nulo y el informe no verifica titularidad externa,
+computabilidad, disponibilidad, usos anteriores, otras fuentes ni
+autorización de liquidación o presentación.

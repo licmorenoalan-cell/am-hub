@@ -22,6 +22,7 @@ from am_hub_fiscal_iva_prior_history import review_prior_history,prior_periods,R
 from am_hub_fiscal_iva_recurrence import PacketFiles,read_profile,MAX_PACKET,specimen
 from am_hub_fiscal_drive_purchases import POLICY_NAME,MAX_MANIFEST
 from am_hub_fiscal_iva_presentation_observation import decode_observation,MAX_QUERY
+from am_hub_fiscal_iva_current_deduction_query import empty_review_requested, review_current_query, EMPTY_STATE
 
 FORMAT="AMHUB-IVA-ACQUIRED-INTAKE-1"
 FORMAT_TYPED="AMHUB-IVA-ACQUIRED-INTAKE-2"
@@ -79,15 +80,15 @@ class _Pins:
 
 def _capture(folder,pins,item,*,extension,limit=10_000_000):
     """One source and distinct contemporaneous operator-review evidence."""
-    if item is None:return None,"missing"
+    if item is None:return None,"missing",None
     _need(type(item) is dict and set(item)=={"coverage","file","review"}
           and item["coverage"] in ("complete","partial","no_rows_observed"))
-    pins.read(folder,item["review"])
+    reviewed=pins.read(folder,item["review"])
     if item["coverage"]=="no_rows_observed":
         _need(item["file"] is None)
-        return None,"no_rows_not_zero"
+        return None,"no_rows_not_zero",reviewed
     raw=pins.read(folder,item["file"],limit=limit,extension=extension)
-    return raw,"captured_pin_only" if item["coverage"]=="complete" else "partial"
+    return raw,("captured_pin_only" if item["coverage"]=="complete" else "partial"),reviewed
 
 
 def review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,*,today=None,history_dir=None,
@@ -184,7 +185,7 @@ def review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,*,today=
                 typed_counts[role]=dict(count=audited["count"],exceptions=audited["document_exceptions"],source_kind=audited["source_kind"])
         else:
             for role in LEDGER_ROLES:
-                _,states[role]=_capture(source_dir,pins,doc["sources"][role],extension=".zip")
+                _,states[role],_=_capture(source_dir,pins,doc["sources"][role],extension=".zip")
         # Deliberately do not treat a different layout or partial source as
         # complete. Maintain independent source evidence flags below.
         pre=None;prefiling=None;prepared=None
@@ -210,8 +211,19 @@ def review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,*,today=
         stage="deduction_sources"
         counts={}
         for role in DEDUCTION_ROLES:
-            raw,states[role]=_capture(source_dir,pins,doc["deductions"][role],extension=".xlsx",limit=DEDUCTION_MAX)
+            item=doc["deductions"][role]
+            raw,states[role],reviewed=_capture(source_dir,pins,item,extension=".xlsx",limit=DEDUCTION_MAX)
             if states[role]=="captured_pin_only":
+                # Opt-in current V2 only. A header-only export without the
+                # separately reviewed exact zero-row query remains unsupported.
+                if typed and item["review"]["name"].lower().endswith(".json") and empty_review_requested(reviewed):
+                    rows,state=review_current_query(raw,reviewed,owner=scope.owner,period=scope.period,
+                        today=today,scope_sha256=doc["scope_sha256"],role=role,
+                        read_proof=lambda ref:pins.read(source_dir,ref))
+                    _need(state==EMPTY_STATE and not rows)
+                    states[role]=state
+                    counts[role]=len(rows)  # documentary row count, never currency/eligibility
+                    continue
                 try:
                     inventory=source(raw,"ret" if role=="source_ret" else "perc",scope.period,today)
                     counts[role]=len(inventory)

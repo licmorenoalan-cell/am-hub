@@ -45,6 +45,14 @@ history folder. Use explicit null for unavailable roles; no implicit zero.
   source reader checks supported layout, date, regime, certificate and
   multiplicity. It does not prove owner (not in source rows), completeness,
   prior usage or current deductibility. No rows observed is not zero.
+  Current typed V2 only: an original, physically header-only workbook
+  matching the exact ordinary R/P schema may report zero *documentary rows*
+  with a separately pinned exact reviewed query, using the explicit
+  `complete_exact_filter_empty_export_reviewed` coverage and integer count
+  zero (see [current triage](fiscal-iva-current-triage.md)). No currency
+  amount, eligibility or available balance is inferred. The legacy and
+  historical parsers continue to reject empty files. A no-row observation
+  without an actual original export remains not-zero/HOLD.
 - `prior_history`: exact reference to the existing reviewed five-month
   prior-history manifest, or null. Preserve that manifest in the separate
   history directory and each period's files in its private YYYY-MM
