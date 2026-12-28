@@ -17,7 +17,7 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import SQLAlchemyError
 
 from am_hub_editorial import (
-    CHANNELS, FORMATS, MAX_MEDIA, META, STATES, SHOOT_MODES, SHOOT_STATES, TZ, Access, Editorial, contract_progress,
+    CHANNELS, FORMATS, MAX_MEDIA, MEDIA_EXTENSIONS, MOV_GUIDANCE, QUICKTIME_MIME, checked_media, META, STATES, SHOOT_MODES, SHOOT_STATES, TZ, Access, Editorial, contract_progress,
     lead_days, month_bounds, now, planned_piece, quota_rows, report_snapshot, valid_url, week_start,
 )
 from am_hub_editorial_weekly import (
@@ -132,16 +132,17 @@ def preview(repo, p, key, show_documents=True):
     if load:
         asset = repo.asset(p["id"], p["number"])
         if asset:
-            encoded = base64.b64encode(asset.payload).decode("ascii")
+            from am_hub_editorial_media_preview import inline_creative
             # Inline in the authenticated Streamlit session, not /media or a public bucket.
-            url = "data:" + asset.mime + ";base64," + encoded
-            tag = (f'<video controls playsinline preload="metadata" src="{url}"></video>'
-                   if asset.mime == "video/mp4" else f'<img alt="Creatividad" src="{url}">')
+            tag, download = inline_creative(asset.name, asset.mime, asset.payload, alt="Creatividad")
+            if asset.mime == QUICKTIME_MIME:
+                st.caption(MOV_GUIDANCE)
             components.html(
                 '<style>body{margin:0} video,img{width:100%;height:100%;object-fit:contain}'
                 '.p{margin:auto;max-width:100%;background:#12243c}</style>'
-                f'<div class="p" style="width:{236 if ratio == "9 / 16" else 325}px;aspect-ratio:{ratio}">{tag}</div>',
-                height=420 if ratio == "9 / 16" else 290,
+                f'<div class="p" style="width:{236 if ratio == "9 / 16" else 325}px;aspect-ratio:{ratio}">{tag}</div>'
+                + download,
+                height=(420 if ratio == "9 / 16" else 290) + (46 if download else 0),
             )
     if p["copy"]:
         st.markdown(
@@ -224,7 +225,8 @@ def piece_editor(repo, p=None, day=None, plans=None, done=lambda: None):
         copy = st.text_area("Copy", value=p["copy"] if p else "", max_chars=8000)
         plans = sorted(plans if plans is not None else repo.strategies(), reverse=True)
         previous = p.get("strategy", "") if p else ""
-        upload = st.file_uploader("Creatividad privada · JPG, PNG, MP4 · máx. 25 MB", type=["jpg", "jpeg", "png", "mp4"])
+        upload = st.file_uploader("Creatividad privada · JPG, PNG, MP4, MOV · máx. 25 MB",
+                                   type=MEDIA_EXTENSIONS, help=MOV_GUIDANCE)
         with st.expander("Enlace, adaptación y vínculo editorial"):
             url = st.text_input("Enlace HTTPS (Canva, Reel u otro)", value=p["url"] if p else "", max_chars=2048)
             adaptation = st.checkbox("Adaptación de una pieza de otro canal", value=p.get("adaptation", False) if p else False)
@@ -583,9 +585,9 @@ def batch_editor(repo, scope, done):
     generation = st.session_state.get(generation_key, 0)
     name = f"editorial_batch_{scope}_{generation}"
     raw = st.text_area("Piezas", key=name, max_chars=60000, height=200)
-    uploads = st.file_uploader("Piezas privadas (opcional)", type=["jpg", "jpeg", "png", "mp4"],
+    uploads = st.file_uploader("Piezas privadas (opcional)", type=MEDIA_EXTENSIONS,
                                accept_multiple_files=True, key=name + "_files",
-                               help="El nombre debe coincidir con la última columna. Hasta 25 MB por archivo y por lote.")
+                               help="El nombre debe coincidir con la última columna. Hasta 25 MB por archivo y por lote. " + MOV_GUIDANCE)
     uploaded = {f.name: f for f in uploads}
     preview_key = name + "_preview"
     upload_key = tuple((f.file_id, f.name, f.size) for f in uploads)
@@ -596,6 +598,8 @@ def batch_editor(repo, scope, done):
                 raise ValueError("Los nombres adjuntos deben coincidir con los indicados; no adjuntes archivos duplicados.")
             if sum(f.size for f in uploads) > MAX_MEDIA:
                 raise ValueError("El lote supera 25 MB. Dividilo en dos.")
+            for f in uploads:
+                checked_media(f.name, f.type, f.getvalue())
             st.session_state[preview_key] = (raw, upload_key, rows)
         attempt(validate, rerun=False)
     prev = st.session_state.get(preview_key)
@@ -916,7 +920,7 @@ def internal_review_panel(repo, piece, key):
         if review.get("note"):
             safe_line(review["note"])
         if editor and piece.get("briefing") and review.get("status") in (None, CHANGES):
-            st.caption("Adjuntá la versión final (PNG, JPG o MP4) y el copy si no es una historia.")
+            st.caption("Adjuntá la versión final (PNG, JPG, MP4 o MOV) y el copy si no es una historia.")
             if st.button("Enviar a revisión interna", key=key + "_request"):
                 attempt(lambda: request(repo, ident, rev))
         if reviewer and review.get("status") == REQUESTED:

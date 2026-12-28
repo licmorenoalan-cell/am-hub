@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import Column, Integer, LargeBinary, MetaData, String, Table, Text, delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
+from am_hub_editorial_quicktime import MAX_QUICKTIME_BYTES, QUICKTIME_MIME, quicktime_brand, valid_quicktime
+
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 CHANNELS = ("Instagram", "Facebook", "LinkedIn", "Web", "Mailing", "TikTok", "YouTube", "Otro")
 FORMATS = ("Feed", "Placa", "Carrusel", "Reel", "Story", "Video", "Circular", "Novedad", "Otro")
@@ -22,8 +24,12 @@ SHOOT_STATES = ("Propuesta", "Confirmada", "Realizada", "Reprogramada")
 SHOOT_MODES = ("Presencial", "Remota", "Híbrida")
 PIECE_CONTENT_FIELDS = ("title", "channel", "format", "copy", "url", "adaptation", "strategy", "legacy_id")
 STRATEGY_FIELDS = ("objective", "audience", "pillars", "metrics", "owners", "inputs")
-MAX_MEDIA = 25 * 1024 * 1024
-MEDIA_TYPES = {"image/jpeg", "image/png", "video/mp4"}
+MAX_MEDIA = MAX_QUICKTIME_BYTES
+MEDIA_TYPES = {"image/jpeg", "image/png", "video/mp4", QUICKTIME_MIME}
+VIDEO_MEDIA_TYPES = {"video/mp4", QUICKTIME_MIME}
+MEDIA_EXTENSIONS = ["jpg", "jpeg", "png", "mp4", "mov"]
+MOV_GUIDANCE = ("Los MOV se guardan sin conversión. Si tu navegador no los reproduce, descargá el original; "
+                "para vista previa compatible, exportá como MP4 (H.264/AAC) de hasta 25 MB.")
 META = MetaData()
 DOCS = Table(
     "amhub_editorial_documents", META,
@@ -84,15 +90,29 @@ def valid_url(value):
 
 
 def checked_media(name, mime, payload):
-    # Validate format from bytes rather than trusting the uploader MIME.
+    # Validate bytes at the storage boundary; no untrusted transcoding or
+    # changing a QuickTime file into a pretend MP4. Legacy image/MP4 contracts
+    # remain compatible.
+    safe_name = str(name).replace("\\", "/").rsplit("/", 1)[-1][:240]
+    if type(payload) is not bytes or not payload or len(payload) > MAX_MEDIA:
+        raise ValueError("Adjuntá JPG, PNG, MP4 o MOV válido, de hasta 25 MB.")
+    mov_named = safe_name.lower().endswith(".mov")
+    mov_branded = quicktime_brand(payload)
+    if mov_named or mime == QUICKTIME_MIME or mov_branded:
+        if (not mov_named or mime not in (QUICKTIME_MIME, "video/mp4", "application/octet-stream", "")
+                or not valid_quicktime(payload)):
+            raise ValueError("El MOV no es un video QuickTime autocontenido válido. "
+                             "Exportalo como MP4 (H.264/AAC) de hasta 25 MB; no cambies solo la extensión.")
+        # Canonical MIME, original bytes and filename, never pretend MP4.
+        return safe_name, QUICKTIME_MIME, payload
     signature = {
         "image/jpeg": payload.startswith(b"\xff\xd8\xff"),
         "image/png": payload.startswith(b"\x89PNG\r\n\x1a\n"),
         "video/mp4": len(payload) >= 12 and payload[4:8] == b"ftyp",
     }
-    if mime not in MEDIA_TYPES or not signature.get(mime) or len(payload) > MAX_MEDIA:
-        raise ValueError("Adjuntá JPG, PNG o MP4 válido, de hasta 25 MB.")
-    return (str(name).replace("\\", "/").rsplit("/", 1)[-1][:240], mime, payload)
+    if mime not in MEDIA_TYPES or not signature.get(mime):
+        raise ValueError("Adjuntá JPG, PNG, MP4 o MOV válido, de hasta 25 MB.")
+    return safe_name, mime, payload
 
 
 def planned_piece(title, scheduled, channel, fmt, copy, url="", adaptation=False):
@@ -272,6 +292,8 @@ class Editorial:
         sources = [r.get("file", "") for r in rows]
         if set(media) != set(filter(None, sources)):
             raise ValueError("Los archivos adjuntos deben coincidir con los nombres indicados.")
+        if sum(len(value[2]) for value in media.values()) > MAX_MEDIA:
+            raise ValueError("El lote supera 25 MB. Dividilo en dos.")
         media = {key: checked_media(*value) for key, value in media.items()}
         rows = [planned_piece(r["title"], datetime.fromisoformat(r["scheduled"]), r["channel"],
                               r["format"], r["copy"], r.get("url", "")) for r in rows]
