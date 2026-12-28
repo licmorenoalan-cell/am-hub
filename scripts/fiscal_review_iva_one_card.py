@@ -1,0 +1,255 @@
+"""Una tarjeta IVA: revisión local sin efectos fiscales ni salida de datos."""
+import argparse
+from contextlib import redirect_stdout,redirect_stderr
+import logging
+from datetime import date,datetime
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+
+from am_hub_fiscal_card_schedule import TZ
+from am_hub_fiscal_intake import read_unique_json
+from am_hub_fiscal_iva_acquired_intake import MAX_CAPTURE,FORMAT_TYPED,_Pins,review_acquired_intake
+from am_hub_fiscal_iva_acquisition_plan import MAX_REQUEST
+from am_hub_fiscal_iva_documentary_lifecycle import FORMAT as LIFECYCLE,review_documentary_lifecycle
+from am_hub_fiscal_iva_historical_replay import read_private
+from am_hub_fiscal_iva_prefiling_readiness import SCOPE_NAME
+from am_hub_fiscal_iva_recurrence import MAX_PACKET,specimen
+from am_hub_fiscal_iva_typed_technical import FORMAT as TECHNICAL,_refs
+from am_hub_fiscal_drive_purchases import MAX_MANIFEST
+
+FORMAT="AMHUB-IVA-ONE-CARD-PILOT-1"
+NAME="one-card-pilot.json"
+ROLES=("profile","ventas_raw","compras_raw","source_ret","source_perc","prior_history","current_balances")
+STATES={
+    "missing":"Falta evidencia",
+    "reviewed_reference_only":"Perfil documental revisado",
+    "typed_inventory_review_only":"Inventario documental revisado",
+    "empty_export_and_observation_review_only":"Exportación vacía y consulta revisadas; no prueba de saldo cero",
+    "no_rows_not_zero":"Consulta sin filas; no equivale a cero",
+    "partial":"Cobertura parcial",
+    "captured_pin_only":"Archivo identificado, no validado",
+    "unsupported_or_unverified_inventory":"Formato o inventario no verificable",
+    "source_inventory_only_owner_and_eligibility_unverified":"Inventario documental; titular y aplicación pendientes",
+    "historical_five_period_documentary_match":"Archivo histórico conciliado; no prueba de uso actual",
+    "pinned_document_only_independent_availability_unverified":"Documento identificado; disponibilidad actual no verificada",
+    "HOLD":"Revisión pendiente",
+}
+CHECKPOINTS={
+    "packet":"Revisar el índice privado y sus referencias.",
+    "scope":"Revisar el alcance aprobado de una única tarjeta, plan, política y período cerrado.",
+    "capture":"Falta el índice de captura V2 exacto o no coincide su huella.",
+    "capture_manifest":"Actualizar la captura del período cerrado a la fecha local de hoy.",
+    "plan_scope":"Revisar alcance, plan y política de compras; no seleccionar otra tarjeta.",
+    "unfiled_gate":"Revisar primero DDJJ presentadas para el titular y período exactos.",
+    "uncertain":"Estado de presentación incierto: detener la preparación.",
+    "current_sources":"Revisar perfil y originales de ventas/compras del período.",
+    "typed_current_source":"El original, la consulta o la revisión del inventario no concilian.",
+    "deduction_sources":"Revisar fuentes de retenciones y percepciones.",
+    "prior_history":"Revisar originales y aplicaciones de cinco períodos anteriores.",
+    "current_balances":"Revisar el respaldo de saldos y usos actuales.",
+    "final_scope_and_policy":"La evidencia cambió o la revisión final no concilia.",
+    "source_dir":"Falta el directorio de las fuentes oficiales privadas.",
+    "recurrence":"Falta o no concilia el paquete de hechos y recurrencia.",
+    "drive":"Falta o no concilia el respaldo privado de Drive.",
+    "contradictory_archive":"Hay indicios contradictorios de presentación; no preparar otra DDJJ.",
+    "archive":"Falta o no concilia el índice del archivo de presentación existente.",
+    "archive_missing":"Hay observación de presentación previa; revisar F2051 y acuse ya emitidos.",
+    "archive_scope":"Revisar alcance y referencias del archivo de presentación existente.",
+    "archived_filing_payment":"Revisar el par original/acuse y el VEP o recibo de pago si existe.",
+    "archive_mail":"Revisar archivo de aviso previo sin reenviar.",
+    "final_recheck":"Los archivos cambiaron durante la revisión; revisar de nuevo.",
+    "request":"Revisar la vinculación de los documentos ya capturados.",
+    "acquired_current_sources":"Revisar los originales faltantes o no aceptados.",
+    "scope_and_policy":"Revisar la política y el alcance exactos.",
+    "recurrence_binding":"Revisar que la recurrencia corresponda a los mismos originales y perfil.",
+    "purchase_source_gate":"Completar el cotejo de compras exigido por la política, sin sustituir las fuentes.",
+    "recurrence_proposals":"Resolver solo excepciones de clasificación que no admiten tratamiento vigente probado.",
+    "complete_candidate":"Revisar la correspondencia completa de propuestas y comprobantes.",
+    "final_evidence_recheck":"La evidencia de clasificación u originales cambió; revisar de nuevo.",
+    "technical_missing":"Falta el paquete exacto de hechos y recurrencia.",
+    "technical_complete":"Candidatos técnicos revisados. Falta verificar crédito computable, deducciones, usos y saldos actuales.",
+    "archived_documentary_only":"Archivo de presentación revisado. Verificar estado vigente, pago/imputación y buzón por separado; no repetir acciones.",
+    "lifecycle_manifest":"Revisar referencias y alcance del ciclo documental.",
+    "current_observation":"Revisar la observación actual de presentación.",
+    "input_recheck":"Una referencia privada cambió durante la ejecución; repetir la revisión sin operar.",
+}
+EXCEPTIONS={
+    "invoice_identity_already_in_prior_period","source_identity_exception","source_arithmetic_exception",
+    "document_facts_missing_or_unverified","standing_criterion_amount_outside_scope",
+    "overlapping_criterion_amount_scope","prior_profile_or_rules_changed","no_verified_recurring_pattern",
+    "incomplete_matching_item_history","conflicting_item_or_standing_treatments","current_treatment_incompatible",
+}
+
+
+def _pin(raw):return sha256(raw).hexdigest()
+def _bytes(obj):return json.dumps(obj,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()
+def _need(ok):
+    if not ok:raise ValueError("one_card_pilot_unverified")
+
+
+def _summary(checkpoint,*,review=None,acquired=None,ignored_preparation=False):
+    """Construct a fixed vocabulary output; never serialize a raw report."""
+    checkpoint=checkpoint if checkpoint in CHECKPOINTS else "packet"
+    out=dict(mode="IVA_ONE_CARD_PILOT_READ_ONLY",disposition="HOLD",checkpoint=checkpoint,
+        next_step=CHECKPOINTS[checkpoint],external_actions=0,writer_enabled=False,
+        calculation_authorized=False,presentacion_allowed=False,vep_allowed=False,payment_allowed=False,
+        new_draft_allowed=False,send_allowed=False,card_closure_allowed=False,
+        current_sct_verified=False,source_completeness_verified=False,mailbox_verified=False)
+    if acquired and acquired.get("reported_status")=="already_filed":
+        out["filing_observation"]="already_filed_reported"
+        out["do_not_repeat_filing"]=True
+    if ignored_preparation:out["preparation_refs_ignored_for_already_filed"]=True
+    if acquired and acquired.get("disposition")=="acquired_documentary_review_only":
+        states=acquired.get("source_states",{})
+        out["source_checklist"]={role:STATES.get(states.get(role),"Revisión pendiente") for role in ROLES}
+        out["missing_documentary_roles"]=[role for role in ROLES if states.get(role)=="missing"]
+    if review:
+        observation=review.get("filing_observation")
+        if observation in ("uncertain","unfiled_observed","already_filed_reported"):out["filing_observation"]=observation
+        if review.get("duplicate_filing_reconciliation_required") is True:
+            out["do_not_repeat_filing"]=True
+        technical=review.get("technical",{})
+        if technical:
+            out["technical_candidates_documentary_only"]=technical.get("disposition")=="complete_technical_candidates_only"
+            for name in ("inventory_rows","exception_rows"):
+                count=technical.get(name)
+                if type(count) is int and 0<=count<=200000:out[name]=count
+            counts=technical.get("exception_counts",{})
+            clean={key:v for key,v in counts.items() if key in EXCEPTIONS and type(v) is int and 0<=v<=200000}
+            if clean:out["exception_categories"]=clean
+        archived=review.get("archive_review",{})
+        if archived:
+            out["archived_original_pair_matched"]=review.get("archived_filing_pair_document_matched") is True
+            out["archived_payment_receipt_matched"]=archived.get("payment_document_matched") is True
+            out["archived_vep_observed"]=archived.get("existing_vep_do_not_reissue") is True
+            out["optional_document_conflict"]=review.get("optional_document_review_conflict") is True
+            out["do_not_repeat_notice_without_mailbox_review"]=True
+            out["prior_notice_attachment_observed"]=bool((review.get("archived_mail") or {}).get("exact_filing_attachment_observed") is True)
+    return out
+
+
+def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
+                    drive_dir=None, archive_dir=None, today=None):
+    """Review only explicitly supplied private evidence; no discovery or writer."""
+    stage="packet";acquired=None;ignored=False
+    try:
+        today=datetime.now(TZ).date() if today is None else today
+        _need(type(today) is date)
+        packet_raw=read_private(case_dir,NAME,limit=MAX_REQUEST)
+        packet=read_unique_json(packet_raw)
+        _need(type(packet) is dict and set(packet)=={"format","scope_sha256","capture","recurrence","drive","archive"}
+              and packet["format"]==FORMAT)
+        # Check even ignored references for malformed/duplicate role
+        # declarations, but never read them on the already-filed branch.
+        refs=[packet[k] for k in ("capture","recurrence","drive","archive") if packet[k] is not None]
+        for spec in refs:specimen(spec)
+        stage="scope"
+        scope_raw=read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST)
+        _need(packet["scope_sha256"]==_pin(scope_raw))
+        top_pins={_pin(packet_raw),_pin(scope_raw),*(x["sha256"] for x in refs)}
+        _need(len(top_pins)==2+len(refs) and len({x["name"].casefold() for x in refs})==len(refs))
+        reader=_Pins((_pin(packet_raw),_pin(scope_raw)))
+        stage="capture"
+        cap_raw=reader.read(case_dir,packet["capture"],limit=MAX_CAPTURE,extension=".json")
+        cap=read_unique_json(cap_raw)
+        _need(cap["format"]==FORMAT_TYPED and cap["scope_sha256"]==_pin(scope_raw) and cap["prepare_request"] is None
+              and not top_pins.intersection(_refs(cap)))
+        # Scope and current observation are validated by existing acquisition
+        # gate before reading any recurrence/Drive/archive manifests.
+        if cap["unfiled"]["status"]=="unfiled_observed" and source_dir is None:
+            stage="source_dir"
+            # No invented source folder or claim of successful observation.
+            return _summary(stage)
+        acquired=review_acquired_intake(case_dir,source_dir or case_dir,policy_dir,cap_raw,today=today,history_dir=history_dir)
+        status=acquired.get("reported_status")
+        if acquired.get("disposition")!="acquired_documentary_review_only" and status not in ("already_filed","uncertain"):
+            return _summary(acquired.get("stage"),acquired=acquired)
+        # Files reserved by all declared capture roles and policy cannot be
+        # re-used as the outer recurrence/Drive/archive manifests.
+        plan=read_unique_json(read_private(case_dir,cap["plan"]["name"],limit=MAX_REQUEST))
+        _need(plan["policy_sha256"] not in top_pins)
+        tech=rec=drive=None;arch=None
+        if status=="uncertain":return _summary("uncertain",review={"filing_observation":"uncertain"})
+        if status=="already_filed":
+            ignored=packet["recurrence"] is not None or packet["drive"] is not None
+            if packet["archive"] is not None:
+                stage="archive"
+                _need(archive_dir is not None)
+                ar=reader.read(case_dir,packet["archive"],limit=MAX_REQUEST,extension=".json")
+                arch=read_unique_json(ar)
+                _need(not top_pins.intersection(_refs(arch)) and arch["scope_sha256"]==_pin(scope_raw))
+        else:
+            if packet["archive"] is not None:return _summary("contradictory_archive",acquired=acquired)
+            if packet["recurrence"] is None:return _summary("technical_missing",acquired=acquired)
+            stage="recurrence"
+            rec=reader.read(source_dir,packet["recurrence"],limit=MAX_PACKET,extension=".json")
+            rec_obj=read_unique_json(rec)
+            _need(not top_pins.intersection(_refs(rec_obj)))
+            if packet["drive"] is not None:
+                stage="drive"
+                _need(drive_dir is not None)
+                drive=reader.read(drive_dir,packet["drive"],limit=MAX_MANIFEST,extension=".json")
+                _need(not top_pins.intersection(_refs(read_unique_json(drive))))
+            tech=_bytes(dict(format=TECHNICAL,capture_sha256=_pin(cap_raw),recurrence_sha256=_pin(rec),
+                            drive_manifest_sha256=None if drive is None else _pin(drive)))
+        stage="lifecycle_manifest"
+        lifecycle=_bytes(dict(format=LIFECYCLE,capture_sha256=_pin(cap_raw),scope_sha256=_pin(scope_raw),
+                              technical_sha256=None if tech is None else _pin(tech),archive=arch))
+        reviewed=review_documentary_lifecycle(case_dir,source_dir or case_dir,policy_dir,lifecycle,cap_raw,
+            today=today,technical_request_bytes=tech,recurrence_bytes=rec,history_dir=history_dir,
+            drive_manifest_bytes=drive,drive_source_dir=drive_dir if drive is not None else None,
+            archive_dir=archive_dir if arch is not None else None)
+        stage="input_recheck"
+        reader.recheck()
+        _need(read_private(case_dir,NAME,limit=MAX_REQUEST)==packet_raw and read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST)==scope_raw
+              and review_acquired_intake(case_dir,source_dir or case_dir,policy_dir,cap_raw,today=today,history_dir=history_dir)==acquired)
+        checkpoint=reviewed["stage"]
+        if checkpoint=="technical_preparation":
+            checkpoint="technical_complete" if reviewed.get("technical_disposition")=="complete_technical_candidates_only" else reviewed.get("technical_stage")
+        if checkpoint=="current_observation":checkpoint=reviewed.get("observation_stage",checkpoint)
+        return _summary(checkpoint,review=reviewed,acquired=acquired,ignored_preparation=ignored)
+    except Exception:
+        # No exception string, pathname, hashes or caller-controllable text.
+        return _summary(stage,acquired=acquired if stage!="input_recheck" else None,ignored_preparation=ignored)
+
+
+class _PrivateParser(argparse.ArgumentParser):
+    def error(self,message):
+        self.exit(2,"Argumentos no válidos. Consulte --help.\n")
+
+
+class _Discard:
+    """Only the fixed summary is printed, even if a PDF reader emits warnings."""
+    def write(self,value):return len(value)
+    def flush(self):pass
+
+
+def main(argv=None):
+    parser=_PrivateParser(description=__doc__)
+    parser.add_argument("--private-case-dir",required=True,type=Path)
+    parser.add_argument("--drive-policy-dir",required=True,type=Path)
+    parser.add_argument("--source-dir",type=Path)
+    parser.add_argument("--history-dir",type=Path)
+    parser.add_argument("--drive-capture-dir",type=Path)
+    parser.add_argument("--archive-dir",type=Path)
+    a=parser.parse_args(argv)
+    sink=_Discard()
+    previous_logging_level=logging.root.manager.disable
+    try:
+        # In the command process only. Dependency diagnostics may contain
+        # fragments of malformed private inputs; never echo them to a log.
+        logging.disable(logging.CRITICAL)
+        with redirect_stdout(sink),redirect_stderr(sink):
+            output=review_one_card(a.private_case_dir,policy_dir=a.drive_policy_dir,source_dir=a.source_dir,
+                history_dir=a.history_dir,drive_dir=a.drive_capture_dir,archive_dir=a.archive_dir)
+    finally:
+        logging.disable(previous_logging_level)
+    print(json.dumps(output,ensure_ascii=False,sort_keys=True))
+    # Even a completed documentary checkpoint is still a fiscal HOLD.
+    return 2
+
+
+if __name__=="__main__":
+    sys.exit(main())
