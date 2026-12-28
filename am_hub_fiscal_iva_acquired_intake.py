@@ -23,6 +23,7 @@ from am_hub_fiscal_iva_recurrence import PacketFiles,read_profile,MAX_PACKET,spe
 from am_hub_fiscal_drive_purchases import POLICY_NAME,MAX_MANIFEST
 
 FORMAT="AMHUB-IVA-ACQUIRED-INTAKE-1"
+FORMAT_TYPED="AMHUB-IVA-ACQUIRED-INTAKE-2"
 AUDIT_FORMAT="AMHUB-IVA-ACQUIRED-PRIVATE-AUDIT-1"
 MAX_CAPTURE=65536
 LEDGER_ROLES=("ventas_raw","compras_raw")
@@ -105,7 +106,7 @@ def review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,*,today=
         doc=read_unique_json(capture_bytes)
         _need(type(doc) is dict and set(doc)=={"format","plan","scope_sha256","period","observed_on","unfiled",
               "profile","sources","deductions","prior_history","current_balances","prepare_request"}
-              and doc["format"]==FORMAT and doc["observed_on"]==today.isoformat()
+              and doc["format"] in (FORMAT,FORMAT_TYPED) and doc["observed_on"]==today.isoformat()
               and type(doc["sources"]) is dict and set(doc["sources"])==set(LEDGER_ROLES)
               and type(doc["deductions"]) is dict and set(doc["deductions"])==set(DEDUCTION_ROLES))
         stage="plan_scope"
@@ -136,14 +137,33 @@ def review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,*,today=
         # No subsequent acquisition or input is read before the exact first gate.
         stage="current_sources"
         states={}
+        typed=doc["format"]==FORMAT_TYPED;typed_counts={}
         profile=doc["profile"]
         if profile is None:states["profile"]="missing"
         else:
-            pins.read(source_dir,profile,limit=MAX_PACKET,extension=".json")
+            profile_raw=pins.read(source_dir,profile,limit=MAX_PACKET,extension=".json")
             read_profile(PacketFiles(source_dir),profile,expected_scope,today)
+            if typed:
+                profile_doc=read_unique_json(profile_raw)
+                for name in ("registration_evidence","normative_evidence"):
+                    pins.read(source_dir,profile_doc[name])
             states["profile"]="reviewed_reference_only"
-        for role in LEDGER_ROLES:
-            _,states[role]=_capture(source_dir,pins,doc["sources"][role],extension=".zip")
+        if typed:
+            from am_hub_fiscal_iva_typed_sources import review_typed_ledger,MAX_REVIEW,XLSX,ZIP
+            for role in LEDGER_ROLES:
+                spec=doc["sources"][role]
+                if spec is None:states[role]="missing";continue
+                _need(type(spec) is dict and set(spec)=={"source_kind","file","review","query_evidence"} and spec["source_kind"] in (ZIP,XLSX))
+                raw=pins.read(source_dir,spec["file"],extension=".xlsx" if spec["source_kind"]==XLSX else ".zip")
+                reviewed=pins.read(source_dir,spec["review"],limit=MAX_REVIEW,extension=".json")
+                observation=pins.read(source_dir,spec["query_evidence"])
+                audited=review_typed_ledger(raw=raw,source_kind=spec["source_kind"],role=role,owner=scope.owner,period=scope.period,observed_on=today,review_bytes=reviewed,query_evidence_bytes=observation)
+                if audited["disposition"]=="HOLD":return _held("typed_current_source",role=role)
+                states[role]=audited["disposition"]
+                typed_counts[role]=dict(count=audited["count"],exceptions=audited["document_exceptions"],source_kind=audited["source_kind"])
+        else:
+            for role in LEDGER_ROLES:
+                _,states[role]=_capture(source_dir,pins,doc["sources"][role],extension=".zip")
         # Deliberately do not treat a different layout or partial source as
         # complete. Maintain independent source evidence flags below.
         pre=None;prefiling=None;prepared=None
@@ -189,6 +209,13 @@ def review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,*,today=
             folders={p:{role:Path(history_dir)/p for role in PRIOR_ROLES} for p in prior_periods(scope.period)}
             prior=review_prior_history(folders,raw,expected_manifest_sha256=doc["prior_history"]["sha256"],today=today)
             states["prior_history"]=prior["disposition"]
+            if typed and prior["disposition"]=="historical_five_period_documentary_match":
+                # The historical reader already verifies every original byte.
+                # Reserve its exact manifest pins so a current proof cannot
+                # also serve as a prior-file or later balance observation.
+                prior_pins=[spec["sha256"] for period in m["periods"].values() for spec in period["files"].values()]
+                _need(len(set(prior_pins))==len(prior_pins) and not pins.pins.intersection(prior_pins))
+                pins.pins.update(prior_pins)
         else:states["prior_history"]="missing"
         stage="current_balances"
         if doc["current_balances"] is not None:
@@ -205,7 +232,9 @@ def review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,*,today=
         pins.recheck()
         prep_state="not_requested" if doc["prepare_request"] is None else "awaiting_complete_current_sources"
         if prepared is not None:prep_state=prepared["disposition"]
-        preview_state=prefiling["disposition"] if prefiling is not None else "awaiting_exact_current_sources"
+        preview_state=(prefiling["disposition"] if prefiling is not None else
+                       "typed_inventory_review_only_prefiling_format_not_yet_supported" if typed else "awaiting_exact_current_sources")
+        if typed and doc["prepare_request"] is not None:prep_state="HOLD_typed_prefiling_manifest_not_yet_supported"
         gate=prefiling.get("purchase_source_gate","HOLD_policy_not_checked") if prefiling is not None else "HOLD_policy_not_checked"
         # The packet is a documentary inventory, not a completed preliquidation.
         result=dict(_held("audit_inventory"),disposition="acquired_documentary_review_only",
@@ -218,6 +247,7 @@ def review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,*,today=
                        "vep":"HOLD_requires_verified_filing_and_independent_payable_balance",
                        "draft":"HOLD_requires_official_filed_pair_current_payment_state_and_reviewed_notice",
                    })
+        if typed:result["typed_source_inventory"]=typed_counts
         if prepared is not None:
             # Only aggregate counts in normal output; no raw document facts.
             result["preparation_exceptions"]=prepared.get("exception_rows")

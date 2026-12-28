@@ -323,6 +323,8 @@ def preview_pending_calendar_changes(cards,profiles,old_catalog,new_catalog,*,in
                 counts["existing_scope_unverified"]+=1;continue
             if new["motivo"] and not new["motivo"].startswith("Calendario oficial no disponible"):
                 counts["new_scope_unverified"]+=1;continue
+            if not old["fecha"] and not new["fecha"] and row.get("fecha_limite"):
+                counts["legacy_date_unverified"]+=1;continue
             if old==new and row.get("fecha_limite")==new["fecha"] and m.get("estado")==new["contexto"]["estado"]:
                 counts["unchanged"]+=1;continue
             candidate=apply_resolution(row,new,preserve_legacy_date=False)
