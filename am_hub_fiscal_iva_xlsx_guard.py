@@ -17,13 +17,14 @@ def _xml(raw):
 
 def inspect_xlsx_envelope(raw, *, width, max_rows, max_bytes, max_unpacked,
                           complete_rows=False, allow_missing_dimension=False, allowed_merge=None,
-                          allow_missing_merge=False):
+                          allow_missing_merge=False, allow_header_only=False):
     """Return physical row count; reject ambiguity before openpyxl iteration.
 
     Coordinates are bounded to A..AD; callers still validate schema, every
     cell and exact reader row count with reset_dimensions().
     """
-    _require(type(raw) is bytes and 0 < len(raw) <= max_bytes and 1 <= width <= 30)
+    _require(type(raw) is bytes and 0 < len(raw) <= max_bytes and 1 <= width <= 30
+             and type(allow_header_only) is bool)
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
     rel = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
     pkg = "{http://schemas.openxmlformats.org/package/2006/relationships}"
@@ -74,7 +75,7 @@ def inspect_xlsx_envelope(raw, *, width, max_rows, max_bytes, max_unpacked,
                  and merges[0][0].get("ref") == allowed_merge)
     rows = areas[0].findall(ns+"row")
     end = chr(64+width) if width <= 26 else "A"+chr(64+width-26)
-    _require(2 <= len(rows) <= max_rows and len(rows) == len(areas[0])
+    _require((1 if allow_header_only else 2) <= len(rows) <= max_rows and len(rows) == len(areas[0])
              and (not dimensions or dimensions[0].get("ref") == f"A1:{end}{len(rows)}"))
     for i, row in enumerate(rows, start=1):
         _require(row.get("r") == str(i))

@@ -19,6 +19,7 @@ from am_hub_fiscal_iva_acquisition_plan import MAX_REQUEST
 from am_hub_fiscal_iva_recurrence import PacketFiles, propose_recurrence, MAX_PACKET, money, specimen
 from am_hub_fiscal_iva_typed_sources import ZIP
 from am_hub_fiscal_iva_presentation_observation import strict_evidence_pins
+from am_hub_fiscal_iva_current_deduction_query import empty_query_evidence_pins
 from am_hub_fiscal_drive_purchases import POLICY_NAME, MAX_MANIFEST, policy_for_client, review_packet
 
 FORMAT="AMHUB-IVA-TYPED-TECHNICAL-1"
@@ -96,7 +97,10 @@ def review_typed_technical(case_dir, source_dir, policy_dir, request_bytes, capt
         expected_scope=dict(client=scope_obj["client"],profile=scope_obj["profile"],owner=selected.owner,period=selected.period)
         _need(selected.period==capture["period"] and selected.period<today.strftime("%Y-%m"))
         observation_pins=strict_evidence_pins(case_dir,capture,owner=selected.owner,today=today)
-        _need(not observation_pins.intersection(packet_pins))
+        empty_query_pins=empty_query_evidence_pins(source_dir,capture,owner=selected.owner,today=today)
+        _need(not observation_pins.intersection(empty_query_pins)
+              and not (observation_pins|empty_query_pins).intersection(packet_pins))
+        observation_pins.update(empty_query_pins)
         plan_raw=read_private(case_dir,capture["plan"]["name"],limit=MAX_REQUEST)
         _need(_pin(plan_raw)==capture["plan"]["sha256"])
         plan=read_unique_json(plan_raw)

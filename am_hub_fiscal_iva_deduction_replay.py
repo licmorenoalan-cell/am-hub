@@ -64,10 +64,26 @@ def source_perception_inventory(raw, period, observed):
     return _read_source(raw, "perc", period, observed)
 
 
-def _read_source(raw, kind, period, observed):
+def current_source_inventory(raw, kind, period, observed, *, expected_count):
+    """Current-only verified physical inventory; zero is a row count, not money.
+
+    The caller separately binds the exact review and original query proof.
+    Historical replay functions retain their strict nonempty contract.
+    """
+    require(kind in ("ret", "perc") and type(expected_count) is int
+            and 0 <= expected_count <= MAX_ROWS, "current_source_count")
+    keys, observed_perceptions = _read_source(raw, kind, period, observed,
+        allow_header_only=expected_count == 0)
+    require(len(keys) == expected_count, "current_source_count")
+    return keys if kind == "ret" else observed_perceptions
+
+
+def _read_source(raw, kind, period, observed, *, allow_header_only=False):
     physical = inspect_xlsx_envelope(raw, width=12, max_rows=MAX_ROWS+1,
                                      max_bytes=MAX_BYTES, max_unpacked=25*MAX_BYTES,
-                                     complete_rows=True)
+                                     complete_rows=True, allow_header_only=allow_header_only)
+    if allow_header_only:
+        require(physical == 1, "not_header_only_source")
     wb = load_workbook(BytesIO(raw), read_only=True, data_only=False, keep_links=False)
     try:
         require(wb.sheetnames == ["Hoja1"], "xlsx_layout")
@@ -103,7 +119,7 @@ def _read_source(raw, kind, period, observed):
                 keys.append((regime, agent, when, doc, doc_type, amount))
                 observed_perceptions.append((tax, regime, agent, cert, when, doc, doc_type, amount))
         require(len(keys) == physical-1, "xlsx_reader_count")
-        require(keys, "empty_source")
+        require(keys or allow_header_only and physical == 1, "empty_source")
         return keys, observed_perceptions
     finally:
         wb.close()

@@ -16,7 +16,8 @@ from am_hub_fiscal_card_schedule import TZ
 from am_hub_fiscal_intake import read_unique_json
 from am_hub_fiscal_iva_acquired_intake import _Pins, MAX_CAPTURE
 from am_hub_fiscal_iva_acquisition_plan import MAX_REQUEST
-from am_hub_fiscal_iva_deduction_replay import source, source_perception_inventory, applied, MAX_BYTES
+from am_hub_fiscal_iva_deduction_replay import source_perception_inventory, applied, MAX_BYTES
+from am_hub_fiscal_iva_current_deduction_query import QUERY, EMPTY_STATE, empty_review_requested, review_current_query
 from am_hub_fiscal_iva_historical_replay import read_private, _declared
 from am_hub_fiscal_iva_presentation_observation import strict_evidence_pins
 from am_hub_fiscal_iva_prefiling_readiness import SCOPE_NAME, decode_prefiling_scope
@@ -26,7 +27,6 @@ from am_hub_fiscal_iva_recurrence import MAX_PACKET, PacketFiles, propose_recurr
 from am_hub_fiscal_drive_purchases import POLICY_NAME, MAX_MANIFEST
 
 FORMAT = "AMHUB-IVA-CURRENT-TRIAGE-1"
-QUERY = "AMHUB-IVA-CURRENT-DEDUCTION-QUERY-1"
 BALANCES = "AMHUB-IVA-CURRENT-SCT-QUERY-1"
 ZERO = Decimal("0.00")
 
@@ -201,15 +201,17 @@ def review_current_triage(case_dir, source_dir, policy_dir, history_dir, request
             raw = read_private(source_dir, item["file"]["name"], limit=MAX_BYTES)
             review_raw = read_private(source_dir, item["review"]["name"], limit=MAX_REQUEST)
             _need(_hash(raw) == item["file"]["sha256"] and _hash(review_raw) == item["review"]["sha256"])
-            review = read_unique_json(review_raw)
-            _need(type(review) is dict and set(review) == {"format", "scope", "role", "coverage", "file_sha256", "query_evidence", "row_count"} and
-                  review["format"] == QUERY and review["scope"] == scope and review["role"] == role and
-                  review["coverage"] == "complete_exact_filter_reviewed" and review["file_sha256"] == _hash(raw) and
-                  type(review["row_count"]) is int and review["row_count"] > 0)
-            pins.read(source_dir, review["query_evidence"])
-            rows = source(raw, "ret", selected.period, today) if kind == "ret" else source_perception_inventory(raw, selected.period, today)[1]
-            _need(len(rows) == review["row_count"])
+            if empty_review_requested(review_raw):
+                _need(item["review"]["name"].lower().endswith(".json"))
+            rows, source_state = review_current_query(raw,review_raw,owner=selected.owner,period=selected.period,
+                today=today,scope_sha256=capture["scope_sha256"],role=role,
+                read_proof=lambda ref:pins.read(source_dir,ref))
             counts[role] = _counts(rows, old[kind], kind)
+            counts[role]["source_observation"] = source_state
+            if source_state == EMPTY_STATE:
+                # A zero-row document records zero rows, not an amount that
+                # can be applied, deducted or treated as available credit.
+                counts[role]["observed_documentary_amounts_only"] = None
         stage = "current_sct_queries"
         item = capture["current_balances"]
         if item is None:
@@ -248,6 +250,8 @@ def review_current_triage(case_dir, source_dir, policy_dir, history_dir, request
                    "five_month_prior_inventory_not_complete_legal_history", "no_hit_not_proof_unused",
                    "prior_perception_applied_certificate_absent", "signed_reversals_require_linkage",
                    "customs_and_special_regimes_not_proven", "current_sct_layout_and_movements_unverified",
-                   "no_tax_determination_or_payable"])
+                   "no_tax_determination_or_payable"]+
+                   (["header_only_query_not_proof_of_zero_deductions_or_availability"]
+                    if any(row["source_observation"]==EMPTY_STATE for row in counts.values()) else []))
     except Exception:
         return _hold(stage)

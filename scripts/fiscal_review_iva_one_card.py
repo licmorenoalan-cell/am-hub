@@ -14,6 +14,7 @@ from am_hub_fiscal_iva_acquired_intake import MAX_CAPTURE,FORMAT_TYPED,_Pins,rev
 from am_hub_fiscal_iva_acquisition_plan import MAX_REQUEST
 from am_hub_fiscal_iva_documentary_lifecycle import FORMAT as LIFECYCLE,review_documentary_lifecycle
 from am_hub_fiscal_iva_current_triage import FORMAT as TRIAGE,review_current_triage
+from am_hub_fiscal_iva_current_deduction_query import EMPTY_STATE,NONEMPTY_STATE
 from am_hub_fiscal_iva_historical_replay import read_private
 from am_hub_fiscal_iva_prefiling_readiness import SCOPE_NAME
 from am_hub_fiscal_iva_recurrence import MAX_PACKET,specimen
@@ -32,6 +33,7 @@ STATES={
     "typed_inventory_review_only":"Inventario documental revisado",
     "empty_export_and_observation_review_only":"Exportación vacía y consulta revisadas; no prueba de saldo cero",
     "no_rows_not_zero":"Consulta sin filas; no equivale a cero",
+    EMPTY_STATE:"Exportación original sin filas y consulta exacta revisadas; no acredita deducción cero",
     "partial":"Cobertura parcial",
     "captured_pin_only":"Archivo identificado, no validado",
     "unsupported_or_unverified_inventory":"Formato o inventario no verificable",
@@ -121,15 +123,25 @@ def _triage_summary(report):
     counts=report.get("deduction_triage");cover=report.get("sct_query_coverage")
     if type(counts) is not dict or set(counts)!={"source_ret","source_perc"} or type(cover) is not dict or set(cover)!={"balance_query","uses_query"}:
         return dict(current_triage_checkpoint="request",current_triage_next_step=TRIAGE_STEPS["request"],current_triage_documentary_only=False)
-    clean={}
+    clean={};observations={}
     for role in ("source_ret","source_perc"):
         row=counts[role]
         if type(row) is not dict or any(type(row.get(k)) is not int or not 0<=row[k]<=200000 for k in TRIAGE_COUNTS):
             return dict(current_triage_checkpoint="request",current_triage_next_step=TRIAGE_STEPS["request"],current_triage_documentary_only=False)
+        state=row.get("source_observation")
+        if (state not in (EMPTY_STATE,NONEMPTY_STATE)
+                or (state==EMPTY_STATE and (any(row[k]!=0 for k in TRIAGE_COUNTS)
+                                              or "observed_documentary_amounts_only" not in row
+                                              or row.get("observed_documentary_amounts_only") is not None))
+                or (state==NONEMPTY_STATE and row["rows"]<=0)):
+            return dict(current_triage_checkpoint="request",current_triage_next_step=TRIAGE_STEPS["request"],current_triage_documentary_only=False)
         clean[role]={k:row[k] for k in TRIAGE_COUNTS}
+        observations[role]=("Exportación original sin filas y consulta exacta revisadas; no acredita deducción cero"
+                            if state==EMPTY_STATE else "Exportación con filas y consulta exacta revisadas")
     if any(type(v) is not str or v not in TRIAGE_COVERAGE for v in cover.values()) or type(report.get("historical_period_count")) is not int or report["historical_period_count"]!=5:
         return dict(current_triage_checkpoint="request",current_triage_next_step=TRIAGE_STEPS["request"],current_triage_documentary_only=False)
     return dict(out,current_triage_documentary_only=True,current_deduction_exception_counts=clean,
+                current_deduction_source_observation=observations,
                 current_sct_query_coverage={k:cover[k] for k in ("balance_query","uses_query")},
                 current_prior_period_count=5)
 

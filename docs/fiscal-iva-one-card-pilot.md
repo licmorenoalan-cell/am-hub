@@ -148,7 +148,14 @@ automáticamente documentos de otros expedientes.
 
 Para un rol no adquirido, utilizar `null`; una deducción con
 `coverage:"no_rows_observed"` requiere una revisión existente y
-`file:null`. La ausencia nunca prueba importe cero.
+`file:null`. La ausencia nunca prueba importe cero. Si existe un XLSX
+original de consulta vigente genuinamente vacío (encabezado físico exacto
+y ninguna fila de datos), seleccionalo como `coverage:"complete"` junto
+con el JSON de revisión explícita
+`complete_exact_filter_empty_export_reviewed`, conteo entero 0 y evidencia
+distinta de la consulta exacta. Ver
+[contrato documental vacío](fiscal-iva-current-triage.md#caso-documental-vacío-en-el-período-actual).
+No fabricar una exportación ni sustituir una observación sin archivo.
 
 ```sh
 python -m scripts.fiscal_review_iva_one_card \
@@ -235,7 +242,8 @@ roles están presentes el lector [triaje vigente](fiscal-iva-current-triage.md)
 reaplica sus controles, incluyendo nueva revisión técnica y relectura final
 de huellas (no confía en resultados cacheados). Concilia únicamente
 excepciones documentales y devuelve recuentos de posibles colisiones,
-restituciones y cobertura de consultas, nunca importes de deducciones,
+restituciones y cobertura de consultas (incluida la distinción expresa de
+una exportación original con cero filas revisada), nunca importes de deducciones,
 saldo declarado anterior, datos de comprobantes ni saldo disponible.
 El expediente externo se coteja de nuevo al terminar; si cambió, HOLD
 sin devolver un resultado positivo de triaje. La ruta ya presentada o
