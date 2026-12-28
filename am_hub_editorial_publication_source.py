@@ -1,7 +1,7 @@
 """Current-version publication references; no publication or external fetch."""
 from urllib.parse import urlsplit
 from sqlalchemy import select
-from am_hub_editorial import ASSETS, Conflict, _scope, now, valid_url
+from am_hub_editorial import ASSETS, MEDIA_TYPES, MOV_GUIDANCE, QUICKTIME_MIME, Conflict, _scope, now, valid_url
 from am_hub_editorial_weekly import can_manage_calendar
 from am_hub_editorial_internal_review import requires_portal_approval
 
@@ -36,7 +36,7 @@ def source(repo, ident, revision, number):
         if piece.get('asset') == number and (strict or not piece.get('legacy_id')):
             asset=conn.execute(select(ASSETS.c.name,ASSETS.c.mime,ASSETS.c.payload).where(
                 _scope(ASSETS,repo.client,piece=ident,version=number))).first()
-            if asset and asset.mime in ('image/png','image/jpeg','video/mp4'):
+            if asset and asset.mime in MEDIA_TYPES:
                 return dict(kind='asset',name=asset.name,mime=asset.mime,payload=asset.payload,number=number)
         if strict:
             return dict(kind='missing', message=f'v{number}: falta el archivo final exacto autorizado en el portal.')
@@ -75,11 +75,14 @@ def render(repo,p,ui,attempt,*,opened=False):
     elif target['kind']=='asset':
         ui.caption(f"v{p['number']} vigente · archivo adjunto de esta versión aprobada: {target['name']}")
         if ui.button('Abrir versión para publicar',key=key,type='primary'):
-            import base64
+            from am_hub_editorial_media_preview import inline_creative
             from streamlit import components
-            url='data:'+target['mime']+';base64,'+base64.b64encode(target['payload']).decode('ascii')
-            tag=(f'<video controls playsinline src="{url}"></video>' if target['mime']=='video/mp4' else f'<img alt="Archivo de la versión aprobada" src="{url}">')
-            components.v1.html('<style>img,video{max-width:100%;max-height:500px}</style>'+tag,height=510)
+            tag, download = inline_creative(target["name"], target["mime"], target["payload"],
+                                             alt="Archivo de la versión aprobada")
+            if target["mime"] == QUICKTIME_MIME:
+                ui.caption(MOV_GUIDANCE)
+            components.v1.html('<style>img,video{max-width:100%;max-height:500px}</style>'+tag+download,
+                               height=550 if download else 510)
     else:
         ui.caption(target['message'])
         if opened and target['kind']=='missing' and canva_url(p.get('url','')) and can_manage_calendar(repo):
