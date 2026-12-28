@@ -180,3 +180,163 @@ def rehearse_preparation_preview_fixture(case_directory,source_directory,request
                                       "reviewed_recipient_mailbox_and_exact_attachments","independent_draft_and_sent_readback"])
     except Exception:
         return _held(stage)
+
+
+def _typed_held(stage, **extra):
+    return dict(_held(stage), mode="IVA_TYPED_ONE_CARD_PREVIEW_REHEARSAL_ONLY",
+                fixture_only=True, writer_enabled=False, source_completeness_verified=False,
+                current_sct_verified=False, actual_filing_verified=False,
+                new_draft_allowed=False, send_allowed=False, card_closure_allowed=False, **extra)
+
+
+def rehearse_typed_one_card_preview_fixture(case_directory,source_directory,selection_name,recurrence_name,
+                 preview_files,reviewed_scope,reviewed_input,*,observed_at,
+                 drive_policy_dir,history_dir):
+    """Exercise the *actual* names-only V2 one-card flow and independent preview.
+
+    Synthetic DEMO/00 only, same existing reviewed fixture contract as the
+    legacy rehearsal. Deliberately restricted to official-only ordinary ARS
+    A subset with independently reviewed empty current ordinary R/P exports.
+    Fixed-width inputs and balance/use controls are separately supplied in
+    the synthetic preview; they are never derived from documentary evidence.
+    Nothing is written, downloaded, filed, applied, paid, sent or exposed.
+    """
+    from scripts.fiscal_review_iva_one_card import review_one_card, STATES
+    from am_hub_fiscal_iva_capture_selection import assemble_selected_capture
+    from am_hub_fiscal_iva_current_deduction_query import EMPTY_STATE
+    from am_hub_fiscal_iva_typed_technical import FORMAT as TECHNICAL, review_typed_technical
+    from am_hub_fiscal_iva_recurrence import MAX_PACKET, propose_recurrence
+    stage="fixture_scope"
+    try:
+        scope,reviewed=deepcopy((reviewed_scope,reviewed_input))
+        # Before reading any local path, reject real/unreviewed scopes.
+        _check_scope(scope,reviewed,observed_at,None)
+        _need(scope.cuit.startswith("00") and type(preview_files) is dict)
+        files=dict(preview_files)
+        _need(set(files)==ROLES and all(type(v) is bytes and
+              sha256(v).hexdigest()==reviewed.manifest["files"][k]["sha256"] for k,v in files.items()))
+        raw_scope=read_private(case_directory,SCOPE_NAME,limit=65536)
+        projection=read_unique_json(raw_scope)
+        expected_scope=dict(client=scope.client, profile=scope.profile, owner=scope.cuit, period=scope.period)
+        _need((projection["client"],projection["profile"],projection["card"],projection["cuit"],projection["period"])==
+              (scope.client,scope.profile,scope.card,scope.cuit,scope.period)
+              and projection["reviewed_card_revision"]==scope.card_rev
+              and projection["reviewed_agenda_revision"]==scope.agenda_rev)
+        day=observed_at.astimezone(TZ).date()
+        stage="capture_selection"
+        # Capture gate itself checks exact reviewed unfiled observation BEFORE
+        # optional current files. The same selection is exercised by one-card.
+        assembly=assemble_selected_capture(case_directory,source_directory,drive_policy_dir,
+            selection_name,today=day,history_dir=history_dir)
+        capture_raw=assembly.capture_bytes
+        capture=read_unique_json(capture_raw)
+        _need(capture["scope_sha256"]==sha256(raw_scope).hexdigest()
+              and capture["unfiled"]["status"]=="unfiled_observed")
+        recurrence_raw=read_private(source_directory,recurrence_name,limit=MAX_PACKET)
+        recurrence=read_unique_json(recurrence_raw)
+        _need(recurrence["scope"]==expected_scope)
+        args=dict(source_dir=source_directory,policy_dir=drive_policy_dir,history_dir=history_dir,
+                  today=day,capture_selection_name=selection_name,recurrence_name=recurrence_name)
+        stage="one_card_documentary"
+        summary=review_one_card(case_directory,**args)
+        _need(summary["disposition"]=="HOLD" and summary["checkpoint"]=="technical_complete"
+              and summary["technical_candidates_documentary_only"] is True
+              and summary["current_triage_checkpoint"]=="documentary_triage"
+              and summary["current_triage_documentary_only"] is True
+              and summary["current_prior_period_count"]==5
+              and summary["current_sct_query_coverage"]["balance_query"]=="complete_reviewed"
+              and summary["current_sct_query_coverage"]["uses_query"] in ("complete_reviewed","no_rows_observed")
+              and summary["external_actions"]==0
+              and not any(v for k,v in summary.items() if k.endswith(("_allowed","_verified","_authorized")))
+              and summary["writer_enabled"] is False)
+        stage="independent_empty_queries"
+        for role in ("source_ret","source_perc"):
+            _need(summary["source_checklist"][role]==STATES[EMPTY_STATE]
+                  and summary["current_deduction_exception_counts"][role]["rows"]==0)
+        # Independent reviewed six-file fixture input is mandatory, even
+        # when a real-shaped documentary inventory happens to contain zero
+        # rows. Never create or clear a TXT from the current query observation.
+        _need(files["retenciones"]==b"" and files["percepciones"]==b""
+              and reviewed.control["amounts"]["retenciones"]=="0.00"
+              and reviewed.control["amounts"]["percepciones"]=="0.00")
+        stage="typed_technical"
+        technical_request=encode(dict(format=TECHNICAL,
+            capture_sha256=sha256(capture_raw).hexdigest(),
+            recurrence_sha256=sha256(recurrence_raw).hexdigest(),drive_manifest_sha256=None))
+        technical=review_typed_technical(case_directory,source_directory,drive_policy_dir,
+            technical_request,capture_raw,recurrence_raw,today=day,history_dir=history_dir,
+            _reserved_selection_pin=assembly.selection_ref["sha256"])
+        _need(technical["disposition"]=="complete_technical_candidates_only"
+              and technical["purchase_source_gate"]=="official_only_explicit"
+              and technical["inventory_rows"]==summary["inventory_rows"]
+              and technical["calculation"]=="HOLD"
+              and not any(v for k,v in technical.items() if k.endswith(("_allowed","_verified")))
+              and technical["writer_enabled"] is False and technical["external_actions"]==0)
+        stage="inventory_bridge"
+        # Reuse the existing actual recurrence engine and native parser,
+        # not totals supplied by a caller. Independently compare every
+        # source row to the fixed-width reviewed fixture input, even if
+        # aggregate totals would happen to be identical.
+        reader=PacketFiles(source_directory)
+        proposals=propose_recurrence(source_directory,recurrence_raw,today=day,_prepared_reader=reader)
+        _need(proposals["disposition"]=="recurrence_proposals_complete"
+              and proposals["exception_rows"]==0 and proposals["calculation"]=="HOLD"
+              and not any(v for k,v in proposals.items() if k.endswith(("_allowed","_verified")))
+              and proposals["external_actions"]==0)
+        native_reader=PacketFiles(source_directory)
+        inventory,_=raw_inventory(native_reader,recurrence["sources"],expected_scope,day)
+        from_native=_native_inventory(inventory,proposals["classifications"])
+        independent=_fixed_inventory(files,scope.period,scope.cuit)
+        _need(from_native==independent and len(from_native)==technical["inventory_rows"]
+              and proposals["inventory_rows"]==len(from_native))
+        # The existing V2 technical subset only exposes candidate debit
+        # and *potential* credit. Do not infer eligibility from the match;
+        # the independent synthetic fixture explicitly stipulates reviewed
+        # full-credit inputs and balances, under its own contract.
+        native_debit=sum((v[2] for k,v in from_native.items() if k[0]=="ventas"),ZERO)
+        native_credit=sum((v[2] for k,v in from_native.items() if k[0]=="compras"),ZERO)
+        _need(technical["technical_candidates_ars"]==dict(
+            sale_debit=f"{native_debit:.2f}",potential_purchase_credit=f"{native_credit:.2f}"))
+        stage="independent_preview"
+        preview=preview_calculation_fixture(_StaticReader(scope,reviewed,observed_at),files)
+        _need(preview["mode"]=="FIXTURE_ESTIMATE_ONLY" and preview["external_actions"]==0
+              and not any(v for k,v in preview.items() if k.endswith(("_allowed","_verified"))))
+        stage="final_recheck"
+        # Re-evaluate the actual one-card chain and independently recheck
+        # every original cached in the native/recurrence readers. The
+        # assembly checks all selected file/review/proof bytes and scope.
+        def recheck_selected():
+            assembly.recheck()
+            for cached in (reader,native_reader):
+                for name,raw in cached.cache.items():
+                    _need(read_private(source_directory,name,limit=len(raw))==raw)
+            _need(read_private(case_directory,SCOPE_NAME,limit=len(raw_scope))==raw_scope
+                  and read_private(source_directory,recurrence_name,limit=len(recurrence_raw))==recurrence_raw)
+        recheck_selected()
+        _need(review_one_card(case_directory,**args)==summary)
+        # Equal aggregate summaries cannot substitute for immutable evidence.
+        recheck_selected()
+        audit=dict(typed_capture_sha256=sha256(capture_raw).hexdigest(),
+                   recurrence_revision=sha256(recurrence_raw).hexdigest(),
+                   independent_preview_input_revision=preview["input_revision"],
+                   preview_revision=reviewed.revision(),
+                   classification_inventory=len(from_native),
+                   preview_totals={k:str(preview[k]) for k in
+                       ("debito","credito","tecnico_arca","tecnico_favor","libre_previo_neto",
+                        "deducciones_netas","saldo_pagar","libre_favor")},
+                   notice_state="HOLD_requires_verified_official_filing_and_independent_notice_review")
+        # Fixed, aggregate synthetic output only. The two independently
+        # supplied controls and preview totals are not a real tax result.
+        return dict(_typed_held("audit_rehearsed"),
+            disposition="typed_fixture_chain_matched_no_fiscal_authority",
+            inventory_rows=len(from_native),one_card_documentary_matched=True,
+            independent_fixed_width_inventory_matched=True,
+            current_empty_queries_documentary_only=True,
+            audit_packet=audit,audit_sha256=fixture_pin(audit),
+            handoff_requires=["verified_official_source_scope_and_current_unfiled_authority",
+                              "verified_current_credit_deduction_eligibility_and_balance_uses",
+                              "separate_authorized_filing_and_official_accepted_pair",
+                              "independent_payment_state_and_verified_existing_voucher_if_payable",
+                              "reviewed_recipient_mailbox_and_independent_draft_sent_readback"])
+    except Exception:
+        return _typed_held(stage)
