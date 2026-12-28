@@ -349,6 +349,13 @@ def extraer_perfil_constancia_pdf(contenido: bytes) -> dict[str, str]:
     return perfil
 
 
+# Shared exactly with the independent read-only diagnostic; no change to
+# legacy extraction, storage or calculation behaviour.
+CM05_LEGACY_ROW_PATTERN = re.compile(
+    r"(?m)^(9\d{2})\s+(.+?)\s+([01],[0-9]{4})\s+([01],[0-9]{4})\s+([01],[0-9]{4})"
+)
+
+
 def extraer_cm05_pdf(contenido: bytes) -> dict:
     """Extrae ejercicio y coeficientes unificados de una DDJJ anual CM05."""
     try:
@@ -365,10 +372,7 @@ def extraer_cm05_pdf(contenido: bytes) -> dict:
     ejercicio_match = re.search(r"\b(20\d{2})00\s+(?:Original|Rectificativa)", texto, re.I)
     cuit_match = re.search(r"\b(\d{2}-\d{8}-\d)\b", texto)
     filas = []
-    patron = re.compile(
-        r"(?m)^(9\d{2})\s+(.+?)\s+([01],[0-9]{4})\s+([01],[0-9]{4})\s+([01],[0-9]{4})"
-    )
-    for codigo, jurisdiccion, coef_ingresos, coef_gastos, coef_unificado in patron.findall(texto):
+    for codigo, jurisdiccion, coef_ingresos, coef_gastos, coef_unificado in CM05_LEGACY_ROW_PATTERN.findall(texto):
         filas.append({
             "codigo": codigo,
             "jurisdiccion": re.sub(r"\s+", " ", jurisdiccion).strip(),

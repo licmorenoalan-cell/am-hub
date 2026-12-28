@@ -348,3 +348,116 @@ def review_historical_packet(source_zip, applied_xml, ddjj, acuse, *, owner, per
         return dict(base,reason=str(e))
     except Exception:
         return dict(base,reason="pair_or_scope_unverified")
+
+
+CURRENT_FORMAT="AMHUB-ARBA-CURRENT-DEDUCTIONS-1"
+CURRENT_MAX_MANIFEST=65536
+
+
+def _current_held(**extra):
+    return dict(mode="ARBA_LOCAL_CURRENT_SOURCE_INVENTORY_ONLY",disposition="HOLD",calculation="HOLD",
+                presentacion_allowed=False,import_allowed=False,vep_allowed=False,draft_allowed=False,payment_allowed=False,
+                eligibility_verified=False,authority_verified=False,source_completeness_verified=False,
+                independent_availability_verified=False,prior_applied_usage_verified=False,
+                current_no_rows_verified=False,external_actions=0,**extra)
+
+
+def review_current_source_inventory(source_zip,*,owner,period,observed_on,source_sha256,today=None):
+    """Inventory current ARBA local deduction *download*, before any DDJJ.
+
+    The exact observed native source ZIP is the same download consumed by
+    historical reconciliation. Do not require a future R606M or applied XML
+    or manufacture either. Owner/period are embedded in its member filenames,
+    not issuer authentication or prefiling status. Counts and monetary amounts
+    are diagnostic raw source inventory only, never allowable deductions.
+    """
+    from am_hub_fiscal_card_schedule import TZ
+    try:
+        today=datetime.now(TZ).date() if today is None else today
+        owner=_cuit(owner)
+        need(type(today) is date and type(observed_on) is date and observed_on==today and
+             type(period) is str and re.fullmatch(r"20[0-9]{2}-(?:0[1-9]|1[0-2])",period) and
+             period<today.strftime("%Y-%m"),"closed_period_and_current_observation_required")
+        if source_zip is None:
+            need(source_sha256 is None,"missing_source_with_pin")
+            return _current_held(source_state="missing_original_not_zero")
+        need(type(source_zip) is bytes and 0<len(source_zip)<=MAX_BYTES and type(source_sha256) is str
+             and re.fullmatch(r"[a-f0-9]{64}",source_sha256) and sha256(source_zip).hexdigest()==source_sha256,"source_pin")
+        # Keep the existing historical reader's exact inventory boundary.
+        # An absent or empty member may indicate a different download layout
+        # or failed filter, never zero. No observed native empty ZIP exists.
+        inventory=_source(source_zip,owner,period)
+        def amounts(rows):
+            gross=sum((r[-1] for r in rows if r[-1]>ZERO),ZERO)
+            reversals=-sum((r[-1] for r in rows if r[-1]<ZERO),ZERO)
+            return dict(gross=f"{gross:.2f}",refunds=f"{reversals:.2f}",net=f"{gross-reversals:.2f}")
+        roles={}
+        holds=["source_query_and_current_issuer_authority_not_verified","other_deduction_schemes_not_covered",
+               "prior_applied_usage_and_current_eligibility_not_verified","no_automatic_inclusion"]
+        for role,rows in inventory.items():
+            groups=Counter(r[:-1] for r in rows)
+            result=dict(records=len(rows),repeated_identity_groups=sum(n>1 for n in groups.values()))
+            if result["repeated_identity_groups"]:holds.append("repeated_source_identity_requires_review_"+role)
+            if role=="B":
+                # Never add unlike reported currency codes into a supposed
+                # single local-credit amount. No FX, allocation or reverse
+                # code position inference, even if another period matched.
+                result.update(by_reported_currency_code={code:dict(records=len(selected),**amounts(selected))
+                    for code in sorted({r[3] for r in rows}) for selected in ([r for r in rows if r[3]==code],)},
+                    account_code_counts=dict(sorted(Counter(r[4] for r in rows).items())),
+                    non_peso_records=sum(r[3]!="1" for r in rows))
+                if result["non_peso_records"]:holds.append("bank_foreign_currency_no_conversion_or_inclusion")
+            else:
+                result["reported_amounts"]=amounts(rows)
+                if role=="P":
+                    result["blank_document_records"]=sum(r[2]=="  " for r in rows)
+                    if result["blank_document_records"]:holds.append("blank_document_identity_not_proven")
+                # A reference can recur at distinct dates even when all
+                # literal rows are unique. Hold that candidate separately;
+                # no rule assumes equivalent legal certificates.
+                document_groups=Counter((r[0],*r[2:-1]) for r in rows
+                    if role=="R" or r[2]!="  ")
+                result["repeated_document_reference_groups"]=sum(n>1 for n in document_groups.values())
+                if result["repeated_document_reference_groups"]:holds.append("repeated_document_reference_requires_review_"+role)
+            roles[role]=result
+        return dict(_current_held(),disposition="current_source_inventory_review_only",source_state="native_p_r_b_nonempty_original",
+                    roles=roles,holds=holds,unreported_roles="unknown_not_zero",allowable_deductions=None)
+    except Hold as e:
+        return _current_held(source_state="unverified_original_or_unsupported_layout_not_zero",reason=str(e))
+    except Exception:
+        return _current_held(source_state="unverified_original_or_scope_not_zero",reason="source_or_scope_unverified")
+
+
+def review_current_source_packet(directory,manifest_bytes,*,today=None):
+    """Operator-local read-only wrapper; explicit manual scope, not AM Hub grant.
+
+    Same private-file reader as historical IVA replay; the only supported
+    external input is a pinned ZIP from a selected ARBA local account. The
+    supplied observation date selects this review, but does not authenticate
+    portal provenance or verify completeness of any independent deduction.
+    """
+    from am_hub_fiscal_intake import read_unique_json
+    from am_hub_fiscal_iva_historical_replay import read_private
+    from am_hub_fiscal_iva_recurrence import specimen
+    try:
+        need(type(manifest_bytes) is bytes and 0<len(manifest_bytes)<=CURRENT_MAX_MANIFEST,"manifest_bound")
+        doc=read_unique_json(manifest_bytes)
+        need(type(doc) is dict and set(doc)=={"format","route","owner_cuit","period","observed_on","source"}
+             and doc["format"]==CURRENT_FORMAT and doc["route"]==["IIBB","BUENOS AIRES"],"manifest_scope")
+        observed=date.fromisoformat(doc["observed_on"])
+        need(observed.isoformat()==doc["observed_on"],"observation_date")
+        spec=doc["source"]
+        preflight=review_current_source_inventory(None,owner=doc["owner_cuit"],period=doc["period"],
+                                                      observed_on=observed,source_sha256=None,today=today)
+        if preflight.get("source_state")!="missing_original_not_zero":return preflight
+        if spec is None:return preflight
+        else:
+            specimen(spec);need(spec["name"].casefold().endswith(".zip"),"source_extension")
+            pin=spec["sha256"];raw=read_private(directory,spec["name"],limit=MAX_BYTES)
+        result=review_current_source_inventory(raw,owner=doc["owner_cuit"],period=doc["period"],
+                                                observed_on=observed,source_sha256=pin,today=today)
+        if result["disposition"]=="current_source_inventory_review_only":
+            need(sha256(read_private(directory,spec["name"],limit=MAX_BYTES)).hexdigest()==pin,"source_changed")
+        return result
+    except Exception:
+        return _current_held(source_state="unverified_manifest_or_private_file_not_zero")
