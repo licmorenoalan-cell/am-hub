@@ -1,0 +1,32 @@
+# An independent, read-only advisory receipt audit. This is NOT the
+# zoho-native-fixtures ARM control and must never be made its substitute.
+name: Evidencia historica ARM (solo auditoria)
+
+on:
+  push:
+    branches: [codex/ci-native-scope-audit]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  historical-native-scope-advisory:
+    if: github.repository == 'licmorenoalan-cell/am-hub' && github.ref == 'refs/heads/codex/ci-native-scope-audit' && github.event_name == 'push'
+    name: Cotejo documental ARM previo (no ejecucion ARM del candidato)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Obtener solo el codigo revisado de auditoria
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Ensayar el auditor sin credenciales
+        run: python3 -m unittest discover -s tests -p 'test_ci_native_scope_audit.py'
+      - name: Leer metadatos oficiales y cotejar alcance exacto (solo evidencia)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.ci_native_scope_audit --online
