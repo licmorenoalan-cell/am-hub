@@ -11,6 +11,7 @@ from am_hub_fiscal_calendar_comarb_capture import (
     _NoRedirect, fetch_annual_comarb, capture_annual_comarb, compare_public_capture,
 )
 from am_hub_fiscal_calendar_publications import watch_publication_coverage
+from am_hub_fiscal_calendar_monthly_readiness import monthly_readiness
 
 COMARB_INDEX = "https://www.ca.gob.ar/ordenamiento-juridico/resoluciones-generales-orden/vencimiento"
 MAX_HTML = 2_000_000
@@ -122,16 +123,20 @@ def review_public_sources(catalog, *, as_of, horizon_months=12):
     except Exception:
         discovery = dict(disposition="HOLD", reason="comarb_index_fetch_unverified")
     comparisons = []
+    captures = []
     for candidate in discovery.get("annual_candidates", []):
         try:
             capture = capture_annual_comarb(fetch_annual_comarb(candidate["url"]),
                                             source_url=candidate["url"], as_of=as_of)
             comp = compare_public_capture(catalog, capture)
+            captures.append(capture)
         except Exception:
             comp = dict(disposition="HOLD", reason="annual_fetch_unverified")
         comparisons.append(dict(period_year=candidate["period_year"], comparison=comp))
+    arba_capture = None
     try:
-        arba = compare_arba_capture(catalog, capture_arba(fetch_arba(), as_of=as_of))
+        arba_capture = capture_arba(fetch_arba(), as_of=as_of)
+        arba = compare_arba_capture(catalog, arba_capture)
     except Exception:
         arba = dict(disposition="HOLD", reason="arba_fetch_unverified")
     # Do not infer that absent/failed sources have zero changes or zero obligations.
@@ -145,4 +150,9 @@ def review_public_sources(catalog, *, as_of, horizon_months=12):
                 agip="manual_exact_regime_revision_review_required",
                 annual_and_special_obligations="explicit_enrollment_and_separate_review_only",
                 published_revision_effect="unknown_until_independently_reviewed",
+                monthly_readiness=monthly_readiness(catalog, as_of=as_of, horizon_months=horizon_months,
+                                                    comarb_captures=captures, arba_capture=arba_capture,
+                                                    comarb_observation_complete=(discovery.get("disposition") == "candidate_links_only"
+                                                        and bool(comparisons) and all(c["comparison"].get("disposition") == "public_comparison_only"
+                                                                                     for c in comparisons))),
                 missing_dates="unknown_not_zero")
