@@ -389,3 +389,106 @@ def test_partial_structured_sct_coverage_visible_but_not_promoted(tmp_path,monke
     assert r["checkpoint"]=="technical_complete" and r["current_triage_checkpoint"]=="accepted_prior_history",r
     assert r["current_sct_documentary_query_coverage"]==dict(balance_query="partial",uses_query="no_rows_observed")
     assert not r["current_sct_verified"] and not r["current_triage_documentary_only"]
+
+
+def test_operator_handoff_groups_current_and_historical_requirements(tmp_path,monkeypatch):
+    f,_,bundle=triage_fixture(tmp_path,monkeypatch)
+    case,src,_,cap,_=f
+    cap["prior_history"]=None
+    cap["deductions"]["source_ret"]["coverage"]="partial"
+    cap["deductions"]["source_perc"]=dict(coverage="no_rows_observed",file=None,
+        review=save(src,"perc-unavailable.txt",b"SYNTHETIC no rows without export"))
+    bundle["balance_query"]["coverage"]="partial"
+    cap["current_balances"]=save(src,"partial-sct.json",bundle)
+    names(f,monkeypatch)
+    before=snapshot(tmp_path);r=run(f,history=None);safe(r)
+    h=r["operator_review_handoff"]
+    assert r["checkpoint"]=="technical_complete" and r["current_triage_checkpoint"]=="accepted_prior_history",r
+    assert h["period"]==CURRENT and h["observed_on"]==TODAY.isoformat()
+    assert h["review_freshness"]=="same_local_day_capture_only_recheck_before_reuse"
+    by_role={item["role"]:item for item in h["requirements"]}
+    assert by_role["unfiled_observation"]["status"]=="documentary_review_only"
+    assert by_role["registration_review"]["status"]=="documentary_review_only"
+    assert by_role["source_ret"]["status"]=="partial" and by_role["source_perc"]["status"]=="no_rows_observed_without_original"
+    assert by_role["prior_filed_pair"]["periods"]==["2026-11"]
+    assert by_role["prior_deduction_use_history"]["periods"]==["2026-07","2026-08","2026-09","2026-10","2026-11"]
+    assert by_role["current_balances_adjustments"]["query_coverage"]==dict(balance_query="partial",uses_query="no_rows_observed")
+    assert by_role["native_document_facts"]["status"]=="candidate_classification_only"
+    assert set(h["pending_documentary_roles"])=={"source_ret","source_perc","prior_filed_pair","prior_deduction_use_history","current_balances_adjustments"}
+    assert h["calculation"]=="HOLD" and h["external_actions"]==0 and not any(v for k,v in h.items() if k.endswith("_authorized"))
+    assert h["remaining_independent_controls"] and snapshot(tmp_path)==before
+    assert r==run(f,history=None)
+
+
+def test_operator_handoff_missing_recurrence_has_all_requirements(tmp_path,monkeypatch):
+    f=fixture(tmp_path,monkeypatch);names(f,monkeypatch,rec=False)
+    r=run(f,recurrence=None);safe(r)
+    assert r["checkpoint"]=="technical_missing"
+    h=r["operator_review_handoff"]
+    assert "native_document_facts" in h["pending_documentary_roles"]
+    by_role={item["role"]:item for item in h["requirements"]}
+    assert by_role["native_document_facts"]["status"]=="missing"
+    assert by_role["unfiled_observation"]["status"]=="documentary_review_only"
+
+
+@pytest.mark.parametrize("missing_rec",[True,False])
+def test_handoff_final_recheck_discards_changed_evidence(tmp_path,monkeypatch,missing_rec):
+    f=fixture(tmp_path,monkeypatch);names(f,monkeypatch,rec=not missing_rec)
+    original=cli._attach_operator_handoff
+    def mutate(*a,**kw):
+        result=original(*a,**kw)
+        # Change an exact original after handoff construction but before return.
+        (f[1]/f[3]["sources"]["ventas_raw"]["file"]["name"]).write_bytes(b"SYNTHETIC altered")
+        return result
+    monkeypatch.setattr(cli,"_attach_operator_handoff",mutate)
+    r=run(f,recurrence=None if missing_rec else REC_NAME);safe(r)
+    assert r["checkpoint"]=="input_recheck" and "operator_review_handoff" not in r and "source_checklist" not in r
+
+
+@pytest.mark.parametrize("wrong",["period","stale","ambiguous_scope","uncertain","filed"])
+def test_no_operator_handoff_when_gate_invalid_or_nonpreparation(tmp_path,monkeypatch,wrong):
+    f=fixture(tmp_path,monkeypatch)
+    _,obs=names(f,monkeypatch,status="uncertain" if wrong=="uncertain" else "already_filed" if wrong=="filed" else "unfiled_observed")
+    if wrong=="period":
+        obs["period"]="2026-11";save(f[0],OBS_NAME,obs)
+    elif wrong=="ambiguous_scope":
+        scope=json.loads((f[0]/"alcance-preliquidacion.json").read_bytes())
+        scope["cards"].append(dict(scope["cards"][0]))
+        ref=save(f[0],"alcance-preliquidacion.json",scope)
+        plan_ref=f[3]["plan"]
+        plan=json.loads((f[0]/plan_ref["name"]).read_bytes());plan["scope_sha256"]=ref["sha256"]
+        save(f[0],plan_ref["name"],plan)
+        obs["scope_sha256"]=ref["sha256"];save(f[0],OBS_NAME,obs)
+    r=run(f,today=date(2027,1,5) if wrong=="stale" else TODAY);safe(r)
+    assert r["checkpoint"]!="technical_complete" and "operator_review_handoff" not in r,r
+
+
+def test_live_day_rollover_discards_handoff(tmp_path,monkeypatch):
+    from datetime import datetime,timedelta
+    f=fixture(tmp_path,monkeypatch);names(f,monkeypatch,rec=False)
+    count=0
+    class Clock:
+        @staticmethod
+        def now(tz):
+            nonlocal count
+            count+=1
+            return datetime.combine(TODAY if count==1 else TODAY+timedelta(days=1),
+                                    datetime.min.time(),tzinfo=tz)
+    monkeypatch.setattr(cli,"datetime",Clock)
+    r=cli.review_one_card(f[0],policy_dir=f[2],source_dir=f[1],capture_selection_name=NAME)
+    safe(r)
+    assert count>=2 and r["checkpoint"]=="input_recheck" and "operator_review_handoff" not in r
+
+
+def test_handoff_preserves_classification_exception_categories(tmp_path,monkeypatch):
+    from test_fiscal_iva_typed_technical import setup
+    monkeypatch.setattr("am_hub_fiscal_iva_documentary_lifecycle.decode_prefiling_scope",
+                        lambda raw:decode_prefiling_scope(raw,fixture=True))
+    f=setup(tmp_path,monkeypatch,kind=XLSX,history=False)
+    install_exact_native_zero_sales(f)
+    names(f,monkeypatch)
+    r=run(f);safe(r)
+    assert r["checkpoint"]=="recurrence_proposals"
+    by_role={item["role"]:item for item in r["operator_review_handoff"]["requirements"]}
+    assert by_role["native_document_facts"]["status"]=="classification_exceptions"
+    assert by_role["native_document_facts"]["exception_categories"]=={"no_verified_recurring_pattern":1}

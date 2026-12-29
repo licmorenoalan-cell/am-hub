@@ -377,3 +377,12 @@ def test_archive_next_review_distinguishes_position_receipt_and_zero(tmp_path,mo
     packet(f,arc=a,recurrence=False);r=run(f,arc=a,source=False);safe(r)
     assert expected in r["archived_next_review"],r
     assert r["archived_declared_position"]==("zero_final_payable" if zero else "positive_payable")
+
+
+def test_legacy_observation_handoff_marks_exact_query_pending(tmp_path,monkeypatch):
+    f=fixture(tmp_path,monkeypatch);packet(f,recurrence=False)
+    r=run(f);safe(r);assert r["checkpoint"]=="technical_missing"
+    h=r["operator_review_handoff"]
+    assert h["requirements"][0]["role"]=="unfiled_observation"
+    assert h["requirements"][0]["status"]=="legacy_observation" and "unfiled_observation" in h["pending_documentary_roles"]
+    assert h["scope_state"]=="reviewed_local_projection_not_live_authority"

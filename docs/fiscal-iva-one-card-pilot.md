@@ -318,3 +318,42 @@ la siguiente revisión (saldos vigentes, imputación, VEP existente o buzón)
 sin mostrar importes ni nombres. Un VEP anterior conflictivo requiere
 revisión aunque exista recibo de otro volante. El resultado permanece HOLD,
 sin autorizar presentación, pago, borrador, aviso ni cierre.
+
+### Handoff operativo de la misma revisión (sin permisos)
+
+El resumen de preparación puede incluir `operator_review_handoff` cuando
+el flujo ya verificó el alcance de una tarjeta, plan y política, período
+cerrado al día local y una observación documental de no presentación. Es una
+proyección de los **mismos pasos del plan de adquisición**, no un manifiesto
+de operación fiscal ni un archivo nuevo. Incluye:
+
+- período objetivo y día de observación; una revisión de archivo del día no
+  demuestra vigencia de sesión, autenticidad externa o autorización para una
+  consulta. En otro día se exige nueva captura/revisión exacta;
+- fuente, períodos y estado por rol del plan, con próximo paso fijo:
+  faltante, parcial, referencia legacy sin consulta exacta, ausencia de
+  filas sin original, consulta/inventario documentales revisados,
+  clasificación candidata o excepciones; para política Drive se conserva
+  su cotejo independiente requerido;
+- estado de los dos roles SCT (saldo por origen/usos) si fueron revisados;
+  incluso una consulta de cobertura documental completa deja pendiente la
+  evidencia monetaria independiente de movimientos y disponibilidad;
+- lista de requisitos documentales pendientes y controles independientes
+  que **siempre** faltan para determinar y operar. Una clasificación
+  candidata no es crédito computable y una coincidencia histórica no prueba
+  uso/disponibilidad presente.
+
+El resultado distingue la observación de presentación estructurada y
+pinneada de la legacy: ésta exige obtener evidencia exacta, no se presenta
+como validación de estado externo. La lista permite preparar de una sola vez
+los originales faltantes, aunque el próximo checkpoint técnico sea el
+historial de cinco períodos. No imprime titular, rutas, referencias,
+huellas ni importes; no incluye número de tarjeta ni archivo descargable.
+
+Se emite únicamente al pasar el cotejo final de referencias y plan
+incluyendo el caso sin paquete de recurrencia. Si cambian el alcance,
+observación, política u originales durante la revisión, se retiene el
+handoff completo; un período equivocado, abierto, revisión de otro día,
+estado incierto o presentación previamente observada no habilitan esta
+ruta. El informe sigue HOLD, no es un grant ni una solicitud automática a
+ARCA, no autoriza descarga, cálculo, DDJJ, VEP, pago, cierre ni aviso.
