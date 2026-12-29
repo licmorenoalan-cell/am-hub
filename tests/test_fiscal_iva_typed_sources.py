@@ -92,3 +92,71 @@ def test_source_evidence_cannot_be_reused_as_independent_proof(tmp_path):
 def test_typed_source_pin_changes_when_exact_query_provenance_changes():
     b=book();a=check(b,1,proof=b"SYNTHETIC proof A",include_private_native=True);z=check(b,1,proof=b"SYNTHETIC proof B",include_private_native=True)
     assert set(a["private_native"]).isdisjoint(z["private_native"])
+
+
+def typed_zero_check(raw,side,*,count=0,owner=OWNER,period=PERIOD,observed=DAY,proof=EVIDENCE):
+    role=side+"_raw"
+    m=dict(format=FORMAT,source_kind=XLSX,role=role,owner=owner,period=period,observed_on=observed.isoformat(),
+           source_sha256=sha256(raw).hexdigest(),query_evidence_sha256=sha256(proof).hexdigest(),
+           coverage="complete_exact_filter_reviewed",row_count=count)
+    return review_typed_ledger(raw=raw,source_kind=XLSX,role=role,owner=owner,period=period,
+                              observed_on=observed,review_bytes=json.dumps(m).encode(),
+                              query_evidence_bytes=proof,include_private_native=True)
+
+
+def test_exact_zero_result_trailing_physical_row_in_native_typed_v2():
+    from test_fiscal_mc_capture_review import native_zero_row,workbook
+    for side in ("ventas","compras"):
+        original=workbook(side,[])
+        for raw in (original,native_zero_row(original,side)):
+            r=typed_zero_check(raw,side)
+            assert r["disposition"]=="empty_export_and_observation_review_only",r
+            assert r["count"]==0 and r["private_native"]=={} and r["document_exceptions"]==0
+            assert r["calculation"]=="HOLD" and not r["authority_verified"] and not r["writer_enabled"]
+            assert r["external_actions"]==0
+        # The reviewed zero-result shape cannot be selected by a nonzero
+        # review count, by a missing proof, or by an open period.
+        raw=native_zero_row(original,side)
+        assert typed_zero_check(raw,side,count=1)["disposition"]=="HOLD"
+        assert typed_zero_check(raw,side,count=False)["disposition"]=="HOLD"
+        assert typed_zero_check(raw,side,proof=b"")["disposition"]=="HOLD"
+        assert typed_zero_check(raw,side,period=DAY.strftime("%Y-%m"))["disposition"]=="HOLD"
+        assert typed_zero_check(raw,side,owner=OTHER)["disposition"]=="HOLD"
+        assert raw!=original
+
+
+def test_zero_native_typed_rejects_malformed_physical_trailing_row():
+    from test_fiscal_mc_capture_review import native_zero_row,workbook
+    trailing_variants=(
+        b'<row  r="3" hidden="1"/>',
+        b'<row  r="3" s="1"/>',
+        b'<row  r="3">text</row>',
+        b'<row  r="3"><!--hidden--></row>',
+        b'<row  r="3"><?hidden value?></row>',
+        b'<row  r="3"><c r="A3" t="inlineStr"><is><t>No records</t></is></c></row>',
+        b'<row  r="3"><c r="A3"/></row>',
+        b'<row  r="3"/><!--hidden-->',
+        b'<row  r="3"/><?hidden value?>',
+        b'<row  r="3"/><row  r="4"/>',
+        b'<row  r="4"/>',
+        b'<row r="3"/>',  # not the exact observed native exception
+    )
+    for side in ("ventas","compras"):
+        original=workbook(side,[])
+        for trailing in trailing_variants:
+            r=typed_zero_check(native_zero_row(original,side,trailing),side)
+            assert r["disposition"]=="HOLD" and "private_native" not in r
+        assert typed_zero_check(native_zero_row(original,side,extend_dimension=False),side)["disposition"]=="HOLD"
+    # Actual data is never normalized into an empty result by the exception.
+    assert typed_zero_check(book(), "compras", count=0)["disposition"]=="HOLD"
+
+
+def test_nonempty_native_typed_does_not_admit_an_extra_empty_row():
+    from test_fiscal_mc_capture_review import mutate_sheet
+    original=book()
+    def change(xml):
+        return xml.replace(b'A1:AD3',b'A1:AD4',1).replace(b'</sheetData>',b'<row  r="4"/></sheetData>',1)
+    modified=mutate_sheet(original,change)
+    assert modified!=original
+    for count in (0,1,2):
+        assert typed_zero_check(modified,"compras",count=count)["disposition"]=="HOLD"

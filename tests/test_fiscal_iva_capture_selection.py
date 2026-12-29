@@ -287,3 +287,45 @@ def test_selection_drive_policy_retained_and_nested_query_pin_cannot_be_recycled
     safe(r)
     assert r["checkpoint"]=="purchase_source_gate",r
     assert not r["technical_candidates_documentary_only"]
+
+
+@pytest.mark.parametrize("history",[True,False])
+def test_one_card_names_exact_native_zero_sales_and_nonempty_purchases(tmp_path,monkeypatch,capsys,history):
+    from test_fiscal_iva_typed_technical import native_xlsx
+    from test_fiscal_mc_capture_review import native_zero_row
+    from test_fiscal_iva_recurrence import facts
+    monkeypatch.setattr("am_hub_fiscal_iva_documentary_lifecycle.decode_prefiling_scope",
+                        lambda raw:decode_prefiling_scope(raw,fixture=True))
+    f=setup(tmp_path,monkeypatch,kind=XLSX,history=history)
+    case,src,pol,cap,recurrence=f
+    sale=cap["sources"]["ventas_raw"]
+    # One synthetic exact native zero-sale result, with genuine current
+    # reviewed count zero and a distinct query proof; one purchase remains
+    # independently classified (or explicitly unresolved without history).
+    raw=native_zero_row(native_xlsx("ventas_raw",empty=True),"ventas")
+    sale["file"]=save(src,sale["file"]["name"],raw)
+    meta=json.loads((src/sale["review"]["name"]).read_bytes())
+    meta.update(row_count=0,source_sha256=sale["file"]["sha256"])
+    sale["review"]=save(src,sale["review"]["name"],meta)
+    recurrence["sources"]["ventas_raw"]=dict(sale["file"],source_kind=XLSX,
+                                               review=sale["review"],query_evidence=sale["query_evidence"])
+    recurrence["facts"]=facts(src,recurrence["scope"],TODAY,recurrence["profile"],recurrence["sources"])
+    names(f,monkeypatch)
+    before=snapshot(tmp_path)
+    original=cli.review_one_card
+    monkeypatch.setattr(cli,"review_one_card",lambda *a,**kw:original(*a,**kw,today=TODAY))
+    args=["--private-case-dir",str(case),"--drive-policy-dir",str(pol),"--source-dir",str(src),
+          "--capture-selection-name",NAME,"--recurrence-name",REC_NAME]
+    assert cli.main(args)==2
+    out=capsys.readouterr();r=json.loads(out.out);safe(r)
+    assert not out.err and r["inventory_rows"]==1 and not r["source_completeness_verified"]
+    assert "Exportación vacía" in r["source_checklist"]["ventas_raw"]
+    if history:
+        assert r["checkpoint"]=="technical_complete" and r["technical_candidates_documentary_only"]
+        assert sorted(r["missing_documentary_roles"])==sorted(["source_ret","source_perc","prior_history","current_balances"])
+        assert r["current_triage_checkpoint"]=="accepted_prior_history"
+    else:
+        assert r["checkpoint"]=="recurrence_proposals"
+        assert not r["technical_candidates_documentary_only"]
+        assert r["exception_categories"]=={"no_verified_recurring_pattern":1}
+    assert snapshot(tmp_path)==before

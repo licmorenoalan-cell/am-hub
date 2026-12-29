@@ -43,15 +43,29 @@ def _money_cell(value,*,required=False):
     a=amount(value);_need(a>=ZERO and a<Decimal("10000000000000000"));return format(a,".2f").replace(".",",")
 
 
-def _native_xlsx(raw,side,owner,period):
-    cols=fresh_cols(side);n=inspect_xlsx_envelope(raw,width=len(cols),max_rows=20002,max_bytes=LIMIT,max_unpacked=25*LIMIT,allow_missing_dimension=True,allowed_merge=f"A1:{'AD' if side=='compras' else 'AB'}1",allow_missing_merge=True)
+def _native_xlsx(raw,side,owner,period,*,reviewed_count):
+    # The v2.2.7 zero-result native export may include one exact physical
+    # trailing row (r=3, no cells). Reuse the already reviewed Mis
+    # Comprobantes guard ONLY for an explicit, reviewed zero-row count.
+    # This is not a fallback for a nonempty, partial or malformed ledger.
+    _need(type(reviewed_count) is int and 0<=reviewed_count<=20000)
+    cols=fresh_cols(side);n=inspect_xlsx_envelope(raw,width=len(cols),max_rows=20002,max_bytes=LIMIT,max_unpacked=25*LIMIT,allow_missing_dimension=True,allowed_merge=f"A1:{'AD' if side=='compras' else 'AB'}1",allow_missing_merge=True,
+        allow_mc_empty_trailing_row=(reviewed_count==0))
+    observed_native_empty_row=reviewed_count==0 and n==3
+    _need(n==reviewed_count+2 or observed_native_empty_row)
     w=load_workbook(BytesIO(raw),read_only=True,data_only=False,keep_links=False)
     try:
         _need(w.sheetnames==["Sheet1"] and w.active.sheet_state=="visible");s=w.active;s.reset_dimensions()
         def cells(r):
             _need(not any(c.data_type in ("f","e") for c in r));return tuple(c.value for c in r)
-        rows=map(cells,s.iter_rows());title=next(rows);label="Recibidos" if side=="compras" else "Emitidos"
+        rows=map(cells,s.iter_rows(min_col=1,max_col=len(cols)) if observed_native_empty_row else s.iter_rows());title=next(rows);label="Recibidos" if side=="compras" else "Emitidos"
         _need(title[0]==f"Mis Comprobantes {label} - CUIT {owner}" and all(v is None for v in title[1:]) and next(rows)==tuple(cols))
+        if observed_native_empty_row:
+            blank=next(rows)
+            _need(len(blank)==len(cols) and all(v is None for v in blank) and next(rows,None) is None)
+            # The envelope has already proved the sole empty physical row.
+            # Keep original bytes/pins; do not invent data or an invoice.
+            return []
         results=[]
         for vals in rows:
             _need(len(vals)==len(cols));r=dict(zip(cols,vals));p="Emisor" if side=="compras" else "Receptor"
@@ -95,7 +109,7 @@ def review_typed_ledger(*,raw,source_kind,role,owner,period,observed_on,review_b
         review=read_unique_json(review_bytes);_need(type(review) is dict and set(review)=={"format","source_kind","role","owner","period","observed_on","source_sha256","query_evidence_sha256","coverage","row_count"})
         _need(review==dict(format=FORMAT,source_kind=source_kind,role=role,owner=owner,period=period,observed_on=observed_on.isoformat(),source_sha256=_pin(raw),query_evidence_sha256=_pin(query_evidence_bytes),coverage="complete_exact_filter_reviewed",row_count=review["row_count"]) and type(review["row_count"]) is int and 0<=review["row_count"]<=20000)
         side=role.split("_")[0]
-        if source_kind==XLSX:rows=_native_xlsx(raw,side,owner,period)
+        if source_kind==XLSX:rows=_native_xlsx(raw,side,owner,period,reviewed_count=review["row_count"])
         else:
             _capture_date(raw,period,observed_on);cells=_raw_rows(raw,side,owner);invoices=_raw(raw,side,owner,period);_index(invoices,side);_need(len(cells)==len(invoices))
             rows=[(r,i,r,r["Cód. Autorización"],False) for r,i in zip(cells,invoices)]

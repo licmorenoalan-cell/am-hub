@@ -103,6 +103,9 @@ def test_real_shape_readonly_plan_separates_source_policy(selection,tmp_path,dec
     assert all(x["blocked_by"]=="unfiled_observation" for x in r["steps"][1:])
     assert roles["prior_deduction_use_history"]["periods"]==["2026-06","2026-07","2026-08","2026-09","2026-10"]
     assert "no_rows_not_zero" in roles["source_ret"]["validation"]
+    assert "csv_zip_or_native_xlsx" in roles["ventas_raw"]["validation"]
+    assert ("csv_zip_required_for_drive_crosscheck" if decision=="drive" else "csv_zip_or_native_xlsx") in roles["compras_raw"]["validation"]
+    assert "iva_typed_v2_native_xlsx_inventory_and_recurrence" in r["subsequent_validators"]
     assert review_acquisition_plan(case,policy,req,today=date(2026,11,29))["reason"]=="period_open"
     assert review_acquisition_plan(case,policy,json.dumps(dict(format=FORMAT,scope_sha256="f"*64,policy_sha256=pin)).encode(),today=date(2026,12,26))["reason"]=="private_scope"
 
