@@ -154,15 +154,18 @@ def preview(repo, p, key, show_documents=True):
 
 
 def piece_review_documents(repo, p, key, manage=False):
-    from am_hub_editorial_internal_review import can_edit_piece, can_handoff
+    from am_hub_editorial_internal_review import CHANGES, can_edit_piece, can_handoff, policy_for
     from am_hub_editorial_review_documents import add_review_pdf, render_review_page, review_pdf, share_review_pdf
 
     items = p.get("review_documents", ())
     editable = manage and can_edit_piece(repo) and p["state"] not in ("Publicado", "Cancelado")
+    upload_allowed = editable and (not policy_for(repo) or (p["channel"], p["format"]) != ("Web", "Novedad")
+                                   or (p["state"] == "Borrador" and not p.get("shared")
+                                       and p.get("internal_review", {}).get("status") in (None, CHANGES)))
     if not items and not editable:
         return
     with st.expander("Documentos de revisión (PDF)"):
-        if editable:
+        if upload_allowed:
             with st.form(key + "_pdf_form"):
                 upload = st.file_uploader("Adjuntar PDF privado · hasta 12 MB", type=["pdf"])
                 st.caption("No reemplaza la creatividad ni se publica. El cliente no lo ve hasta compartirlo.")
@@ -223,12 +226,12 @@ def piece_editor(repo, p=None, day=None, plans=None, done=lambda: None):
         with hour_col:
             hour = st.time_input("Hora prevista (Argentina)", value=initial.time())
         copy = st.text_area("Copy", value=p["copy"] if p else "", max_chars=8000)
+        url = st.text_input("Enlace HTTPS (Canva, Reel u otro)", value=p["url"] if p else "", max_chars=2048)
         plans = sorted(plans if plans is not None else repo.strategies(), reverse=True)
         previous = p.get("strategy", "") if p else ""
         upload = st.file_uploader("Creatividad privada · JPG, PNG, MP4, MOV · máx. 25 MB",
                                    type=MEDIA_EXTENSIONS, help=MOV_GUIDANCE)
-        with st.expander("Enlace, adaptación y vínculo editorial"):
-            url = st.text_input("Enlace HTTPS (Canva, Reel u otro)", value=p["url"] if p else "", max_chars=2048)
+        with st.expander("Adaptación y vínculo editorial"):
             adaptation = st.checkbox("Adaptación de una pieza de otro canal", value=p.get("adaptation", False) if p else False)
             strategy = st.selectbox("Estrategia del mes (opcional)", ["", *plans],
                                     index=plans.index(previous)+1 if previous in plans else 0,
@@ -920,7 +923,10 @@ def internal_review_panel(repo, piece, key):
         if review.get("note"):
             safe_line(review["note"])
         if editor and piece.get("briefing") and review.get("status") in (None, CHANGES):
-            st.caption("Adjuntá la versión final (PNG, JPG, MP4 o MOV) y el copy si no es una historia.")
+            if (piece["channel"], piece["format"]) == ("Web", "Novedad"):
+                st.caption("Cargá el copy y el PDF, enlace HTTPS o creatividad de esta versión.")
+            else:
+                st.caption("Adjuntá la versión final (PNG, JPG, MP4 o MOV) y el copy si no es una historia.")
             if st.button("Enviar a revisión interna", key=key + "_request"):
                 attempt(lambda: request(repo, ident, rev))
         if reviewer and review.get("status") == REQUESTED:
@@ -991,6 +997,8 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
                         st.link_button("Abrir fuente", reference["source"])
         action = [(p["id"], p["revision"])]
         if staff:
+            if ready_to_share(repo, p) and (p["channel"], p["format"]) == ("Web", "Novedad") and p.get("review_documents"):
+                st.caption("Al compartir para revisión, el cliente también verá los PDF de esta versión revisada.")
             if ready_to_share(repo, p) and st.button("Compartir para revisión", key=key+"_share"):
                 attempt(lambda: repo.transition(action, "Enviado"))
             if can_handoff(repo) and state in ("Aprobado", "Aprobada con cambios") and st.button("Marcar programación interna", key=key+"_schedule"):
