@@ -146,6 +146,13 @@ no se sustituyen huellas discordantes por otras nuevas. Cada nombre de
 archivo es explícito y distinto; no se recorren carpetas ni se eligen
 automáticamente documentos de otros expedientes.
 
+En compras/ventas nativas, el caso cero filas solo admite el título,
+encabezado y, si el original trae esa forma, una única fila física final
+sin celdas (r=3) con el guard exacto de Mis Comprobantes; la revisión
+tipificada debe indicar conteo 0 y referenciar la consulta separada exacta.
+No se reutiliza la captura anterior al cierre para ese conteo. Ver
+[checklist de cierre para una tarjeta sin ventas](fiscal-iva-zero-sales-closeout.md).
+
 Para un rol no adquirido, utilizar `null`; una deducción con
 `coverage:"no_rows_observed"` requiere una revisión existente y
 `file:null`. La ausencia nunca prueba importe cero. Si existe un XLSX
