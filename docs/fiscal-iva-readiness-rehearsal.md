@@ -104,14 +104,17 @@ El subconjunto de este ensayo es deliberadamente estrecho:
   completo, no solo de importes agregados. La vista de cálculo continúa
   limitada al estimador de prueba.
 - Casos ejecutables: factura ordinaria con crédito, factura ordinaria con
-  resultado ficticio a pagar, y un período sin comprobantes ni R/P actuales
+  resultado ficticio a pagar, una consulta nativa sin ventas con una fila
+  física final vacía y compras no vacías, y un período sin comprobantes ni R/P actuales
   (el saldo anterior **independientemente aportado** no desaparece por estar
   vacío el período). Los números de este ensayo son de ejemplo ficticio,
   nunca saldos de clientes. La huella y el resumen agregado identifican
   únicamente la comprobación de ensayo.
 - Evidencias faltantes o alteradas, observación previa presentada/incierta,
   identidad de factura distinta pese a tener igual total, deducción
-  independiente contradictoria, saldo inválido, y modificación en la etapa
+  independiente contradictoria, saldo inválido o incompleto, ausencia de uno de
+  los originales R/P (cada rol por separado, incluso con observación visible
+  sin filas y controles sintéticos en cero), y modificación en la etapa
   final bloquean la cadena. Se vuelven a cotejar los archivos seleccionados
   y las referencias exactas después de repetir el lector real; un resumen
   agregado idéntico por sí solo no puede sustituir los bytes originales.
@@ -131,3 +134,45 @@ del lector real. Luego, con autorización y evidencia separadas, se requiere
 el par oficial presentado/aceptado y los controles de pago/VEP y del aviso.
 El ensayo no abre un portal, no sustituye esas fuentes y no habilita
 escritura, presentación, pago, cierre de tarjeta o correo.
+
+
+## Qué falta al proveedor real (cierre sin ventas)
+
+El caso mixto de cero ventas con compras demuestra el recorrido de cálculo
+independiente **de prueba**, no ausencia de movimiento, deducciones legales
+ni disponibilidad. Ambos caminos existentes pasan por el mismo comparador
+por comprobante; no se introduce otro calculador ni se fabrican archivos
+de importación desde un XLSX. El estimador de prueba exige seis archivos
+independientes, totales de control y todos los campos de saldos/usos.
+
+Para desbloquear el proveedor real sin aceptar una mera declaración manual:
+
+1. Alcance real vigente, rol, permiso de consulta separado, cuenta/perfil
+   y tarjeta únicos; observación actual genuina de no presentación y período
+   cerrado. El JSON de alcance local de V2 no es una credencial ni un permiso
+   de ejecución. Debe existir una lectura restringida y revalidada en servidor.
+2. Conservación de originales de ambos caminos y comprobación realmente
+   independiente de su procedencia y cobertura. Actualmente el inventario
+   V2 es un resultado documental revisado; no existe lector para adquirir y
+   verificar los seis insumos independientes exactos del estimador real, o
+   una fuente alternativa de igual detalle con layout observado y validado.
+3. Evidencia del crédito computable por renglón y control independiente de
+   totales, incluidos NC/ND y tratamientos excluidos: el crédito potencial
+   V2 no puede pasar a crédito computable sin prueba. Para deducciones,
+   inventario original exacto de R/P, cobertura, elegibilidad, uso previo
+   y no duplicación; una consulta visible sin filas no prueba cero.
+4. Evidencia monetaria independiente de SCT, con layout oficial observado:
+   saldo técnico anterior aplicable, saldo libre bruto anterior, saldo libre
+   ya utilizado, ajustes positivos y negativos de débito y crédito, pagos a
+   cuenta y restituciones, con desglose de movimientos y no solapamiento.
+   El triaje actual solo coteja alcance y cobertura de las consultas de
+   saldos/usos; no interpreta los importes de estos layouts. No se obtiene
+   la disponibilidad actual de una DDJJ histórica o de una ausencia de filas.
+
+Hasta contar con esos contratos y sus originales, el entrypoint
+`preview_operator_calculation` continúa HOLD. Los campos de prueba
+independientemente estipulados no son un esquema de captura oficial ni pueden
+rellenarse con valores por defecto. El circuito local de una tarjeta puede
+avanzar únicamente hasta la clasificación/triage documental descritos en el
+[checklist de cierre](fiscal-iva-zero-sales-closeout.md), manteniendo todos
+los bloqueos fiscales.

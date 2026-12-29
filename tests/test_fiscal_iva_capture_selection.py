@@ -289,15 +289,12 @@ def test_selection_drive_policy_retained_and_nested_query_pin_cannot_be_recycled
     assert not r["technical_candidates_documentary_only"]
 
 
-@pytest.mark.parametrize("history",[True,False])
-def test_one_card_names_exact_native_zero_sales_and_nonempty_purchases(tmp_path,monkeypatch,capsys,history):
+def install_exact_native_zero_sales(f):
+    """Shared synthetic fixture: original-shaped physical zero-row result."""
     from test_fiscal_iva_typed_technical import native_xlsx
     from test_fiscal_mc_capture_review import native_zero_row
     from test_fiscal_iva_recurrence import facts
-    monkeypatch.setattr("am_hub_fiscal_iva_documentary_lifecycle.decode_prefiling_scope",
-                        lambda raw:decode_prefiling_scope(raw,fixture=True))
-    f=setup(tmp_path,monkeypatch,kind=XLSX,history=history)
-    case,src,pol,cap,recurrence=f
+    _,src,_,cap,recurrence=f
     sale=cap["sources"]["ventas_raw"]
     # One synthetic exact native zero-sale result, with genuine current
     # reviewed count zero and a distinct query proof; one purchase remains
@@ -310,6 +307,15 @@ def test_one_card_names_exact_native_zero_sales_and_nonempty_purchases(tmp_path,
     recurrence["sources"]["ventas_raw"]=dict(sale["file"],source_kind=XLSX,
                                                review=sale["review"],query_evidence=sale["query_evidence"])
     recurrence["facts"]=facts(src,recurrence["scope"],TODAY,recurrence["profile"],recurrence["sources"])
+
+
+@pytest.mark.parametrize("history",[True,False])
+def test_one_card_names_exact_native_zero_sales_and_nonempty_purchases(tmp_path,monkeypatch,capsys,history):
+    monkeypatch.setattr("am_hub_fiscal_iva_documentary_lifecycle.decode_prefiling_scope",
+                        lambda raw:decode_prefiling_scope(raw,fixture=True))
+    f=setup(tmp_path,monkeypatch,kind=XLSX,history=history)
+    case,src,pol,cap,recurrence=f
+    install_exact_native_zero_sales(f)
     names(f,monkeypatch)
     before=snapshot(tmp_path)
     original=cli.review_one_card
