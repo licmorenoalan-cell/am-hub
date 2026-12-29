@@ -11,8 +11,13 @@ las fuentes del período.
 
 ## Adquirir una vez, en lectura
 
-En una sesión fiscal previamente autorizada, comprobar titular y
-representado (mismo CUIT esperado); entrar a **Mis Comprobantes**.
+En una sesión fiscal previamente autorizada, comprobar titular autenticado y el CUIT exacto del representado; entrar a
+**Mis Comprobantes**. Una delegación preexistente requiere comprobar y
+registrar por separado la identidad del titular autenticado y el
+representado. El campo owner de este paquete designa al sujeto fiscal
+consultado, no al usuario que inició sesión; represented_owner debe
+coincidir con el sujeto consultado. Este lector no valida la sesión ni
+la delegación.
 La interfaz v2.2.7 observada advierte que la información está disponible
 hasta el día de ayer inclusive. Por ello el final de la consulta debe
 ser el menor entre el último día del mes y el día anterior a la
@@ -74,7 +79,14 @@ Cada archivo de consulta consta exclusivamente de:
 No convertir un resultado vacío sin archivo en un total de cero.
 Un original físicamente vacío de filas, con título, encabezado exacto
 y consulta revisada de cero filas, significa exclusivamente cero filas
-documentales en esa consulta.
+documentales en esa consulta. El exportador v2.2.7 observado en una
+consulta sin emitidos agrega una única fila XML final explícitamente
+vacía (`<row  r="3"/>`), sin ninguna celda ni metadato. Se acepta
+únicamente esa forma exacta con título/encabezado intactos y recuento
+observado cero. No se aceptan celdas vacías estilizadas, el mensaje
+visual de ausencia de resultados, filas ocultas, comentarios, atributos
+extra ni filas físicas adicionales. Las demás rutas XLSX mantienen
+el control de filas estricto.
 
 ## Ejecución
 

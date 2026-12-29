@@ -91,8 +91,10 @@ def _workbook(raw, *, owner, side, start, through, count):
     cols = fresh_cols(side)
     n = inspect_xlsx_envelope(raw, width=len(cols), max_rows=20002,
         max_bytes=LIMIT, max_unpacked=25 * LIMIT, allow_missing_dimension=True,
-        allowed_merge=f"A1:{'AD' if side == 'compras' else 'AB'}1", allow_missing_merge=True)
-    _need(n == count + 2)
+        allowed_merge=f"A1:{'AD' if side == 'compras' else 'AB'}1", allow_missing_merge=True,
+        allow_mc_empty_trailing_row=(count == 0))
+    observed_native_empty_row = count == 0 and n == 3
+    _need(n == count + 2 or observed_native_empty_row)
     workbook = load_workbook(BytesIO(raw), read_only=True, data_only=False, keep_links=False)
     try:
         _need(workbook.sheetnames == ["Sheet1"] and workbook.active.sheet_state == "visible")
@@ -108,6 +110,9 @@ def _workbook(raw, *, owner, side, start, through, count):
         label = "Emitidos" if side == "ventas" else "Recibidos"
         _need(title[0] == f"Mis Comprobantes {label} - CUIT {owner}" and all(v is None for v in title[1:]))
         _need(next(rows) == tuple(cols))
+        if observed_native_empty_row:
+            _need(all(v is None for v in next(rows)))
+            _need(next(rows, None) is None)
         seen = set()
         types = {}
         aliases = 0

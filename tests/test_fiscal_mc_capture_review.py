@@ -222,3 +222,66 @@ def test_physical_envelope_holds_hidden_rows_or_corrupt_zip(tmp_path,mutation):
     m["captures"]["ventas"]["workbook"]=save(tmp_path,"ventas.xlsx",modified)
     r=review(tmp_path,m);secure(r)
     assert r["disposition"]=="HOLD"
+
+
+def native_zero_row(raw, side, trailing=b'<row  r="3"/>', *, extend_dimension=True):
+    end = b"AB" if side == "ventas" else b"AD"
+    def edit(xml):
+        if extend_dimension:
+            assert b'A1:' + end + b'2' in xml
+            xml = xml.replace(b'A1:' + end + b'2', b'A1:' + end + b'3', 1)
+        return xml.replace(b'</sheetData>', trailing+b'</sheetData>', 1)
+    return mutate_sheet(raw, edit)
+
+
+@pytest.mark.parametrize("side", ["ventas", "compras"])
+def test_exact_native_zero_row_only_is_documentary_match(tmp_path, side):
+    m = packet(tmp_path, rows={s: [] if s == side else [row(s)] for s in ("ventas", "compras")})
+    p = tmp_path/(side+".xlsx")
+    m["captures"][side]["workbook"] = save(tmp_path,p.name,native_zero_row(p.read_bytes(),side))
+    r = review(tmp_path,m)
+    secure(r)
+    assert r["disposition"] == "observed_query_inventory_matched"
+    assert r["inventories"][side]["row_count"] == 0
+    assert r["coverage"] == "provisional_open_month"
+    assert review(tmp_path,m,date(2027,1,1)) == r
+
+
+@pytest.mark.parametrize("trailing", [
+    b'<row  r="3" hidden="1"/>',
+    b'<row  r="3" s="1"/>',
+    b'<row  r="3">text</row>',
+    b'<row  r="3"><!--hidden--></row>',
+    b'<row  r="3"><?hidden value?></row>',
+    b'<row  r="3"><c r="A3" t="inlineStr"><is><t>No records</t></is></c></row>',
+    b'<row  r="3"><c r="A3"/></row>',
+    b'<row  r="3"/><!--hidden-->',
+    b'<row  r="3"/><?hidden value?>',
+    b'<row  r="3"/><row  r="4"/>',
+    b'<row  r="4"/>',
+])
+def test_zero_native_row_rejects_every_other_payload(tmp_path, trailing):
+    m = packet(tmp_path,rows={"ventas":[],"compras":[row("compras")]})
+    p=tmp_path/"ventas.xlsx"
+    m["captures"]["ventas"]["workbook"]=save(tmp_path,p.name,native_zero_row(p.read_bytes(),"ventas",trailing))
+    r=review(tmp_path,m); secure(r)
+    assert r["disposition"]=="HOLD"
+
+
+def test_native_zero_row_does_not_weaken_dimension_or_count_guard(tmp_path):
+    m=packet(tmp_path,rows={"ventas":[],"compras":[row("compras")]})
+    p=tmp_path/"ventas.xlsx"
+    original=p.read_bytes()
+    m["captures"]["ventas"]["workbook"]=save(tmp_path,p.name,native_zero_row(original,"ventas",extend_dimension=False))
+    assert review(tmp_path,m)["disposition"]=="HOLD"
+
+    m=packet(tmp_path,rows={"ventas":[],"compras":[row("compras")]},qmods={"ventas":{"row_count":1}})
+    m["captures"]["ventas"]["workbook"]=save(tmp_path,p.name,native_zero_row(original,"ventas"))
+    assert review(tmp_path,m)["disposition"]=="HOLD"
+
+
+def test_native_zero_row_exception_not_available_for_other_consumers(tmp_path):
+    from am_hub_fiscal_iva_xlsx_guard import inspect_xlsx_envelope
+    raw=native_zero_row(workbook("ventas",[]),"ventas")
+    with pytest.raises(ValueError,match="xlsx_physical_layout"):
+        inspect_xlsx_envelope(raw,width=28,max_rows=10,max_bytes=100000,max_unpacked=1000000)

@@ -17,14 +17,15 @@ def _xml(raw):
 
 def inspect_xlsx_envelope(raw, *, width, max_rows, max_bytes, max_unpacked,
                           complete_rows=False, allow_missing_dimension=False, allowed_merge=None,
-                          allow_missing_merge=False, allow_header_only=False):
+                          allow_missing_merge=False, allow_header_only=False,
+                          allow_mc_empty_trailing_row=False):
     """Return physical row count; reject ambiguity before openpyxl iteration.
 
     Coordinates are bounded to A..AD; callers still validate schema, every
     cell and exact reader row count with reset_dimensions().
     """
     _require(type(raw) is bytes and 0 < len(raw) <= max_bytes and 1 <= width <= 30
-             and type(allow_header_only) is bool)
+             and type(allow_header_only) is bool and type(allow_mc_empty_trailing_row) is bool)
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
     rel = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
     pkg = "{http://schemas.openxmlformats.org/package/2006/relationships}"
@@ -60,6 +61,12 @@ def inspect_xlsx_envelope(raw, *, width, max_rows, max_bytes, max_unpacked,
         raw_sheet = archive.read(sheet_paths[0])
 
     root = _xml(raw_sheet)
+    if allow_mc_empty_trailing_row:
+        # Preserve comments/PIs so the exact blank-row exception cannot hide
+        # non-cell payload in the row or sheetData. Existing callers retain
+        # the original strict behavior.
+        root = ET.fromstring(raw_sheet, parser=ET.XMLParser(
+            target=ET.TreeBuilder(insert_comments=True, insert_pis=True)))
     dimensions = root.findall(ns+"dimension")
     areas = root.findall(ns+"sheetData")
     _require(root.tag == ns+"worksheet" and len(areas) == 1
@@ -80,6 +87,18 @@ def inspect_xlsx_envelope(raw, *, width, max_rows, max_bytes, max_unpacked,
     for i, row in enumerate(rows, start=1):
         _require(row.get("r") == str(i))
         cells = row.findall(ns+"c")
+        if allow_mc_empty_trailing_row and i == 3:
+            # Observed v2.2.7 zero-result native Excel: title/header followed
+            # by precisely one explicit self-closing, attribute-free apart
+            # from r=3 final row. No placeholders, hidden/styled cells,
+            # metadata, comments, PIs, or trailing extra rows accepted.
+            _require(len(rows) == 3 and i == 3 and row.attrib == {"r": "3"}
+                     and len(row) == 0 and row.text is None and row.tail is None
+                     and raw_sheet.count(b'<row  r="3"/></sheetData>') == 1
+                     and not (areas[0].text or "").strip()
+                     and all(not (r.text or "").strip() and not (r.tail or "").strip()
+                             for r in rows))
+            continue
         _require(len(cells) == len(row) and 1 <= len(cells) <= width
                  and (not complete_rows or len(cells) == width))
         previous = 0
