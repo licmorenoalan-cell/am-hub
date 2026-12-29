@@ -6,7 +6,6 @@ absence nor presence proves actual legal prior use. Current R/P XLSX omits
 owner; reviewed exact query provenance remains external evidence.
 """
 from collections import Counter
-from calendar import monthrange
 from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
@@ -17,7 +16,7 @@ from am_hub_fiscal_intake import read_unique_json
 from am_hub_fiscal_iva_acquired_intake import _Pins, MAX_CAPTURE
 from am_hub_fiscal_iva_acquisition_plan import MAX_REQUEST
 from am_hub_fiscal_iva_deduction_replay import source_perception_inventory, applied, MAX_BYTES
-from am_hub_fiscal_iva_current_deduction_query import QUERY, EMPTY_STATE, empty_review_requested, review_current_query
+from am_hub_fiscal_iva_current_deduction_query import QUERY, EMPTY_STATE, review_current_query
 from am_hub_fiscal_iva_historical_replay import read_private, _declared
 from am_hub_fiscal_iva_presentation_observation import strict_evidence_pins
 from am_hub_fiscal_iva_prefiling_readiness import SCOPE_NAME, decode_prefiling_scope
@@ -25,9 +24,9 @@ from am_hub_fiscal_iva_prior_history import prior_periods, review_prior_history,
 from am_hub_fiscal_iva_typed_technical import review_typed_technical, _refs
 from am_hub_fiscal_iva_recurrence import MAX_PACKET, PacketFiles, propose_recurrence, digest
 from am_hub_fiscal_drive_purchases import POLICY_NAME, MAX_MANIFEST
+from am_hub_fiscal_iva_current_sct_query import BALANCES, review_sct
 
 FORMAT = "AMHUB-IVA-CURRENT-TRIAGE-1"
-BALANCES = "AMHUB-IVA-CURRENT-SCT-QUERY-1"
 ZERO = Decimal("0.00")
 
 
@@ -201,8 +200,7 @@ def review_current_triage(case_dir, source_dir, policy_dir, history_dir, request
             raw = read_private(source_dir, item["file"]["name"], limit=MAX_BYTES)
             review_raw = read_private(source_dir, item["review"]["name"], limit=MAX_REQUEST)
             _need(_hash(raw) == item["file"]["sha256"] and _hash(review_raw) == item["review"]["sha256"])
-            if empty_review_requested(review_raw):
-                _need(item["review"]["name"].lower().endswith(".json"))
+            _need(item["review"]["name"].lower().endswith(".json"))
             rows, source_state = review_current_query(raw,review_raw,owner=selected.owner,period=selected.period,
                 today=today,scope_sha256=capture["scope_sha256"],role=role,
                 read_proof=lambda ref:pins.read(source_dir,ref))
@@ -218,24 +216,8 @@ def review_current_triage(case_dir, source_dir, policy_dir, history_dir, request
             return _hold(stage, reason="current_balance_and_uses_missing")
         bundle = read_private(source_dir, item["name"], limit=MAX_REQUEST)
         _need(_hash(bundle) == item["sha256"])
-        b = read_unique_json(bundle)
-        _need(type(b) is dict and set(b) == {"format", "scope", "origin_period_through", "balance_query", "uses_query"}
-              and b["format"] == BALANCES and b["scope"] == scope and b["origin_period_through"] == months[-1])
-        for role in ("balance_query", "uses_query"):
-            q = b[role]
-            _need(type(q) is dict and set(q) == {"coverage", "evidence", "tax", "establishment", "query_from", "query_through"} and
-                  q["coverage"] in ("complete_reviewed", "partial", "no_rows_observed") and
-                  q["tax"] == "30" and type(q["establishment"]) is int and q["establishment"] == 0)
-            first = date.fromisoformat(q["query_from"])
-            last = date.fromisoformat(q["query_through"])
-            _need(first.isoformat() == q["query_from"] and last.isoformat() == q["query_through"] and
-                  first <= last <= today)
-            if role == "balance_query":
-                _need(last.strftime("%Y-%m") == months[-1] and last.day == monthrange(last.year, last.month)[1] and first.day == 1 and
-                      first.strftime("%Y-%m") <= months[0])
-            else:
-                _need(last == today and first <= date.fromisoformat(months[-1]+"-01"))
-            pins.read(source_dir, q["evidence"])
+        _need(item["name"].lower().endswith(".json"))
+        coverage=review_sct(bundle,scope=scope,today=today,read_proof=lambda ref:pins.read(source_dir,ref))
         stage = "final_recheck"
         pins.recheck()
         _need(review_typed_technical(case_dir, source_dir, policy_dir, technical_request_bytes,
@@ -245,7 +227,7 @@ def review_current_triage(case_dir, source_dir, policy_dir, history_dir, request
         return _hold("documentary_triage", disposition_detail="review_current_exceptions_only",
             deduction_triage=counts, historical_period_count=len(months),
             previous_filing_reported_only=dict(technical=str(carry["tecnico_favor"]), free=str(carry["libre_favor"])),
-            sct_query_coverage={role: b[role]["coverage"] for role in ("balance_query", "uses_query")},
+            sct_query_coverage=coverage,
             holds=["source_owner_and_query_review_external", "current_certificate_eligibility_not_proven",
                    "five_month_prior_inventory_not_complete_legal_history", "no_hit_not_proof_unused",
                    "prior_perception_applied_certificate_absent", "signed_reversals_require_linkage",

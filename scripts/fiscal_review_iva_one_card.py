@@ -33,6 +33,8 @@ STATES={
     "typed_inventory_review_only":"Inventario documental revisado",
     "empty_export_and_observation_review_only":"Exportación vacía y consulta revisadas; no prueba de saldo cero",
     "no_rows_not_zero":"Consulta sin filas; no equivale a cero",
+    NONEMPTY_STATE:"Exportación original con filas y consulta exacta revisadas; aplicación pendiente",
+    "scoped_sct_queries_documentary_only":"Consultas de saldos y usos revisadas; importes y disponibilidad no verificados",
     EMPTY_STATE:"Exportación original sin filas y consulta exacta revisadas; no acredita deducción cero",
     "partial":"Cobertura parcial",
     "captured_pin_only":"Archivo identificado, no validado",
@@ -168,6 +170,9 @@ def _summary(checkpoint,*,review=None,acquired=None,ignored_preparation=False,tr
         states=acquired.get("source_states",{})
         out["source_checklist"]={role:STATES.get(states.get(role),"Revisión pendiente") for role in ROLES}
         out["missing_documentary_roles"]=[role for role in ROLES if states.get(role)=="missing"]
+        cover=acquired.get("sct_query_coverage")
+        if type(cover) is dict and set(cover)=={"balance_query","uses_query"} and all(type(v) is str and v in TRIAGE_COVERAGE for v in cover.values()):
+            out["current_sct_documentary_query_coverage"]={role:cover[role] for role in ("balance_query","uses_query")}
     if review:
         observation=review.get("filing_observation")
         if observation in ("uncertain","unfiled_observed","already_filed_reported"):out["filing_observation"]=observation

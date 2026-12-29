@@ -198,14 +198,16 @@ def test_changed_outer_packet_during_triage_clears_positive_report(tmp_path,monk
 
 
 def test_changed_nested_query_during_triage_clears_positive_report(tmp_path,monkeypatch):
-    from am_hub_fiscal_iva_acquired_intake import _Pins
+    import am_hub_fiscal_iva_current_triage as triage
     f,h,_=triage_fixture(tmp_path,monkeypatch);packet(f)
-    original=_Pins.read
-    def changed(self,folder,spec,**kw):
-        r=original(self,folder,spec,**kw)
-        if spec["name"]=="uses-query.txt":(Path(folder)/spec["name"]).write_bytes(b"SYNTHETIC altered")
+    original=triage.review_sct
+    def changed(*args,**kw):
+        r=original(*args,**kw)
+        (f[1]/"uses-query.txt").write_bytes(b"SYNTHETIC altered")
         return r
-    monkeypatch.setattr(_Pins,"read",changed)
+    # Mutate specifically during the final triage read. Earlier intake
+    # now verifies the same independent query and has its own recheck.
+    monkeypatch.setattr(triage,"review_sct",changed)
     r=run(f,history=h);safe(r)
     assert r["checkpoint"]=="input_recheck" and "current_triage_checkpoint" not in r
 

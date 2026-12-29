@@ -231,8 +231,8 @@ def test_observation_proof_cannot_also_be_nested_current_sct_query(tmp_path,monk
     bundle["uses_query"]["evidence"]=copied
     save(f[1],selection["current_balances"],bundle)
     r=run(f,history=h);safe(r)
-    assert r["checkpoint"]=="technical_complete" and r["current_triage_checkpoint"]=="current_sct_queries",r
-    assert not r["current_triage_documentary_only"]
+    assert r["checkpoint"]=="current_balances",r
+    assert not r.get("technical_candidates_documentary_only") and "current_triage_checkpoint" not in r
 
 
 def test_selection_itself_cannot_also_be_nested_registration_evidence(tmp_path,monkeypatch):
@@ -335,3 +335,57 @@ def test_one_card_names_exact_native_zero_sales_and_nonempty_purchases(tmp_path,
         assert not r["technical_candidates_documentary_only"]
         assert r["exception_categories"]=={"no_verified_recurring_pattern":1}
     assert snapshot(tmp_path)==before
+
+
+def test_structured_current_sources_preflight_before_missing_history(tmp_path,monkeypatch):
+    f,h,_=triage_fixture(tmp_path,monkeypatch)
+    f[3]["prior_history"]=None
+    names(f,monkeypatch)
+    before=snapshot(tmp_path)
+    r=run(f,history=None);safe(r)
+    assert r["checkpoint"]=="technical_complete" and r["current_triage_checkpoint"]=="accepted_prior_history",r
+    assert all("consulta exacta revisadas" in r["source_checklist"][role] for role in ("source_ret","source_perc"))
+    assert r["current_sct_documentary_query_coverage"]==dict(balance_query="complete_reviewed",uses_query="no_rows_observed")
+    assert not r["current_sct_verified"] and not r["current_triage_documentary_only"]
+    assert snapshot(tmp_path)==before
+
+
+@pytest.mark.parametrize("role",["source_ret","source_perc","balance_query","uses_query"])
+@pytest.mark.parametrize("mutation",["missing","wrong_pin","reused_fact"])
+def test_structured_nested_proof_preflight_no_prior_history(tmp_path,monkeypatch,role,mutation):
+    f,h,_=triage_fixture(tmp_path,monkeypatch)
+    case,src,_,capture,recurrence=f;capture["prior_history"]=None
+    if role in ("source_ret","source_perc"):
+        item=capture["deductions"][role];ref=item["review"]
+        obj=json.loads((src/ref["name"]).read_bytes());proof=obj["query_evidence"]
+    else:
+        ref=capture["current_balances"]
+        obj=json.loads((src/ref["name"]).read_bytes());proof=obj[role]["evidence"]
+    if mutation=="missing":(src/proof["name"]).unlink()
+    elif mutation=="wrong_pin":save(src,proof["name"],b"SYNTHETIC changed independently scoped proof")
+    else:
+        # The old candidate checked only top-level R/P and SCT refs. A copy
+        # of a valid facts JSON could also masquerade as query evidence.
+        copied=save(src,proof["name"],(src/recurrence["facts"]["name"]).read_bytes())
+        proof.update(copied)
+        edited=save(src,ref["name"],obj)
+        if role in ("source_ret","source_perc"):item["review"]=edited
+        else:capture["current_balances"]=edited
+    names(f,monkeypatch)
+    before=snapshot(tmp_path)
+    r=run(f,history=None);safe(r)
+    assert r["checkpoint"] in ("deduction_sources","current_balances","recurrence_proposals"),r
+    assert not r.get("technical_candidates_documentary_only") and "current_deduction_exception_counts" not in r
+    assert snapshot(tmp_path)==before
+
+
+def test_partial_structured_sct_coverage_visible_but_not_promoted(tmp_path,monkeypatch):
+    f,_,bundle=triage_fixture(tmp_path,monkeypatch)
+    f[3]["prior_history"]=None
+    bundle["balance_query"]["coverage"]="partial"
+    f[3]["current_balances"]=save(f[1],"partial-sct.json",bundle)
+    names(f,monkeypatch)
+    r=run(f,history=None);safe(r)
+    assert r["checkpoint"]=="technical_complete" and r["current_triage_checkpoint"]=="accepted_prior_history",r
+    assert r["current_sct_documentary_query_coverage"]==dict(balance_query="partial",uses_query="no_rows_observed")
+    assert not r["current_sct_verified"] and not r["current_triage_documentary_only"]
