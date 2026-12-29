@@ -72,3 +72,88 @@ Focused tests:
 ```text
 python -m pytest -q tests/test_fiscal_cm03_art10_rehearsal.py tests/test_fiscal_cm03_art14_replay.py tests/test_cm03_notice.py
 ```
+
+## Current Art.10 preparation and calculation rehearsal (separate fixture)
+
+The current-period fixture in `am_hub_fiscal_iibb_preflight_fixture.py`
+extends the **existing** jurisdictional calculation and deduction controls,
+not the historical Art.10 reader, Art.2 allocation or XML writer.
+`prepare_art10_fixture(manifest,evidence,observed_on=...)` returns HOLD
+and the missing evidence roles or the fixed failed stage. Only when the
+seven independent reviewed fictional source roles are all complete and
+exactly match a single closed month does it return a **synthetic** proposal
+for review by jurisdiction and activity (base, separately reviewed
+treatment/rate, determined tax, deductions, prior balance, payer/favor).
+It is not an actual statement, legal treatment decision, import file, or
+authorization. The existing ordinary Art.2/ARBA modes retain their
+original contracts unchanged.
+
+This route uses `CM_ART10`, `SOLO_FIXTURES`, an explicit DEMO profile
+and 00-prefixed synthetic identity, and distinct current coverage
+`original_art10_explicit_assignment_reviewed_no_minimum_adjustments_fixture`.
+All evidence shares the exact owner, route, fiscal month and observation
+date and is pinned independently in the manifest. The roles are:
+
+1. **registration**: explicit current reviewed original Art.10 activity,
+   unchanged registered jurisdiction/activity inventory, explicitly no
+   minimum effect for the fictional case. Not a current Padrón lookup.
+2. **bases**: independent devengado income, documented exclusions and
+   taxable base by activity and **each** synthetic current-month document,
+   with totals that reconcile. No IVA aggregate or historical balance is
+   reused. A zero-activity inventory and zero amounts must be explicit.
+3. **assignment**: a separately reviewed direct assignment of each exact
+   document to the entire current jurisdiction roster, explicit zero
+   rows where applicable, with exact sum of allocated cents equal to the
+   document's reviewed base. Duplicate aliases, dates, documents, missing
+   jurisdictions and residual cents fail closed. No CM05/unified
+   coefficient, nor generic legal attribution percentage, is calculated
+   or reused. The fictional direct assignment is itself a reviewed input;
+   it does not establish that a given real location/domicile qualifies.
+4. **rates**: independently reviewed exact current month, jurisdiction and
+   activity treatment and rate. A positive taxable base with an explicit
+   reviewed zero rate is preserved separately; a zero number alone is not
+   accepted and is never interpreted as exempt/not taxed. An actual
+   exemption, special benefit, changed treatment, minimum, or adjustment
+   requires a separately reviewed contract. No historical rate is carried
+   forward.
+5. **deductions** and **carry**: the existing independent R/P/bank
+   allocation and prior declaration/current use controls, including
+   duplicate/alias and cross-jurisdiction safeguards. A reported previous
+   balance does not establish current availability. No cross-jurisdiction
+   offset or SIRCREB redistributing.
+6. **control**: distinct independently stipulated fixture totals per
+   jurisdiction, per activity/jurisdiction and **per document assignment**,
+   plus the deduction inventory and banking group totals. Matching an
+   aggregate cannot conceal a swapped document attribution, even if
+   per-jurisdiction totals stay the same. No missing value implies zero.
+
+The example uses independent fictional base and rates, with a positive
+allocated taxable base at an explicitly reviewed zero rate in one
+jurisdiction and a taxable amount in the other; the resulting synthetic
+credit and debt stay separate. It does not reproduce the values, activity
+identifier or classification of the earlier private visible capture.
+No generated XML, official preliminary declaration, values usable for
+actual filing, or writer added.
+
+Before a real current-period Art.10 pilot after close: obtain the exact
+authorized scope/card, verify the current Padrón and applicable legal
+activity/regime, current month official originals and accounting devengado/
+exclusion evidence per document. Independently review the actual activity,
+location, professional establishment and other facts justifying each
+jurisdictional attribution; obtain binding applicable rate/treatment
+evidence for each activity/jurisdiction, eligible deduction and use
+history and current provincial balances. Then compare the real official
+preliminary SIFERE view by row and jurisdiction. Obtain and validate the
+observed current Art.10 form/import layout if available; do not repurpose
+Art.2 XML or invent it. Only a separately authorized real provider and
+submission operation may follow. A previous period's report, including
+the reviewed visible historical comparison, supplies no current values or
+authorization.
+
+Focused regression:
+
+```sh
+python -m pytest -q tests/test_fiscal_cm_art10_preparation.py tests/test_fiscal_iibb_preflight_fixture.py \
+  tests/test_fiscal_cm03_art10_visible.py tests/test_fiscal_cm03_art10_rehearsal.py \
+  tests/test_fiscal_cm03_art14_replay.py tests/test_fiscal_iibb_chain_fixture.py
+```
