@@ -6,6 +6,7 @@ fiscal action. Existing arithmetic is reached only after complete preflight.
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
+from fractions import Fraction
 import json
 import re
 
@@ -20,6 +21,8 @@ CONTROL_FIELDS={"base","determinado","retenciones","percepciones","bancarias","s
 COVERAGE="original_ordinary_devengado_gravado_no_minimum_or_special_adjustments_fixture"
 ART10_COVERAGE="original_art10_explicit_assignment_reviewed_no_minimum_adjustments_fixture"
 ART10_ROLES=(ROLES-{"coefficients"})|{"assignment"}
+ART10_MULTI_COVERAGE="original_art10_multi_office_80_20_current_review_fixture"
+ART10_MULTI_ROLES=ART10_ROLES|{"offices","service_locations"}
 ART10_RATE_SOURCE="DEMO_ART10_CURRENT_RATE_TREATMENT_REVIEW"
 ART10_BASE_SOURCE="DEMO_ART10_CURRENT_ACCRUAL_DOCUMENTS_REVIEW"
 ART10_ASSIGNMENT_SOURCE="DEMO_ART10_CURRENT_ASSIGNMENT_REVIEW"
@@ -90,10 +93,86 @@ def _art10_bases(bases,activities,period):
     return result,inventory
 
 
-def _art10_allocation(assignment,jurisdictions,activities,inventory):
+def _fixture_proof(value,seen):
+    _require(type(value) is str and re.fullmatch(r"[0-9a-f]{64}",value) and value not in seen,
+             "Evidencia Art.10 ausente o reutilizada.")
+    seen.add(value)
+
+
+def _art10_office_weights(record,jurisdictions,period,seen):
+    """RG 1/2021 updated: explicit qualifying offices and independently reviewed year facts."""
+    year=int(period[:4]);prior=str(year-1)
+    _require(type(record) is dict and set(record)=={"year","office_jurisdictions","first_activity_year",
+             "first_multi_office_year","situation_review_sha256","expense_review"} and record["year"]==str(year) and
+             type(record["first_activity_year"]) is bool and type(record["first_multi_office_year"]) is bool,
+             "Año/situación multi-oficina Art.10 no revisada.")
+    _fixture_proof(record["situation_review_sha256"],seen)
+    offices=record["office_jurisdictions"]
+    _require(type(offices) is dict and 2<=len(offices)<=len(jurisdictions) and set(offices)<=set(jurisdictions),
+             "Inventario de oficinas calificadas Art.10 ausente.")
+    for j,office in offices.items():
+        _require(type(office) is dict and set(office)=={"period","qualification","evidence_sha256"} and
+                 office["period"]==period and office["qualification"]=="qualifying_physical_office_reviewed_fixture",
+                 "Oficina Art.10 no acreditada para el mes.")
+        _fixture_proof(office["evidence_sha256"],seen)
+    expense=record["expense_review"]
+    if record["first_activity_year"] or record["first_multi_office_year"]:
+        _require(expense is None,"Primer año Art.10: no sustituir partes iguales por gastos.")
+        return {j:Fraction(1,len(offices)) for j in offices}
+    _require(type(expense) is dict and set(expense)=={"basis","previous_calendar_year","balance_closed_on",
+             "period_from","period_through","coverage","by_jurisdiction","review_sha256"} and
+             expense["previous_calendar_year"]==prior and
+             expense["coverage"]=="all_computable_and_noncomputable_office_costs_actually_borne_reviewed_fixture",
+             "Falta revisión completa gastos efectivos de oficina del año aplicable.")
+    _fixture_proof(expense["review_sha256"],seen)
+    if expense["basis"]=="last_balance_closed_in_previous_calendar_year_reviewed_fixture":
+        closed=expense["balance_closed_on"]
+        _require(type(closed) is str and date.fromisoformat(closed).isoformat()==closed and closed[:4]==prior
+                 and expense["period_from"] is None and expense["period_through"] is None,
+                 "Balance Art.10 no es el último revisado del año calendario anterior.")
+    else:
+        _require(expense["basis"]=="no_balance_previous_calendar_year_reviewed_fixture" and
+                 expense["balance_closed_on"] is None and expense["period_from"]==prior+"-01-01" and
+                 expense["period_through"]==prior+"-12-31","Ejercicio de gastos sin balance Art.10 incorrecto.")
+    values={}
+    for j,row in _exact_keys(expense["by_jurisdiction"],offices,"gastos de oficina").items():
+        _require(type(row) is dict and set(row)=={"computable","noncomputable","evidence_sha256"},
+                 "Gastos computables y no computables requeridos.")
+        _fixture_proof(row["evidence_sha256"],seen)
+        values[j]=Fraction(_money(row["computable"])+_money(row["noncomputable"]))
+    total=sum(values.values(),Fraction(0))
+    _require(total>0,"Gastos de oficina totales cero; no inferir partes iguales.")
+    return {j:v/total for j,v in values.items()}
+
+
+def _art10_multi_expected_from_weights(weights,locations,jurisdictions,inventory,seen):
+    """Exact rational 80/20 *only* for expressly reviewed fictional circumstances."""
+    _require(type(locations) is dict and set(locations)=={"basis","by_document"} and
+             locations["basis"]=="one_actual_activity_jurisdiction_per_document_independently_reviewed_fixture",
+             "Falta lugar de actividad Art.10 revisado por comprobante.")
+    documented={f"{a}:{ref}":(when,base) for (a,ref),(when,base) in inventory.items()}
+    expected={}
+    for key,row in _exact_keys(locations["by_document"],documented,"lugar de actividad Art.10").items():
+        when,base=documented[key]
+        _require(type(row) is dict and set(row)=={"date","jurisdiction","evidence_sha256"} and
+                 row["date"]==when and row["jurisdiction"] in jurisdictions,
+                 "Lugar de actividad Art.10 ajeno al comprobante o jurisdicción.")
+        _fixture_proof(row["evidence_sha256"],seen)
+        cents=Fraction(base)*100
+        parts={j:cents*Fraction(1,5)*weights.get(j,Fraction(0)) for j in jurisdictions}
+        parts[row["jurisdiction"]]+=cents*Fraction(4,5)
+        # Do not invent round-off legislation. Fixture accepts only exact
+        # cent totals; fractional residuals are explicitly held for review.
+        _require(all(v.denominator==1 for v in parts.values()) and sum(parts.values())==cents,
+                 "Distribución Art.10 no concilia centavos exactos.")
+        expected[key]={j:(Decimal(v.numerator)/100).quantize(CENT) for j,v in parts.items()}
+    return expected
+
+
+def _art10_allocation(assignment,jurisdictions,activities,inventory,*,multi_expected=None):
     """Use explicit reviewed amounts by document; do NOT determine legal attribution."""
     _require(type(assignment) is dict and set(assignment)=={"mode","records"} and
-             assignment["mode"]=="explicit_art10_assignment_reviewed_no_unified_coefficient"
+             assignment["mode"]==("art10_multi_office_80_20_reviewed_fixture" if multi_expected is not None else "explicit_art10_assignment_reviewed_no_unified_coefficient")
              and type(assignment["records"]) is list and len(assignment["records"])==len(inventory),
              "Falta asignación Art.10 revisada; no aplicar coeficientes.")
     allocated={j:{a:ZERO for a in activities} for j in jurisdictions};seen=set();document_parts={}
@@ -105,7 +184,10 @@ def _art10_allocation(assignment,jurisdictions,activities,inventory):
         parts={j:_money(v) for j,v in _exact_keys(row["jurisdiction_bases"],jurisdictions,"asignación Art.10").items()}
         _require(sum(parts.values(),ZERO)==inventory[key][1],"Asignación Art.10 no concilia base del comprobante.")
         for j,v in parts.items():allocated[j][key[0]]+=v
-        document_parts[f"{key[0]}:{key[1]}"]=parts
+        doc_key=f"{key[0]}:{key[1]}"
+        if multi_expected is not None:
+            _require(parts==multi_expected[doc_key],"Asignación Art.10 no concilia 80/20 y evidencia de oficinas.")
+        document_parts[doc_key]=parts
     _require(seen==set(inventory),"Asignación Art.10 incompleta.")
     return allocated,document_parts
 
@@ -128,11 +210,12 @@ def estimate_fixture(manifest,evidence,*,observed_on,_stage_callback=None):
     _require(type(manifest) is dict and set(manifest)=={"mode","profile","cuit","period","route","coverage","hashes"})
     stage=_stage_callback if _stage_callback is not None else lambda _:None
     owner=validate_cuit(manifest["cuit"]);period=manifest["period"];route=manifest["route"]
-    art10=route=="CM_ART10";roles=ART10_ROLES if art10 else ROLES
+    art10=route=="CM_ART10";multi=art10 and manifest["coverage"]==ART10_MULTI_COVERAGE
+    roles=ART10_MULTI_ROLES if multi else ART10_ROLES if art10 else ROLES
     _require(manifest["mode"]=="SOLO_FIXTURES" and owner.startswith("00") and manifest["cuit"]==owner and
              type(manifest["profile"]) is str and manifest["profile"].startswith("DEMO-") and
              type(period) is str and re.fullmatch(r"20[0-9]{2}-(?:0[1-9]|1[0-2])",period) and
-             type(route) is str and route in {"ARBA_LOCAL","CM_ART2","CM_ART10"} and manifest["coverage"]==(ART10_COVERAGE if art10 else COVERAGE),
+             type(route) is str and route in {"ARBA_LOCAL","CM_ART2","CM_ART10"} and manifest["coverage"] in ({ART10_COVERAGE,ART10_MULTI_COVERAGE} if art10 else {COVERAGE}),
              "Solo ficha IIBB ficticia ordinaria original, sin mínimo/especial.")
     _require(type(observed_on) is date and observed_on.isoformat()[:7]>period,"Período aún abierto.")
     _require(type(evidence) is dict and set(evidence)==roles and type(manifest["hashes"]) is dict and
@@ -158,9 +241,26 @@ def estimate_fixture(manifest,evidence,*,observed_on,_stage_callback=None):
     # this arithmetic fixture accepts the already-reviewed taxable base.
     if art10:
         stage("bases")
-        base_by_activity,inventory=_art10_bases(read("bases",ART10_BASE_SOURCE,"by_activity"),activities,period)
+        reviewed_bases=read("bases",ART10_BASE_SOURCE,"by_activity")
+        base_by_activity,inventory=_art10_bases(reviewed_bases,activities,period)
+        expected_multi=None
+        if multi:
+            # The official rule attributes income. Until a separately reviewed
+            # treatment of exclusions is available, only this no-exclusions
+            # fixture can use its reviewed fee base directly for 80/20.
+            _require(all(_money(v["documented_exclusions"])==ZERO for v in reviewed_bases.values()),
+                     "Exclusiones y atribución 80/20 requieren revisión independiente adicional.")
+            stage("offices")
+            offices=read("offices","DEMO_ART10_CURRENT_OFFICE_REVIEW","office_review")
+            # Validate offices before reading the independent service-location role.
+            seen_proofs=set(manifest["hashes"].values())
+            weights=_art10_office_weights(offices,jurisdictions,period,seen_proofs)
+            stage("service_locations")
+            locations=read("service_locations","DEMO_ART10_CURRENT_SERVICE_LOCATION_REVIEW","locations")
+            expected_multi=_art10_multi_expected_from_weights(weights,locations,jurisdictions,inventory,seen_proofs)
         stage("assignment")
-        allocated,document_parts=_art10_allocation(read("assignment",ART10_ASSIGNMENT_SOURCE,"assignment"),jurisdictions,activities,inventory)
+        allocated,document_parts=_art10_allocation(read("assignment",ART10_ASSIGNMENT_SOURCE,"assignment"),jurisdictions,activities,inventory,
+                                                    multi_expected=expected_multi)
         _require(all(sum(allocated[j][a] for j in jurisdictions)==base_by_activity[a] for a in activities),
                  "Asignación Art.10 no concilia actividad.")
         stage("rates")
@@ -314,23 +414,30 @@ def prepare_art10_fixture(manifest,evidence,*,observed_on):
                  manifest.get("route")=="CM_ART10" and type(manifest.get("profile")) is str and
                  manifest["profile"].startswith("DEMO-") and type(manifest.get("cuit")) is str and
                  manifest["cuit"].startswith("00") and validate_cuit(manifest["cuit"])==manifest["cuit"] and
-                 manifest.get("coverage")==ART10_COVERAGE and type(manifest.get("period")) is str and
+                 manifest.get("coverage") in (ART10_COVERAGE,ART10_MULTI_COVERAGE) and type(manifest.get("period")) is str and
                  re.fullmatch(r"20[0-9]{2}-(?:0[1-9]|1[0-2])",manifest["period"]) and
                  type(observed_on) is date and manifest["period"]<observed_on.strftime("%Y-%m"))
         stage="evidence"
-        _require(type(evidence) is dict and set(evidence)<=ART10_ROLES and type(manifest.get("hashes")) is dict
-                 and set(manifest["hashes"])<=ART10_ROLES)
-        missing=sorted(ART10_ROLES-(set(k for k,v in evidence.items() if v is not None)&set(manifest["hashes"])))
+        roles=ART10_MULTI_ROLES if manifest["coverage"]==ART10_MULTI_COVERAGE else ART10_ROLES
+        _require(type(evidence) is dict and set(evidence)<=roles and type(manifest.get("hashes")) is dict
+                 and set(manifest["hashes"])<=roles)
+        missing=sorted(roles-(set(k for k,v in evidence.items() if v is not None)&set(manifest["hashes"])))
         if missing:return dict(base,stage=stage,missing_roles=missing)
         def progress(value):
             nonlocal stage
             stage=value
         result=estimate_fixture(manifest,evidence,observed_on=observed_on,_stage_callback=progress)
-        return dict(base,stage="fixture_proposal_reviewed",disposition="synthetic_art10_proposal_for_review_only",
+        report=dict(base,stage="fixture_proposal_reviewed",disposition="synthetic_art10_proposal_for_review_only",
                     period=manifest["period"],proposal=result["by_jurisdiction"],
                     total_pagar=result["total_pagar"],total_favor=result["total_favor"],
                     remaining_controls=["current_official_art10_treatment_and_attribution",
                       "source_authority_and_coverage","deduction_eligibility_and_independent_balance_availability",
                       "independent_official_preliminary_view_and_separate_authorization"])
+        if manifest["coverage"]==ART10_MULTI_COVERAGE:
+            office=evidence["offices"]["office_review"]
+            report["allocation_review"]="synthetic_multi_office_80_20_arithmetic_only"
+            report["office_split_basis"]=("reviewed_first_year_equal" if office["first_activity_year"] or office["first_multi_office_year"]
+                                          else "reviewed_prior_year_office_expenses")
+        return report
     except Exception:
         return dict(base,stage=stage)

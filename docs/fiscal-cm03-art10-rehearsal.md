@@ -157,3 +157,85 @@ python -m pytest -q tests/test_fiscal_cm_art10_preparation.py tests/test_fiscal_
   tests/test_fiscal_cm03_art10_visible.py tests/test_fiscal_cm03_art10_rehearsal.py \
   tests/test_fiscal_cm03_art14_replay.py tests/test_fiscal_iibb_chain_fixture.py
 ```
+
+### Current Art.10 multi-office case: independent 80/20 arithmetic fixture
+
+Official COMARB sources consulted on 29/12/2026:
+
+- [Convenio Multilateral, regímenes especiales, art. 10](https://www.ca.gob.ar/ordenamiento-juridico/convenio-multilateral-comarb/regimen-de-distribucion-de-ingresos-regimenes-especiales).
+- [Texto actualizado, atribución del 20% de arts. 7 y 10](https://www.ca.gob.ar/resoluciones-comarb/download/446-ta/8680-texto-actualizado-atribucion-20-del-art-7-y-art-10-del-cm), arts. 1–3 (RG 1/2021 y RG 13/2021).
+
+Art. 10 apportions 80% of qualifying professional fees to the jurisdiction
+of performance and 20% to the office jurisdiction. For qualifying offices
+in several jurisdictions the latter part is allocated in proportion to
+actual office expenditures in those jurisdictions (both computable and
+noncomputable). The source is the most recent balance closed in the
+previous calendar year, or expenditures from that year where no balance
+is prepared. In the first activity year or first multi-office year,
+the office share splits equally. A jurisdiction can receive both the
+performance share and part of the office share. Office qualification
+requires the applicable facts and the referenced guidance; registration,
+a mailing address, or a historical SIFERE row does not by itself show a
+qualifying office or where the service was actually performed.
+
+The distinct fictional coverage
+`original_art10_multi_office_80_20_current_review_fixture` adds two
+separate evidence roles to the existing seven-role current Art.10 fixture:
+
+- **offices**: independently reviewed situation and year (explicit first
+  activity year or first multi-office year), inventory of qualifying
+  physical offices in at least two registered jurisdictions, applicable
+  month, and distinct evidence fingerprints. For a first year, no
+  alternative expense weights are accepted. Otherwise, require complete
+  reviewed actual office costs in **every** qualifying jurisdiction,
+  each with explicit computable and noncomputable amounts, correct prior
+  calendar year and a separately reviewed basis (latest balance closure
+  in that year, or the full preceding year for the no-balance case).
+  Total office cost must be positive in this latter branch; unverified
+  or missing costs, or a zero total, never trigger equal weights by
+  default. Evidence fingerprints in this fixture distinguish fictional
+  proof roles; they cannot establish real authenticity.
+- **service_locations**: exact document/date and independently reviewed
+  location of actual performance, a single registered jurisdiction per
+  document for this narrow fixture. Do not derive it from the invoice
+  recipient, registration or an office address. A multi-location service
+  needs its own reviewed extension.
+
+The arithmetic subset is limited to reviewed qualifying fees without
+nonzero exclusions, because the official rule attributes income and
+a rule for the allocation of exclusions has not been established in this
+fixture. Any nontrivial exclusion stays HOLD for independent treatment
+and allocation review, not a new inferred net-base percentage.
+
+Only after these facts does the fixture compare each independently
+provided current assignment against the 80/20 arithmetic, and then
+against the separate per-document and per-activity control. It uses exact
+rational arithmetic (no unified coefficients), keeps the two portions
+additive in the same jurisdiction, and requires exact cent allocation.
+It **holds** when cents cannot be allocated exactly; no rounding or
+residual-allocation policy is inferred from these sources. Rates,
+deduction and carry controls remain unchanged, with explicit zeroes,
+no inference of exención, and separate jurisdictional outcomes.
+
+Two independently stipulated **synthetic** examples with an eligible
+base of 1,000 in CABA and separately reviewed qualifying CABA/PBA offices:
+
+- first activity or first multi-office year, equal office shares:
+  CABA 800 + 100 = 900; PBA 100;
+- later year with reviewed prior-year office costs in ratio 60:40
+  (including both computable and noncomputable costs):
+  CABA 800 + 120 = 920; PBA 80.
+
+These examples do not say that the actual taxpayer has two offices,
+performs the activity in CABA, qualifies for Art.10, or has these bases,
+expenses, rates or balances. They prove calculation consistency in
+the synthetic route only. The generic direct-assignment fixture retains
+its separate narrower contract and does not assert this multi-office
+rule. For a real December pilot, confirm qualifying offices, inception
+of activity and of multi-office status, actual performance by document,
+prior-year office cost inventory and basis where applicable, current
+period treatment and deductions before deriving attribution. Keep a
+current independent SIFERE preliminary and separate authority review;
+no XML, filing, VEP, payment, or writer is introduced.
+
+Run: `python -m pytest -q tests/test_fiscal_cm_art10_multi_office.py tests/test_fiscal_cm_art10_preparation.py tests/test_fiscal_iibb_preflight_fixture.py`.
