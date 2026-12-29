@@ -12730,7 +12730,8 @@ def render_crear_tarea_creativa():
     """Separate form in Tareas internas; a common task never enters editorial."""
     from sqlalchemy.exc import SQLAlchemyError
     from am_hub_editorial_internal_review import policy_for
-    from am_hub_editorial_task_link import can_manage_link, create_linked_task, create_draft_and_task
+    from am_hub_editorial_task_link import (can_manage_link, create_linked_task, create_draft_and_task,
+                                             eligible_existing_task, link_existing_task)
     client = os.getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
     if not client or not usar_postgres() or client not in clientes_visibles_para_usuario():
         return
@@ -12744,7 +12745,8 @@ def render_crear_tarea_creativa():
         policy = policy_for(repo)
         from datetime import datetime, time
         from am_hub_editorial import CHANNELS, FORMATS, TZ
-        crear = st.radio("Pieza del calendario", ("Vincular borrador existente", "Crear un borrador nuevo"), horizontal=True)
+        crear = st.radio("Pieza del calendario", ("Vincular borrador existente", "Crear un borrador nuevo",
+                                                  "Asociar tarea y borrador ya existentes"), horizontal=True)
         if crear == "Crear un borrador nuevo":
             st.caption(f"Cliente: {client} · Responsable: {policy.editor}")
             with st.form("tarea_creativa_borrador_nuevo"):
@@ -12771,13 +12773,45 @@ def render_crear_tarea_creativa():
                         st.success("Tarea y borrador vinculados. No se compartió con el cliente.")
             return
         drafts = {p["id"]: p for p in repo.pieces()
-                  if p["state"] == "Borrador" and not p.get("shared") and not p.get("internal_review")}
+                  if p["state"] == "Borrador" and not p.get("shared") and not p.get("internal_review")
+                  and not p.get("linked_creative_task_id")
+                  and (crear != "Asociar tarea y borrador ya existentes"
+                       or (p["channel"], p["format"]) == ("Web", "Novedad"))}
         if not drafts:
-            st.info("No hay borradores elegibles. Primero creá un borrador en el calendario sin compartir.")
+            st.info("No hay borradores elegibles. Para una tarea web, creá un borrador Web · Novedad en el calendario, sin compartir.")
             return
         st.caption(f"Cliente: {client} · Responsable: {policy.editor}")
-        ident = st.selectbox("Borrador existente", tuple(drafts), format_func=lambda k:
-                             f'{drafts[k]["title"]} · v{drafts[k]["number"]} · {drafts[k]["scheduled"][:10]}')
+        if crear == "Asociar tarea y borrador ya existentes":
+            labels = {f'{p["title"]} · v{p["number"]} · {p["scheduled"][:10]} · {k}': k
+                      for k, p in drafts.items()}
+            ident = labels[st.selectbox("Borrador existente", tuple(labels))]
+        else:
+            ident = st.selectbox("Borrador existente", tuple(drafts), format_func=lambda k:
+                                 f'{drafts[k]["title"]} · v{drafts[k]["number"]} · {drafts[k]["scheduled"][:10]}')
+        if crear == "Asociar tarea y borrador ya existentes":
+            rows = {row["id"]: row for row in cargar_tareas_internas(client).to_dict("records")
+                    if eligible_existing_task(row, client, policy.editor)}
+            if not rows:
+                st.info("No hay tareas activas sin vínculo asignadas a la editora.")
+                return
+            labels = {f'{row["tarea"]} · {k}': k for k, row in rows.items()}
+            task_id = labels.get(st.selectbox("Tarea interna existente", tuple(labels), index=None))
+            with st.form(f"asociar_tarea_existente_{ident}_{task_id}"):
+                brief = st.text_area("Briefing interno", value=drafts[ident].get("briefing") or
+                                     str(rows.get(task_id, {}).get("descripcion", ""))[:4000], max_chars=4000)
+                st.caption("Se conservan la tarea y el borrador. No se comparte nada con el cliente.")
+                if st.form_submit_button("Vincular sin crear tarjetas", type="primary"):
+                    try:
+                        link_existing_task(repo, task_id, ident, drafts[ident]["revision"], briefing=brief)
+                    except (PermissionError, ValueError) as error:
+                        st.error(str(error))
+                    except SQLAlchemyError:
+                        LOGGER.exception("No se pudo asociar la tarea existente.")
+                        st.error("No se guardó el vínculo.")
+                    else:
+                        _limpiar_cache_postgres()
+                        st.success("Tarea y borrador existentes vinculados. No se compartió con el cliente.")
+            return
         with st.form("tarea_creativa_vinculada_" + ident):
             briefing = st.text_area("Briefing interno", value=drafts[ident].get("briefing", ""), max_chars=4000)
             due = st.date_input("Vencimiento para producción", value=date.today())
@@ -12803,16 +12837,17 @@ def mostrar_destino_tarea_creativa(row, role, username):
     piece = piece_from_reference(row.get("id_externo"))
     if (
         not piece or not client or client != os.getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
-        or str(row.get("id")) != linked_task_id(client, piece)
         or role not in ("equipo", "admin", "admin_general")
         or (role == "equipo" and str(row.get("responsable_am", "")).strip() != username)
     ):
         return
-    if not st.button("Abrir pieza vinculada", key=f"abrir_pieza_vinculada_{row['id']}"):
-        return
     repo = editorial_repo(client)
-    if not repo or not policy_for(repo) or not can_edit_piece(repo) or not any(p["id"] == piece for p in repo.pieces()):
-        st.warning("La pieza ya no está disponible para tu perfil.")
+    if not repo or not policy_for(repo) or not can_edit_piece(repo) or not any(
+        p["id"] == piece and str(row.get("id")) == (p.get("linked_creative_task_id") or linked_task_id(client, piece))
+        for p in repo.pieces()
+    ):
+        return
+    if not st.button("Abrir pieza vinculada", key=f"abrir_pieza_vinculada_{row['id']}"):
         return
     st.session_state["tarea_creativa_destino"] = (client, piece)
     if role == "equipo":

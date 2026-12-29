@@ -12,6 +12,9 @@ from am_hub_editorial_internal_review import policy_for
 
 PREFIX = "editorial:piece:v1:"
 CREATIVE = "Creación de creatividad"
+LINKED = "Tarea existente vinculada"
+INACTIVE = frozenset(("pausada", "pausado", "finalizada", "finalizado", "cancelada", "cancelado",
+                      "anulada", "anulado", "archivada", "archivado", "completada", "completado", "hecho", "hecha"))
 
 
 def piece_from_reference(reference):
@@ -27,6 +30,60 @@ def linked_task_id(client, piece):
 def can_manage_link(repo):
     policy = policy_for(repo)
     return bool(policy and repo.access.role == "staff" and policy.can_review(repo.access.name))
+
+
+def eligible_existing_task(row, client, editor):
+    return bool(row.get("id") and row.get("cliente") == client and row.get("responsable_am") == editor
+                and not str(row.get("id_externo") or "").strip()
+                and str(row.get("estado") or "").strip().casefold() not in INACTIVE | {""})
+
+
+def link_existing_task(repo, task_id, ident, expected, *, briefing):
+    """Adopt a private task without changing its assignment, scheduling or history."""
+    if not can_manage_link(repo):
+        raise PermissionError("Solo la persona aprobadora puede vincular la tarea.")
+    editor = str(policy_for(repo).editor or "").strip()
+    can_assign = getattr(repo, "can_assign_creative_editor", None)
+    if not editor or not callable(can_assign) or not can_assign(editor):
+        raise PermissionError("La editora debe estar activa y asignada a esta cuenta.")
+    brief = str(briefing or "").strip()
+    if not brief or len(brief) > 4000 or not re.fullmatch(r"[a-f0-9]{32}", str(ident or "")):
+        raise ValueError("Elegí un borrador real y completá su briefing interno.")
+    reference = PREFIX + ident
+    with repo.engine.begin() as conn:
+        rev, doc = repo._read(conn, "piece", ident)
+        if not doc or rev != expected:
+            raise Conflict("El borrador cambió. Volvé a abrirlo.")
+        version = doc["versions"][-1]
+        if (version["channel"], version["format"]) != ("Web", "Novedad"):
+            raise ValueError("Vinculá un borrador Web · Novedad, no una pieza social.")
+        if version["state"] != "Borrador" or version.get("shared") or version.get("internal_review"):
+            raise ValueError("Elegí un borrador privado que todavía no entró en revisión.")
+        if doc.get("linked_creative_task") or conn.execute(text(
+            'SELECT 1 FROM tareas WHERE cliente = :client AND id_externo = :reference LIMIT 1'
+        ), dict(client=repo.client, reference=reference)).first():
+            raise Conflict("Este borrador ya tiene una tarea vinculada.")
+        rows = conn.execute(text(
+            'SELECT id, cliente, responsable_am, id_externo, estado FROM tareas WHERE id = :id LIMIT 2'
+        ), dict(id=task_id)).mappings().all()
+        if len(rows) != 1 or not eligible_existing_task(rows[0], repo.client, editor):
+            raise Conflict("La tarea no está disponible para este vínculo.")
+        if not can_manage_link(repo) or not can_assign(editor):
+            raise PermissionError("Cambió el acceso o la asignación.")
+        row = rows[0]
+        result = conn.execute(text(
+            'UPDATE tareas SET id_externo = :reference, fecha_actualizacion = :updated, actualizado_por = :actor '
+            'WHERE id = :id AND cliente = :client AND responsable_am = :editor AND estado = :state '
+            "AND coalesce(id_externo, '') = :old"
+        ), dict(reference=reference, id=task_id, client=repo.client, editor=editor, state=row["estado"],
+                old=row["id_externo"] or "", updated=now().date().isoformat(), actor=repo.access.name))
+        if result.rowcount != 1:
+            raise Conflict("La tarea cambió. Volvé a abrirla.")
+        doc.update(linked_creative_task=True, linked_creative_task_id=task_id,
+                   briefing=doc.get("briefing") or brief)
+        doc["history"].append(repo._event(version["number"], LINKED))
+        repo._save(conn, "piece", ident, rev, doc)
+    return task_id
 
 
 def _link(repo, ident, expected, *, briefing, due, priority, draft=None):
@@ -51,6 +108,8 @@ def _link(repo, ident, expected, *, briefing, due, priority, draft=None):
         rev, doc = repo._read(conn, "piece", ident)
         if not doc and draft is None:
             raise Conflict("El borrador ya no existe en esta cuenta.")
+        if doc and doc.get("linked_creative_task_id"):
+            raise Conflict("Esta pieza ya tiene una tarea de creatividad. No se creó otra.")
         prior = conn.execute(text(
             'SELECT cliente, id_externo FROM tareas WHERE id = :task_id'
         ), {"task_id": task_id}).first()
@@ -119,12 +178,13 @@ def create_draft_and_task(repo, *, title, scheduled, channel, format, briefing, 
         return _link(repo, ident, 0, briefing=briefing, due=due, priority=priority, draft=draft)
 
 
-def return_task_for_changes(repo, connection, ident, editor):
+def return_task_for_changes(repo, connection, ident, editor, existing_task=None):
     """Return only the deterministic task belonging to the reviewed piece and account."""
     connection.execute(text(
         'UPDATE tareas SET estado = :state, actualizado_por = :actor, fecha_actualizacion = :updated '
         'WHERE id = :task_id AND cliente = :client AND id_externo = :reference '
-        'AND categoria = :category AND responsable_am = :editor AND estado <> :state'
+        'AND (:adopted = 1 OR categoria = :category) AND responsable_am = :editor AND estado <> :state'
     ), dict(state="Pendiente", actor=repo.access.name, updated=now().date().isoformat(),
-            task_id=linked_task_id(repo.client, ident), client=repo.client, reference=PREFIX + ident,
+            task_id=existing_task or linked_task_id(repo.client, ident), adopted=int(bool(existing_task)),
+            client=repo.client, reference=PREFIX + ident,
             category=CREATIVE, editor=editor))

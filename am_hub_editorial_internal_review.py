@@ -1,7 +1,7 @@
 """Opt-in internal editorial review for one account; no external side effects."""
 from dataclasses import dataclass
 
-from am_hub_editorial import ASSETS, MEDIA_TYPES, Conflict, _scope
+from am_hub_editorial import ASSETS, MEDIA_TYPES, Conflict, _scope, valid_url
 from sqlalchemy import select
 
 REQUESTED = "En revisión interna"
@@ -97,6 +97,19 @@ def fixed_asset(repo, conn, ident, piece):
     )).scalar() in MEDIA_TYPES
 
 
+def review_material_ready(repo, conn, ident, piece):
+    if fixed_asset(repo, conn, ident, piece):
+        return True
+    if (piece.get("channel"), piece.get("format")) != ("Web", "Novedad"):
+        return False
+    if piece.get("url") and valid_url(piece["url"]):
+        return True
+    from am_hub_editorial_review_documents import PDF
+    return any(conn.execute(select(ASSETS.c.mime).where(
+        _scope(ASSETS, repo.client, piece=item["id"], version=1)
+    )).scalar() == PDF for item in piece.get("review_documents", ()))
+
+
 def request(repo, ident, expected):
     with repo.engine.begin() as conn:
         rev, doc, piece = _load(repo, conn, ident, expected, action=Policy.can_edit)
@@ -104,7 +117,9 @@ def request(repo, ident, expected):
             raise ValueError("Primero se necesita el briefing de esta pieza.")
         if piece["format"] != "Story" and not str(piece["copy"]).strip():
             raise ValueError("Cargá el copy de esta versión antes de solicitar revisión.")
-        if not fixed_asset(repo, conn, ident, piece):
+        if not review_material_ready(repo, conn, ident, piece):
+            if (piece["channel"], piece["format"]) == ("Web", "Novedad"):
+                raise ValueError("Adjuntá el PDF o la creatividad de esta versión, o cargá un enlace HTTPS.")
             raise ValueError("Adjuntá el PNG, JPG, MP4 o MOV final de esta versión, no un archivo anterior.")
         if piece.get("internal_review", {}).get("status") not in (None, CHANGES):
             raise Conflict("Esta versión ya fue presentada a revisión interna.")

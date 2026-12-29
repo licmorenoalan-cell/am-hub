@@ -140,6 +140,7 @@ def test_creative_task_form_reuses_the_calendar_draft():
     target = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "render_crear_tarea_creativa")
     source = """
 import os
+import pandas as pd
 from datetime import date, datetime
 import streamlit as st
 from sqlalchemy import create_engine, text
@@ -159,6 +160,8 @@ def setup():
         conn.execute(text("CREATE TABLE tareas (" + ", ".join(
             f'{col} TEXT {"PRIMARY KEY" if col=="id" else ""}' for col in TASK_COLS
         ) + ")"))
+        conn.execute(text("INSERT INTO tareas (id, cliente, tarea, responsable_am, estado) "
+                          "VALUES ('existing', 'A', 'Novedad web', 'lali', 'Pendiente')"))
     repo = Editorial(engine, Access("alan", "staff", ("A",)), "A")
     repo.internal_review_policy = Policy("alan", "lali", lambda _: True)
     repo.can_assign_creative_editor = lambda a: a == "lali"
@@ -167,6 +170,13 @@ def setup():
 
 def editorial_repo(_):
     return setup()
+
+if st.button("Sembrar borrador web"):
+    setup().save_piece(planned_piece("Web privada", datetime(2027,1,6,9,tzinfo=TZ),"Web","Novedad","Copy"))
+
+def cargar_tareas_internas(_):
+    with setup().engine.connect() as conn:
+        return pd.read_sql(text("SELECT * FROM tareas"), conn).fillna("")
 
 """
     script = (
@@ -188,7 +198,88 @@ def editorial_repo(_):
     next(b for b in app.button if b.label == "Crear tarea y borrador privado").click().run()
     assert not app.exception
     assert any("Cantidad de piezas: 2" == m.value for m in app.markdown)
+    next(b for b in app.button if b.label == "Sembrar borrador web").click().run()
+    app.radio[0].set_value("Asociar tarea y borrador ya existentes").run()
+    assert len(app.selectbox[0].options) == 1 and "Web privada" in app.selectbox[0].options[0]
+    app.selectbox[0].select_index(0).run()
+    app.selectbox[1].select_index(0).run()
+    app.text_area[0].set_value("Briefing para tarea existente")
+    next(b for b in app.button if b.label == "Vincular sin crear tarjetas").click().run()
+    assert not app.exception
+    assert any("existentes vinculados" in s.value for s in app.success)
+    assert any("Cantidad de piezas: 3" == m.value for m in app.markdown)
     cache_resource.clear()
+
+
+def test_adopt_existing_web_task_review_pdf_and_keep_version_and_tenant(accounts):
+    from io import BytesIO
+    from pypdf import PdfWriter
+    from am_hub_editorial_internal_review import request, decide
+    from am_hub_editorial_review_documents import PDF, add_review_pdf, review_pdf
+    from am_hub_editorial_task_link import link_existing_task
+
+    alan, lali, jaz, other = accounts
+    ident = alan.save_piece(planned_piece("Novedad web", datetime(2027, 1, 6, 9, tzinfo=TZ),
+                                          "Web", "Novedad", "Copy visible"))
+    with alan.engine.begin() as conn:
+        conn.execute(text("INSERT INTO tareas (id, cliente, responsable_am, estado, fecha_limite) VALUES "
+                          "('existing', 'A', 'lali', 'Pendiente', '2027-01-04'), "
+                          "('other', 'B', 'lali', 'Pendiente', ''), ('paused', 'A', 'lali', 'Pausada', '')"))
+    for task_id in ("other", "paused"):
+        with pytest.raises(Conflict):
+            link_existing_task(alan, task_id, ident, 1, briefing="Privado")
+    with pytest.raises(PermissionError):
+        link_existing_task(lali, "existing", ident, 1, briefing="Privado")
+    link_existing_task(alan, "existing", ident, 1, briefing="Privado")
+    with pytest.raises(Conflict):
+        assign(alan, ident, 2)
+    assert len(tasks(alan)) == 3 and tasks(alan)[0]["fecha_limite"] == "2027-01-04"
+    assert lali.pieces()[0]["number"] == 1 and not jaz.pieces()
+    with pytest.raises(ValueError, match="PDF"):
+        request(lali, ident, 2)
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    buf = BytesIO()
+    writer.write(buf)
+    upload = ("pieza.pdf", PDF, buf.getvalue())
+    rid = add_review_pdf(lali, ident, 2, upload)
+    request(lali, ident, 3)
+    assert review_pdf(jaz, ident, 1, rid) is None
+    with pytest.raises(ValueError):
+        add_review_pdf(lali, ident, 4, upload)
+    decide(alan, ident, 4, approve=True)
+    with pytest.raises(PermissionError):
+        lali.transition([(ident, 5)], "Enviado")
+    assert not jaz.pieces()
+    alan.transition([(ident, 5)], "Enviado")
+    assert jaz.pieces()[0]["copy"] == "Copy visible"
+    assert "linked_creative_task_id" not in jaz.pieces()[0]
+    assert review_pdf(jaz, ident, 1, rid).payload == upload[2]
+    assert review_pdf(other, ident, 1, rid) is None
+    with alan.engine.begin() as conn:
+        conn.execute(text("UPDATE tareas SET estado = 'Finalizada' WHERE id = 'existing'"))
+    jaz.transition([(ident, 6)], "Cambios solicitados", "Revisar copy")
+    assert tasks(alan)[0]["estado"] == "Pendiente"
+
+
+def test_web_link_only_can_be_reviewed_but_not_published(accounts):
+    from am_hub_editorial_internal_review import request, decide, set_brief
+
+    alan, lali, jaz, _ = accounts
+    future = datetime(2099, 1, 6, 9, tzinfo=TZ)
+    ident = alan.save_piece(planned_piece("Web", future, "Web", "Novedad", "Copy", "https://example.com/web"))
+    social = alan.save_piece(planned_piece("Social", future, "Instagram", "Story", "Copy", "https://example.com/social"))
+    set_brief(alan, social, 1, "Briefing social")
+    with pytest.raises(ValueError, match="PNG"):
+        request(lali, social, 2)
+    set_brief(alan, ident, 1, "Briefing web")
+    request(lali, ident, 2)
+    decide(alan, ident, 3, approve=True)
+    alan.transition([(ident, 4)], "Enviado")
+    jaz.transition([(ident, 5)], "Aprobado")
+    assert jaz.pieces()[0]["url"] == "https://example.com/web"
+    with pytest.raises(PermissionError):
+        alan.transition([(ident, 6)], "Programado")
 
 
 def test_create_once_and_reopen_same_task_for_version_two(accounts):

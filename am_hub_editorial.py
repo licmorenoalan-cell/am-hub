@@ -214,10 +214,12 @@ class Editorial:
                             for v in versions]
                 visible = versions[-1]
                 history = [e for e in history if e["action"] not in
-                           (CHANGES, READY, REQUESTED, "Briefing interno actualizado", "PDF de revisión adjuntado",
+                           (CHANGES, READY, REQUESTED, "Briefing interno actualizado", "Tarea existente vinculada", "PDF de revisión adjuntado",
                             "PDF de revisión compartido")]
             if internal_visible and "briefing" in doc:
                 visible = dict(visible, briefing=doc["briefing"])
+            if internal_visible and doc.get("linked_creative_task_id"):
+                visible = dict(visible, linked_creative_task_id=doc["linked_creative_task_id"])
             result.append(dict(visible, id=ident, revision=revision if active else None, versions=versions,
                                history=history, review_open=active and visible["state"] == "Enviado"))
         return sorted(result, key=lambda item: (item["scheduled"], item["id"]))
@@ -327,7 +329,8 @@ class Editorial:
             raise Conflict("Este registro anterior ya se copió.") from exc
 
     def transition(self, selected, action, note="", published_at=None):
-        from am_hub_editorial_internal_review import can_handoff, fixed_asset, policy_for, ready_to_share, requires_portal_approval
+        from am_hub_editorial_internal_review import (can_handoff, fixed_asset, review_material_ready,
+                                                     policy_for, ready_to_share, requires_portal_approval)
         policy = policy_for(self)
         if action in ("Enviado", "Programado", "Publicado", "Cancelado") and policy and not can_handoff(self):
             raise PermissionError("Solo la persona aprobadora de esta cuenta puede realizar esta acción.")
@@ -365,9 +368,13 @@ class Editorial:
                         raise ValueError("Registrá una publicación real, posterior a la aprobación y no futura.")
                     v["published_at"] = published_at.astimezone(TZ).isoformat(timespec="minutes")
                 if action == "Enviado":
-                    if policy and (not ready_to_share(self, v) or not fixed_asset(self, conn, ident, v)):
+                    if policy and (not ready_to_share(self, v) or not review_material_ready(self, conn, ident, v)):
                         raise PermissionError("Esta versión necesita revisión interna aprobada y archivo final antes de compartir.")
                     v["shared"] = True
+                    if policy and (v["channel"], v["format"]) == ("Web", "Novedad"):
+                        for item in v.get("review_documents", ()):
+                            item["shared"] = True
+                            doc["history"].append(self._event(v["number"], "PDF de revisión compartido", item["name"]))
                 if action == "Aprobado":
                     if requires_portal_approval(v):
                         v["portal_approval_version"] = v["number"]
@@ -377,7 +384,7 @@ class Editorial:
                     v["approved"] = False
                 if action == "Cambios solicitados" and policy and (doc.get("linked_creative_task") or getattr(self, "linked_task_cycle_available", False)):
                     from am_hub_editorial_task_link import return_task_for_changes
-                    return_task_for_changes(self, conn, ident, policy.editor)
+                    return_task_for_changes(self, conn, ident, policy.editor, doc.get("linked_creative_task_id"))
                 v["state"] = action
                 doc["history"].append(self._event(v["number"], action, note))
                 self._save(conn, "piece", ident, rev, doc)

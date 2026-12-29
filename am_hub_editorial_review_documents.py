@@ -11,7 +11,7 @@ from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
 from sqlalchemy import insert, select
 
 from am_hub_editorial import ASSETS, Conflict, _scope
-from am_hub_editorial_internal_review import can_edit_piece, can_handoff
+from am_hub_editorial_internal_review import CHANGES, can_edit_piece, can_handoff, policy_for
 from am_hub_editorial_tracking_resources import MAX_INSUMO
 
 MAX_PAGES = 30
@@ -67,6 +67,10 @@ def add_review_pdf(repo, ident, expected, upload):
         ver = doc["versions"][-1]
         if ver["state"] in ("Publicado", "Cancelado"):
             raise ValueError("La revisión de esta pieza ya cerró.")
+        if (policy_for(repo) and (ver.get("channel"), ver.get("format")) == ("Web", "Novedad")
+                and (ver["state"] != "Borrador" or ver.get("shared")
+                     or ver.get("internal_review", {}).get("status") not in (None, CHANGES))):
+            raise ValueError("No se puede agregar un PDF a una versión en revisión interna o ya revisada.")
         attachments = ver.setdefault("review_documents", [])
         if len(attachments) >= MAX_DOCUMENTS:
             raise ValueError("Podés adjuntar hasta tres PDF por versión.")
