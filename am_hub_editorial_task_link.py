@@ -7,7 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
-from am_hub_editorial import DOCS, Conflict, _scope, now, planned_piece
+from am_hub_editorial import CHANNELS, FORMATS, DOCS, Conflict, _scope, now, planned_piece
 from am_hub_editorial_internal_review import policy_for
 
 PREFIX = "editorial:piece:v1:"
@@ -15,6 +15,10 @@ CREATIVE = "Creación de creatividad"
 LINKED = "Tarea existente vinculada"
 INACTIVE = frozenset(("pausada", "pausado", "finalizada", "finalizado", "cancelada", "cancelado",
                       "anulada", "anulado", "archivada", "archivado", "completada", "completado", "hecho", "hecha"))
+CREATIVE_CATEGORIES = frozenset((
+    CREATIVE.casefold(), "creación de contenido", "producción de contenido",
+    "contenido editorial", "producción audiovisual", "novedad web",
+))
 
 
 def piece_from_reference(reference):
@@ -32,8 +36,20 @@ def can_manage_link(repo):
     return bool(policy and repo.access.role == "staff" and policy.can_review(repo.access.name))
 
 
-def eligible_existing_task(row, client, editor):
-    return bool(row.get("id") and row.get("cliente") == client and row.get("responsable_am") == editor
+def _web_task(row):
+    title = " ".join(str(row.get("tarea") or "").split()).casefold()
+    # Old titles may prefix an abbreviated account label. It is never used
+    # for identity; the task and piece must still share the exact tenant.
+    return bool(re.match(r"^(?:[^·]+ · )?novedad web(?:$|\s*[:·–—-]\s*|\s+\d+\b)", title))
+
+
+def eligible_existing_task(row, client, editor, piece=None):
+    category = " ".join(str(row.get("categoria") or "").split()).casefold()
+    web = _web_task(row) or category == "novedad web"
+    editorial = category in CREATIVE_CATEGORIES or (category in {"", "marketing", "bandeja de entrada"} and web)
+    return bool(editorial and (not web or piece is None or
+                              (piece.get("channel"), piece.get("format")) == ("Web", "Novedad"))
+                and row.get("id") and row.get("cliente") == client and row.get("responsable_am") == editor
                 and not str(row.get("id_externo") or "").strip()
                 and str(row.get("estado") or "").strip().casefold() not in INACTIVE | {""})
 
@@ -55,8 +71,8 @@ def link_existing_task(repo, task_id, ident, expected, *, briefing):
         if not doc or rev != expected:
             raise Conflict("El borrador cambió. Volvé a abrirlo.")
         version = doc["versions"][-1]
-        if (version["channel"], version["format"]) != ("Web", "Novedad"):
-            raise ValueError("Vinculá un borrador Web · Novedad, no una pieza social.")
+        if version["channel"] not in CHANNELS or version["format"] not in FORMATS:
+            raise ValueError("El borrador no tiene un canal y formato editorial compatibles.")
         if version["state"] != "Borrador" or version.get("shared") or version.get("internal_review"):
             raise ValueError("Elegí un borrador privado que todavía no entró en revisión.")
         if doc.get("linked_creative_task") or conn.execute(text(
@@ -64,9 +80,9 @@ def link_existing_task(repo, task_id, ident, expected, *, briefing):
         ), dict(client=repo.client, reference=reference)).first():
             raise Conflict("Este borrador ya tiene una tarea vinculada.")
         rows = conn.execute(text(
-            'SELECT id, cliente, responsable_am, id_externo, estado FROM tareas WHERE id = :id LIMIT 2'
+            'SELECT id, cliente, responsable_am, id_externo, estado, categoria, tarea FROM tareas WHERE id = :id LIMIT 2'
         ), dict(id=task_id)).mappings().all()
-        if len(rows) != 1 or not eligible_existing_task(rows[0], repo.client, editor):
+        if len(rows) != 1 or not eligible_existing_task(rows[0], repo.client, editor, version):
             raise Conflict("La tarea no está disponible para este vínculo.")
         if not can_manage_link(repo) or not can_assign(editor):
             raise PermissionError("Cambió el acceso o la asignación.")
@@ -74,9 +90,11 @@ def link_existing_task(repo, task_id, ident, expected, *, briefing):
         result = conn.execute(text(
             'UPDATE tareas SET id_externo = :reference, fecha_actualizacion = :updated, actualizado_por = :actor '
             'WHERE id = :id AND cliente = :client AND responsable_am = :editor AND estado = :state '
-            "AND coalesce(id_externo, '') = :old"
+            "AND coalesce(id_externo, '') = :old AND coalesce(categoria, '') = :category "
+            "AND coalesce(tarea, '') = :title"
         ), dict(reference=reference, id=task_id, client=repo.client, editor=editor, state=row["estado"],
-                old=row["id_externo"] or "", updated=now().date().isoformat(), actor=repo.access.name))
+                old=row["id_externo"] or "", category=row["categoria"] or "", title=row["tarea"] or "",
+                updated=now().date().isoformat(), actor=repo.access.name))
         if result.rowcount != 1:
             raise Conflict("La tarea cambió. Volvé a abrirla.")
         doc.update(linked_creative_task=True, linked_creative_task_id=task_id,

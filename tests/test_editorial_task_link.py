@@ -200,8 +200,8 @@ def cargar_tareas_internas(_):
     assert any("Cantidad de piezas: 2" == m.value for m in app.markdown)
     next(b for b in app.button if b.label == "Sembrar borrador web").click().run()
     app.radio[0].set_value("Asociar tarea y borrador ya existentes").run()
-    assert len(app.selectbox[0].options) == 1 and "Web privada" in app.selectbox[0].options[0]
-    app.selectbox[0].select_index(0).run()
+    index = next(i for i, label in enumerate(app.selectbox[0].options) if "Web privada" in label)
+    app.selectbox[0].select_index(index).run()
     app.selectbox[1].select_index(0).run()
     app.text_area[0].set_value("Briefing para tarea existente")
     next(b for b in app.button if b.label == "Vincular sin crear tarjetas").click().run()
@@ -222,9 +222,10 @@ def test_adopt_existing_web_task_review_pdf_and_keep_version_and_tenant(accounts
     ident = alan.save_piece(planned_piece("Novedad web", datetime(2027, 1, 6, 9, tzinfo=TZ),
                                           "Web", "Novedad", "Copy visible"))
     with alan.engine.begin() as conn:
-        conn.execute(text("INSERT INTO tareas (id, cliente, responsable_am, estado, fecha_limite) VALUES "
-                          "('existing', 'A', 'lali', 'Pendiente', '2027-01-04'), "
-                          "('other', 'B', 'lali', 'Pendiente', ''), ('paused', 'A', 'lali', 'Pausada', '')"))
+        conn.execute(text("INSERT INTO tareas (id, cliente, responsable_am, estado, fecha_limite, tarea) VALUES "
+                          "('existing', 'A', 'lali', 'Pendiente', '2027-01-04', 'A · Novedad web · Tema'), "
+                          "('other', 'B', 'lali', 'Pendiente', '', 'Novedad web'), "
+                          "('paused', 'A', 'lali', 'Pausada', '', 'Novedad web')"))
     for task_id in ("other", "paused"):
         with pytest.raises(Conflict):
             link_existing_task(alan, task_id, ident, 1, briefing="Privado")
@@ -280,6 +281,43 @@ def test_web_link_only_can_be_reviewed_but_not_published(accounts):
     assert jaz.pieces()[0]["url"] == "https://example.com/web"
     with pytest.raises(PermissionError):
         alan.transition([(ident, 6)], "Programado")
+
+
+@pytest.mark.parametrize("channel, kind", [
+    ("Instagram", "Story"), ("Instagram", "Carrusel"), ("LinkedIn", "Feed"), ("Mailing", "Circular"),
+])
+def test_existing_creative_task_links_across_channels_and_keeps_review_gate(accounts, channel, kind):
+    from am_hub_editorial_internal_review import request, decide
+    from am_hub_editorial_task_link import link_existing_task
+
+    alan, lali, jaz, _ = accounts
+    scheduled = datetime(2099, 1, 6, 9, tzinfo=TZ)
+    fields = planned_piece("Pieza privada", scheduled, channel, kind, "Copy", "https://example.com/material")
+    ident = alan.save_piece(fields)
+    with alan.engine.begin() as conn:
+        conn.execute(text("INSERT INTO tareas (id, cliente, responsable_am, estado, categoria, tarea) VALUES "
+                          "('creative', 'A', 'lali', 'Pendiente', 'Creación de contenido', 'Preparar pieza'), "
+                          "('admin', 'A', 'lali', 'Pendiente', 'Administración', 'Novedad web'), "
+                          "('web', 'A', 'lali', 'Pendiente', 'Marketing', 'A · Novedad web · Tema')"))
+    for task_id in ("admin", "web"):
+        with pytest.raises(Conflict):
+            link_existing_task(alan, task_id, ident, 1, briefing="Interno")
+    link_existing_task(alan, "creative", ident, 1, briefing="Interno")
+    with pytest.raises(Conflict):
+        link_existing_task(alan, "creative", ident, 2, briefing="Interno")
+    assert len(tasks(alan)) == 3 and len(alan.pieces()) == 1
+    with pytest.raises(ValueError, match="PNG"):
+        request(lali, ident, 2)
+    lali.save_piece(fields, ident, 2, media=("arte.png", "image/png", b"\x89PNG\r\n\x1a\nfixture"))
+    request(lali, ident, 3)
+    decide(alan, ident, 4, approve=True)
+    assert not jaz.pieces()
+    alan.transition([(ident, 5)], "Enviado")
+    jaz.transition([(ident, 6)], "Aprobado")
+    assert alan.pieces()[0]["state"] == "Aprobado" and alan.pieces()[0]["number"] == 2
+    assert alan.pieces()[0]["scheduled"] == scheduled.isoformat(timespec="minutes")
+    alan.transition([(ident, 7)], "Programado")
+    assert alan.pieces()[0]["state"] == "Programado"
 
 
 def test_create_once_and_reopen_same_task_for_version_two(accounts):

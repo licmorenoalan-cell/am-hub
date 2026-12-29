@@ -12774,11 +12774,9 @@ def render_crear_tarea_creativa():
             return
         drafts = {p["id"]: p for p in repo.pieces()
                   if p["state"] == "Borrador" and not p.get("shared") and not p.get("internal_review")
-                  and not p.get("linked_creative_task_id")
-                  and (crear != "Asociar tarea y borrador ya existentes"
-                       or (p["channel"], p["format"]) == ("Web", "Novedad"))}
+                  and not p.get("linked_creative_task_id")}
         if not drafts:
-            st.info("No hay borradores elegibles. Para una tarea web, creá un borrador Web · Novedad en el calendario, sin compartir.")
+            st.info("No hay borradores elegibles. Creá primero el borrador del canal y formato correctos, sin compartir.")
             return
         st.caption(f"Cliente: {client} · Responsable: {policy.editor}")
         if crear == "Asociar tarea y borrador ya existentes":
@@ -12790,9 +12788,9 @@ def render_crear_tarea_creativa():
                                  f'{drafts[k]["title"]} · v{drafts[k]["number"]} · {drafts[k]["scheduled"][:10]}')
         if crear == "Asociar tarea y borrador ya existentes":
             rows = {row["id"]: row for row in cargar_tareas_internas(client).to_dict("records")
-                    if eligible_existing_task(row, client, policy.editor)}
+                    if eligible_existing_task(row, client, policy.editor, drafts[ident])}
             if not rows:
-                st.info("No hay tareas activas sin vínculo asignadas a la editora.")
+                st.info("No hay tareas de creación compatibles, activas y sin vínculo asignadas a la editora.")
                 return
             labels = {f'{row["tarea"]} · {k}': k for k, row in rows.items()}
             task_id = labels.get(st.selectbox("Tarea interna existente", tuple(labels), index=None))
