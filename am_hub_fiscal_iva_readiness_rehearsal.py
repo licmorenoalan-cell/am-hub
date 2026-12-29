@@ -10,11 +10,15 @@ from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
 import json
+import csv
+import re
+from io import StringIO
 
 from am_hub_fiscal_card_schedule import TZ
 from am_hub_fiscal_intake import read_unique_json
 from am_hub_fiscal_iva_historical_replay import read_private
-from am_hub_fiscal_iva_input_fixture import LENGTHS, RATES, ROLES, _records, _header, _aliquot, fixture_pin
+from am_hub_fiscal_iva_input_fixture import LENGTHS, RATES, ROLES, _records, _header, _aliquot, fixture_pin, _deductions
+from am_hub_fiscal_onboarding import validate_cuit
 from am_hub_fiscal_iva_operator_preview_fixture import _check_scope, preview_calculation_fixture
 from am_hub_fiscal_iva_prefiling_readiness import SCOPE_NAME
 from am_hub_fiscal_iva_prepare import prepare_iva, encode
@@ -189,14 +193,109 @@ def _typed_held(stage, **extra):
                 new_draft_allowed=False, send_allowed=False, card_closure_allowed=False, **extra)
 
 
+POSITIVE_REVIEW="DEMO-IVA-INDEPENDENT-POSITIVE-DEDUCTION-INVENTORY-1"
+_DEDUCTION_ROLES={"source_ret":("ret","retenciones"),"source_perc":("perc","percepciones")}
+
+
+def _positive_deduction_inventory(source_directory,capture,summary,scope,reviewed,files,independent_review,day,assembly):
+    """Compare independently stipulated fixture identities, never make a CSV.
+
+    The explicit preview_document is a fictional cross-layout relation. No
+    mapping from an official 16-digit document to a fixed-width invoice is
+    asserted; the perception CSV has no certificate field and that identity
+    must be explicitly supplied by the independent review.
+    """
+    from scripts.fiscal_review_iva_one_card import STATES, TRIAGE_COUNTS
+    from am_hub_fiscal_iva_current_deduction_query import NONEMPTY_STATE,review_current_query
+    from am_hub_fiscal_iva_deduction_replay import MAX_BYTES,MAX_ROWS
+    from am_hub_fiscal_iva_typed_technical import _refs
+    from am_hub_fiscal_iva_acquired_intake import _Pins
+    _need(type(independent_review) is dict and set(independent_review)=={"format","scope","rows"} and
+          independent_review["format"]==POSITIVE_REVIEW and independent_review["scope"]==dict(
+             client=scope.client,profile=scope.profile,owner=scope.cuit,period=scope.period,
+             card=scope.card,observed_on=day.isoformat()) and
+          type(independent_review["rows"]) is dict and set(independent_review["rows"])==set(_DEDUCTION_ROLES))
+    _need(reviewed.manifest["mode"]=="SOLO_FIXTURES" and
+          reviewed.manifest["control_sha256"]==fixture_pin(reviewed.control) and
+          reviewed.manifest["balances_sha256"]==fixture_pin(reviewed.balances) and
+          reviewed.control["source"]=="DEMO_INDEPENDENT_LEDGER_TOTALS" and
+          reviewed.control["cuit"]==scope.cuit and reviewed.control["period"]==scope.period and
+          reviewed.control["observed_on"]==day.isoformat())
+    review_pin=fixture_pin(independent_review)
+    _need(reviewed.source_proofs["deductions_owner_period"]["sha256"]==review_pin)
+    reserved={*_refs(capture),capture["scope_sha256"],assembly.selection_ref["sha256"],
+              assembly.observation_evidence_pin,sha256(assembly.capture_bytes).hexdigest()}
+    _need(review_pin not in reserved)
+    pins=_Pins(reserved|{review_pin})
+    # The top-level originals are reserved as other roles already. Read them
+    # by exact pin (also held by assembly); use separate registry for nested
+    # query proofs so they cannot recycle any top-level or other proof.
+    counts={};document_links={}
+    for role,(kind,preview_role) in _DEDUCTION_ROLES.items():
+        item=capture["deductions"][role]
+        counts_row=summary["current_deduction_exception_counts"][role]
+        _need(summary["source_checklist"][role]==STATES[NONEMPTY_STATE] and
+              counts_row["rows"]>0 and counts_row["positive_rows"]==counts_row["rows"]==counts_row["no_prior_key_hit_rows"]
+              and all(counts_row[k]==0 for k in TRIAGE_COUNTS if k not in
+                      ("rows","positive_rows","no_prior_key_hit_rows")))
+        raw=read_private(source_directory,item["file"]["name"],limit=MAX_BYTES)
+        review_raw=read_private(source_directory,item["review"]["name"],limit=65536)
+        _need(sha256(raw).hexdigest()==item["file"]["sha256"] and sha256(review_raw).hexdigest()==item["review"]["sha256"])
+        native,state=review_current_query(raw,review_raw,owner=scope.cuit,period=scope.period,
+            today=day,scope_sha256=capture["scope_sha256"],role=role,
+            read_proof=lambda ref:pins.read(source_directory,ref))
+        _need(state==NONEMPTY_STATE and len(native)==counts_row["rows"])
+        actual=set()
+        for row in native:
+            if kind=="ret":tax,regime,agent,when,document,cert,dtype,amount=row
+            else:tax,regime,agent,cert,when,document,dtype,amount=row
+            _need(dtype=="FACTURA" and amount>ZERO)
+            key=(tax,regime,agent,when.isoformat(),document,cert,dtype,str(amount))
+            _need(key not in actual);actual.add(key)
+        expected=set();certs=set();documents=set();csv_expected=set();links=set()
+        rows=independent_review["rows"][role]
+        _need(type(rows) is list and 0<len(rows)<=MAX_ROWS and len(rows)==len(actual))
+        for r in rows:
+            _need(type(r) is dict and set(r)=={"tax","regime","agent","when","document","certificate","document_type","amount","preview_document"}
+                  and all(type(v) is str for v in r.values()))
+            tax,regime,agent,when,doc,cert,dtype,amount,preview_doc=(r[k] for k in
+                ("tax","regime","agent","when","document","certificate","document_type","amount","preview_document"))
+            _need(agent.startswith("00") and validate_cuit(agent)==agent and agent!=scope.cuit and tax=="767" and
+                  dtype=="FACTURA" and re.fullmatch(r"(?:0|[1-9][0-9]{0,15})\.[0-9]{2}",amount) and Decimal(amount)>ZERO)
+            key=(tax,regime,agent,when,doc,cert,dtype,amount)
+            cert_key=(tax,regime,agent,int(cert));doc_key=(tax,regime,agent,int(doc))
+            _need(key not in expected and cert_key not in certs and doc_key not in documents)
+            expected.add(key);certs.add(cert_key);documents.add(doc_key)
+            # Compare independently supplied CSV rows exactly; do not convert
+            # from actual source. Only the explicit fixture review relates
+            # the source number and the independent invoice reference.
+            stem=(regime,agent,"",when,"1",preview_doc)
+            line=(tax,*stem,cert,amount.replace(".",",")) if kind=="ret" else (*stem,amount.replace(".",","))
+            _need(line not in csv_expected and (agent,preview_doc) not in links)
+            csv_expected.add(line);links.add((agent,preview_doc))
+        _need(actual==expected)
+        _deductions(files[preview_role],preview_role,scope.period,scope.cuit,reviewed.control["regimes"])
+        independent_csv=list(csv.reader(StringIO(files[preview_role].decode("ascii")),delimiter=";",strict=True))
+        record_count=reviewed.manifest["files"][preview_role]["records"]
+        _need(type(record_count) is int and record_count==len(independent_csv)==len(csv_expected)
+              and set(map(tuple,independent_csv))==csv_expected)
+        amount_control=reviewed.control["amounts"][preview_role]
+        _need(type(amount_control) is str and re.fullmatch(r"(?:0|[1-9][0-9]{0,15})\.[0-9]{2}",amount_control)
+              and sum((Decimal(r["amount"]) for r in rows),ZERO)==Decimal(amount_control))
+        counts[role]=len(rows);document_links[role]=links
+    pins.recheck()
+    return counts,document_links,pins,review_pin
+
+
 def rehearse_typed_one_card_preview_fixture(case_directory,source_directory,selection_name,recurrence_name,
                  preview_files,reviewed_scope,reviewed_input,*,observed_at,
-                 drive_policy_dir,history_dir):
+                 drive_policy_dir,history_dir,positive_deduction_review=None):
     """Exercise the *actual* names-only V2 one-card flow and independent preview.
 
     Synthetic DEMO/00 only, same existing reviewed fixture contract as the
     legacy rehearsal. Deliberately restricted to official-only ordinary ARS
-    A subset with independently reviewed empty current ordinary R/P exports.
+    A subset with independently reviewed empty current ordinary R/P exports,
+    or an explicit positive inventory-only synthetic comparison.
     Fixed-width inputs and balance/use controls are separately supplied in
     the synthetic preview; they are never derived from documentary evidence.
     Nothing is written, downloaded, filed, applied, paid, sent or exposed.
@@ -249,16 +348,22 @@ def rehearse_typed_one_card_preview_fixture(case_directory,source_directory,sele
               and summary["external_actions"]==0
               and not any(v for k,v in summary.items() if k.endswith(("_allowed","_verified","_authorized")))
               and summary["writer_enabled"] is False)
-        stage="independent_empty_queries"
-        for role in ("source_ret","source_perc"):
-            _need(summary["source_checklist"][role]==STATES[EMPTY_STATE]
-                  and summary["current_deduction_exception_counts"][role]["rows"]==0)
-        # Independent reviewed six-file fixture input is mandatory, even
-        # when a real-shaped documentary inventory happens to contain zero
-        # rows. Never create or clear a TXT from the current query observation.
-        _need(files["retenciones"]==b"" and files["percepciones"]==b""
-              and reviewed.control["amounts"]["retenciones"]=="0.00"
-              and reviewed.control["amounts"]["percepciones"]=="0.00")
+        positive=None
+        if positive_deduction_review is not None:
+            stage="independent_positive_queries"
+            positive=_positive_deduction_inventory(source_directory,capture,summary,scope,reviewed,files,
+                deepcopy(positive_deduction_review),day,assembly)
+        else:
+            stage="independent_empty_queries"
+            for role in ("source_ret","source_perc"):
+                _need(summary["source_checklist"][role]==STATES[EMPTY_STATE]
+                      and summary["current_deduction_exception_counts"][role]["rows"]==0)
+            # Independent reviewed six-file fixture input is mandatory, even
+            # when a real-shaped documentary inventory happens to contain zero
+            # rows. Never create or clear a TXT from the current query observation.
+            _need(files["retenciones"]==b"" and files["percepciones"]==b""
+                  and reviewed.control["amounts"]["retenciones"]=="0.00"
+                  and reviewed.control["amounts"]["percepciones"]=="0.00")
         stage="typed_technical"
         technical_request=encode(dict(format=TECHNICAL,
             capture_sha256=sha256(capture_raw).hexdigest(),
@@ -297,6 +402,32 @@ def rehearse_typed_one_card_preview_fixture(case_directory,source_directory,sele
         native_credit=sum((v[2] for k,v in from_native.items() if k[0]=="compras"),ZERO)
         _need(technical["technical_candidates_ars"]==dict(
             sale_debit=f"{native_debit:.2f}",potential_purchase_credit=f"{native_credit:.2f}"))
+        if positive is not None:
+            stage="positive_inventory_invoice_links"
+            counts,links,proofs,review_pin=positive
+            for role,side in (("source_ret","ventas"),("source_perc","compras")):
+                ledger_links={(k[5],f"{k[3]:05d}-{k[4]:08d}") for k in from_native if k[0]==side and k[2]==1}
+                _need(links[role]<=ledger_links)
+            stage="final_recheck"
+            # Repeat the actual one-card gates, then bind the exact current
+            # files and independently reviewed query proofs; no stale audit.
+            _need(review_one_card(case_directory,**args)==summary)
+            assembly.recheck();proofs.recheck()
+            for cached in (reader,native_reader):
+                for name,raw in cached.cache.items():
+                    _need(read_private(source_directory,name,limit=len(raw))==raw)
+            _need(read_private(case_directory,SCOPE_NAME,limit=len(raw_scope))==raw_scope
+                  and read_private(source_directory,recurrence_name,limit=len(recurrence_raw))==recurrence_raw
+                  and fixture_pin(positive_deduction_review)==review_pin)
+            # The fixture only proves inventory identity. The perception
+            # CSV has no certificate and its expense/computability is not
+            # represented by the native ordinary ledger. Never estimate it.
+            return dict(_typed_held("deduction_inventory_rehearsed"),
+                disposition="typed_fixture_positive_deduction_inventory_matched_no_fiscal_authority",
+                one_card_documentary_matched=True,independent_fixed_width_inventory_matched=True,
+                current_positive_queries_documentary_only=True,positive_inventory_rows=counts,
+                current_empty_queries_documentary_only=False,
+                next_step="HOLD_requires_independent_verified_deduction_eligibility_and_balances")
         stage="independent_preview"
         preview=preview_calculation_fixture(_StaticReader(scope,reviewed,observed_at),files)
         _need(preview["mode"]=="FIXTURE_ESTIMATE_ONLY" and preview["external_actions"]==0

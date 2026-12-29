@@ -176,3 +176,50 @@ rellenarse con valores por defecto. El circuito local de una tarjeta puede
 avanzar únicamente hasta la clasificación/triage documental descritos en el
 [checklist de cierre](fiscal-iva-zero-sales-closeout.md), manteniendo todos
 los bloqueos fiscales.
+
+## Inventario positivo R/P independiente (solo fixture)
+
+El mismo ensayo `rehearse_typed_one_card_preview_fixture` acepta una opción
+**exclusivamente DEMO/00**, `positive_deduction_review`, para comprobar un
+inventario ordinario positivo de retenciones y percepciones. Es un modo de
+cotejo, **no** una extensión del estimador, y permanece HOLD. El operador
+real no puede invocarlo mediante un expediente real ni rellenar dicha
+revisión a partir del listado nativo. La prueba sintética proporciona tres
+insumos distintos, preparados fuera del algoritmo:
+
+- dos exportaciones R/P originales-shaped, con sus consultas exactas
+  revisadas, más la cadena de una tarjeta cerrada y cinco períodos
+  históricos de prueba;
+- una revisión independiente **ficticia** con identidad exacta de cada
+  certificado, agente, tributo, régimen, fecha, comprobante, tipo e importe
+  positivo; está vinculada al mismo alcance DEMO y a la huella de revisión
+  independiente de deducciones del contrato de prueba;
+- los CSV independientes de prueba, y sus controles de montos. No se
+  construye un CSV a partir de filas nativas. La revisión ficticia estipula
+  explícitamente para ese ensayo la relación del documento de origen con
+  el número del comprobante del inventario fijo. No establece una regla
+  general de conversión de numeración entre layouts. El CSV de percepción
+  no tiene certificado: la identidad completa se compara contra la
+  revisión separada, nunca se inventa del CSV.
+
+La coincidencia exige inventario completo de ambos roles, consulta actual
+exacta y original, ausencia de colisiones potenciales con el historial
+revisado y de duplicados o reversión. Los números de comprobante y
+certificado se comparan como cadenas exactas, no como alias numéricos;
+se rechaza además que una misma referencia numérica se repita en el
+subconjunto de prueba. Se coteja el vínculo con una factura del inventario
+independiente y nativo, y se revalidan los archivos/pines al terminar.
+Una ausencia de coincidencias históricas **no** acredita no utilización
+legal; no se modifica el triaje real.
+
+El resultado positivo de este ensayo es
+`typed_fixture_positive_deduction_inventory_matched_no_fiscal_authority`,
+con recuentos agregados, sin montos, saldo, importes a pagar, créditos,
+archivo de auditoría/calculado ni salida fiscal. La ruta de cálculo
+independiente existente continúa limitada a las consultas R/P vacías.
+En particular no se presupone que una percepción se corresponda con
+un rubro explícito en el original de compras, que sea aplicable, ni que
+las deducciones dejen saldos disponibles. Si hay una diferencia, duplicado,
+restitución, alias, choque histórico, control o prueba ausente, o cambio
+de evidencia durante el ensayo, queda HOLD sin resultado de cotejo.
+No se amplía el proveedor real ni se habilita ninguna acción fiscal.
