@@ -17,13 +17,13 @@ from am_hub_fiscal_iva_operator_preview_fixture import ReviewedInput
 from am_hub_fiscal_iva_prefiling_readiness import decode_prefiling_scope
 from test_fiscal_iva_typed_technical import setup as typed_setup, XLSX, TODAY, CURRENT, OWNER, OTHER, CLIENT, FICHA, save
 from test_fiscal_iva_prior_history import packet as prior_packet
-from test_fiscal_iva_capture_selection import names, NAME, REC_NAME, OBS_NAME
+from test_fiscal_iva_capture_selection import names, NAME, REC_NAME, OBS_NAME, install_exact_native_zero_sales
 from test_fiscal_iva_current_empty_deductions import make_empty
 from test_fiscal_iva_operator_preview_fixture import setup_case, NOW
 from test_fiscal_iva_input_fixture import sales,purchases,join,pin,pin_controls,CONTROL_FIELDS,BALANCE_FIELDS
 
 
-def setup(tmp_path,monkeypatch,*,empty=False,payable=False):
+def setup(tmp_path,monkeypatch,*,empty=False,payable=False,zero_sales=False):
     if payable:
         # A separate synthetic original-shaped workbook variant with a
         # positive payable after independently stipulated prior balances.
@@ -43,6 +43,9 @@ def setup(tmp_path,monkeypatch,*,empty=False,payable=False):
             return out.getvalue()
         monkeypatch.setattr(typed_fixture,"native_xlsx",positive_sale)
     f=typed_setup(tmp_path,monkeypatch,kind=XLSX,empty=empty,history=not empty)
+    if zero_sales:
+        assert not empty and not payable
+        install_exact_native_zero_sales(f)
     case,src,pol,cap,rec=f
     for module in ("am_hub_fiscal_iva_documentary_lifecycle","am_hub_fiscal_iva_current_triage"):
         monkeypatch.setattr(module+".decode_prefiling_scope",lambda raw:decode_prefiling_scope(raw,fixture=True))
@@ -70,7 +73,7 @@ def setup(tmp_path,monkeypatch,*,empty=False,payable=False):
         sh,sa=sales("001",20,"400000" if payable else "150","84000" if payable else "31.50",other=OTHER,pv=1)
         ph,pa=purchases("001",21,"275","57.75",other=OTHER,pv=1)
         ph=ph.replace(b"20261209",b"20261210",1)
-        files=dict(ventas_cbte=join([sh]),ventas_alicuotas=join([sa]),
+        files=dict(ventas_cbte=b"" if zero_sales else join([sh]),ventas_alicuotas=b"" if zero_sales else join([sa]),
                    compras_cbte=join([ph]),compras_alicuotas=join([pa]),
                    retenciones=b"",percepciones=b"")
     _,reader=setup_case();rv=reader.reviewed
@@ -78,8 +81,8 @@ def setup(tmp_path,monkeypatch,*,empty=False,payable=False):
     manifest["no_movement"]=empty
     control["amounts"]={k:"0.00" for k in CONTROL_FIELDS}
     if not empty:
-        control["amounts"].update(ventas_operaciones_neto="400000.00" if payable else "150.00",
-                                  ventas_operaciones_iva="84000.00" if payable else "31.50",
+        control["amounts"].update(ventas_operaciones_neto="0.00" if zero_sales else "400000.00" if payable else "150.00",
+                                  ventas_operaciones_iva="0.00" if zero_sales else "84000.00" if payable else "31.50",
                                   compras_operaciones_neto="275.00",compras_operaciones_iva="57.75")
     # Independent explicit fictional controls. Historical documentary carry
     # is not current availability; no value is read or copied by the bridge.
@@ -115,21 +118,23 @@ def snapshot(folder):
             for p in folder.rglob("*") if p.is_file()}
 
 
-@pytest.mark.parametrize("scenario",["ordinary_credit","empty","positive_payable"])
+@pytest.mark.parametrize("scenario",["ordinary_credit","empty","positive_payable","zero_sales_with_purchases"])
 def test_exact_typed_one_card_to_independent_preview(tmp_path,monkeypatch,scenario):
     empty=scenario=="empty";payable=scenario=="positive_payable"
-    f=setup(tmp_path,monkeypatch,empty=empty,payable=payable)
+    zero_sales=scenario=="zero_sales_with_purchases"
+    f=setup(tmp_path,monkeypatch,empty=empty,payable=payable,zero_sales=zero_sales)
     before=snapshot(tmp_path)
     r=run(f);safe(r)
     assert r["disposition"]=="typed_fixture_chain_matched_no_fiscal_authority",r
     assert r["one_card_documentary_matched"] and r["independent_fixed_width_inventory_matched"]
     assert r["current_empty_queries_documentary_only"]
-    assert r["inventory_rows"]==(0 if empty else 2)
+    assert r["inventory_rows"]==(0 if empty else 1 if zero_sales else 2)
     expected=dict(debito="0.00" if empty else "31.50",
         credito="0.00" if empty else "57.75",
         tecnico_arca="0.00",tecnico_favor="66895.50" if empty else "66921.75",
         libre_previo_neto="63.25",deducciones_netas="0.00",
         saldo_pagar="0.00",libre_favor="63.25")
+    if zero_sales:expected.update(debito="0.00",tecnico_favor="66953.25")
     if payable:expected.update(debito="84000.00",tecnico_arca="17046.75",
                               tecnico_favor="0.00",saldo_pagar="16983.50",libre_favor="0.00")
     assert r["audit_packet"]["preview_totals"]==expected
@@ -226,3 +231,32 @@ def test_equal_final_summary_cannot_mask_mutated_original_after_final_review(tmp
     monkeypatch.setattr(cli,"review_one_card",mutate)
     r=run(f);safe(r)
     assert calls==2 and r["stage"]=="final_recheck" and "audit_packet" not in r,r
+
+
+@pytest.mark.parametrize("role",["source_ret","source_perc"])
+@pytest.mark.parametrize("coverage",["missing","no_rows_observed"])
+def test_zero_sales_does_not_establish_current_deduction_coverage(tmp_path,monkeypatch,role,coverage):
+    f=setup(tmp_path,monkeypatch,zero_sales=True)
+    # Independent DEMO inputs stipulate zero deductions. That is not a
+    # substitute for the absent original current query/export on either role.
+    selection=json.loads((f["case"]/NAME).read_bytes())
+    selection["deductions"][role]=None if coverage=="missing" else dict(
+        coverage="no_rows_observed",file=None,
+        review=save(f["src"],role+"-no-rows.txt",b"SYNTHETIC visible no rows observation")["name"])
+    save(f["case"],NAME,selection)
+    before=snapshot(tmp_path)
+    r=run(f);safe(r)
+    assert r["stage"]=="one_card_documentary" and "audit_packet" not in r,r
+    assert before==snapshot(tmp_path)
+
+
+def test_zero_sales_does_not_zero_independent_carry_or_current_uses(tmp_path,monkeypatch):
+    f=setup(tmp_path,monkeypatch,zero_sales=True)
+    # Keep the entire native/current documentary chain intact while removing
+    # an independent amount from the preview's required prior balance fields.
+    del f["reviewed"].balances["amounts"]["libre_ya_utilizado"]
+    repin(f)
+    before=snapshot(tmp_path)
+    r=run(f);safe(r)
+    assert r["stage"]=="independent_preview" and "audit_packet" not in r,r
+    assert before==snapshot(tmp_path)
