@@ -17,7 +17,8 @@ def test_reschedule_keeps_version_state_approval_and_file(state):
     staff = Editorial(engine, Access("Admin QA", "staff", ("QA",)), "QA")
     staff.calendar_admin_check = lambda: True
     client = Editorial(engine, Access("Cliente QA", "cliente", ("QA",)), "QA")
-    day = datetime(2026, 12, 30, 11, tzinfo=TZ)
+    # Scheduling requires a future date; keep this fixture independent of the run date.
+    day = (datetime.now(TZ) + timedelta(days=2)).replace(hour=11, minute=0, second=0, microsecond=0)
     payload = b"\x89PNG\r\n\x1a\nfixture"
     args = planned_piece("Pieza QA", day, "Instagram", "Story", "Copy", "https://canva.link/qa")
     ident = staff.save_piece(args, media=("qa.png", "image/png", payload))
