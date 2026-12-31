@@ -113,6 +113,7 @@ def render_content(st, components, repo, piece, key):
     if not current:
         st.info("Esta versión ya cambió o no está disponible. Volvé a la agenda para abrir la vigente.")
         return False
+    link = exact_link(repo, piece)
     st.markdown("#### Contenido de esta versión")
     left, right = st.columns([1, 1], gap="medium")
     with left:
@@ -130,7 +131,7 @@ def render_content(st, components, repo, piece, key):
             else:
                 st.markdown(image_markup(asset, current["title"]), unsafe_allow_html=True)
         else:
-            st.info("No hay archivo de creatividad disponible para esta versión.")
+            st.info("Vista previa aún no adjuntada" + (". Diseño disponible en Canva." if link and link[1] else "."))
         if current["format"] == "Carrusel":
             from am_hub_editorial_review_documents import review_pdf, render_review_page
             # p.review_documents is already filtered by visibility policy. Re-check in repo.
@@ -167,7 +168,6 @@ def render_content(st, components, repo, piece, key):
                            "Si hay una imagen adjunta, solo es la portada.")
     with right:
         st.markdown(copy_box(current.get("copy")),unsafe_allow_html=True)
-        link=exact_link(repo,piece)
         if link:
             url,canva=link
             label="Abrir copia editable en Canva" if canva else "Abrir enlace compartido"

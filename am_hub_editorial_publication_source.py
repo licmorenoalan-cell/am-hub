@@ -69,6 +69,10 @@ def render(repo,p,ui,attempt,*,opened=False):
     except (PermissionError,Conflict) as exc:
         ui.caption(str(exc));return
     key=f"publish_{repo.client}_{p['id']}_{p['revision']}"
+    # Status badge already describes draft/in-review/approved/published. Keep
+    # action-specific publication blockers, not a redundant generic warning.
+    if target['kind']=='pending' and (not p.get('shared') or not p.get('approved') or p['state'] not in APPROVED):
+        return
     if target['kind']=='canva':
         ui.caption(f"v{p['number']} vigente · copia Canva verificada de la versión aprobada. Es editable; no es una exportación congelada.")
         ui.link_button('Abrir versión para publicar',target['url'],type='primary')

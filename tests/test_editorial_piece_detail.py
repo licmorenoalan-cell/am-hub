@@ -140,3 +140,38 @@ piece_card(repo,repo.pieces()[0],False,{},opened=True,panel_key='fixture')
     assert any("Tu acceso cambió" in e.value for e in app.error)
     assert "Listo para autorizar" in "\n".join(m.value for m in app.markdown)
     st.cache_resource.clear()
+
+@pytest.mark.parametrize("canva", [True, False])
+def test_missing_preview_is_clear_without_redundant_gray_warning(canva):
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+    st.cache_resource.clear()
+    script="""
+import streamlit as st
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from am_hub_editorial import Access,Editorial,META,planned_piece,now
+from am_hub_editorial_internal_review import Policy
+from am_hub_editorial_workspace_requests import piece_card
+from datetime import timedelta
+@st.cache_resource
+def setup():
+    db=create_engine('sqlite://',poolclass=StaticPool,connect_args={'check_same_thread':False})
+    META.create_all(db)
+    repo=Editorial(db,Access('staff','staff',('A',)),'A')
+    ident=repo.save_piece(planned_piece('Web de prueba',now()+timedelta(days=1),'Web','Novedad','Texto',LINK))
+    repo.internal_review_policy=Policy('staff','editor',lambda stage:True)
+    return repo
+repo=setup()
+piece_card(repo,repo.pieces()[0],True,{},opened=True,panel_key='fixture')
+""".replace("LINK",repr("https://canva.link/demo" if canva else ""))
+    app=AppTest.from_string(script).run()
+    assert not app.exception
+    info="\n".join(x.value for x in app.info)
+    captions="\n".join(x.value for x in app.caption)
+    assert "Vista previa aún no adjuntada" in info
+    assert ("Diseño disponible en Canva" in info)==canva
+    assert "Pendiente de revisión interna." in captions
+    assert "Próximo paso:" not in captions and "No usar una aprobación anterior." not in captions
+    assert (any(x.label=="Abrir copia editable en Canva" for x in app.get("link_button")))==canva
+    st.cache_resource.clear()

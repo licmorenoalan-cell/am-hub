@@ -970,17 +970,9 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
         from am_hub_editorial_piece_detail import card_header, render_content, exact_visible_version
         st.markdown(card_header(p, staff=staff), unsafe_allow_html=True)
         if staff and state == "Borrador":
-            from am_hub_editorial_internal_review import CHANGES, READY, REQUESTED, policy_for
-            policy = policy_for(repo)
-            if policy and can_edit_piece(repo):
-                internal = p.get("internal_review", {}).get("status")
-                if internal in (None, CHANGES):
-                    st.caption("Próximo paso: la persona asignada de producción debe completar la pieza y enviarla a revisión interna. "
-                               "Después se autoriza internamente y se comparte con el cliente.")
-                elif internal == REQUESTED:
-                    st.caption("Próximo paso: revisión y autorización interna. Todavía no está compartida con el cliente.")
-                elif internal == READY:
-                    st.caption("Próximo paso: compartir esta versión revisada para autorización del cliente.")
+            from am_hub_editorial_internal_review import policy_for
+            if policy_for(repo) and can_edit_piece(repo) and not p.get("internal_review", {}).get("status"):
+                st.caption("Pendiente de revisión interna.")
         if staff:
             from am_hub_editorial_publication_source import render as publication_source
             publication_source(repo, p, st, attempt, opened=opened)
