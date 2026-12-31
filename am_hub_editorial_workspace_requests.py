@@ -511,6 +511,28 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
         strategy_view(repo, scope, pieces, selected_week, plans, month)
         return None
     visits = [] if review_only else visits if visits is not None else repo.shoots()
+    if not staff and panel == "profile_preview":
+        notice = state.pop(notice_key, None)
+        if notice:
+            st.success(notice)
+        back_panel(panel_key, "Volver a la agenda")
+        from am_hub_editorial_profile_preview import render_profile
+        render_profile(st, repo, scope, lambda token: state.__setitem__(panel_key, ("profile_piece", token)))
+        return None
+    if not staff and isinstance(panel, tuple) and panel[0] == "profile_piece":
+        open_panel(panel_key, "Volver a la vista previa", "profile_preview")
+        from am_hub_editorial_profile_preview import profile_groups, profile_token
+        piece = next((p for group in profile_groups(repo).values() for p in group
+                      if profile_token(p) == panel[1]), None)
+        if piece:
+            def reviewed_from_profile(target):
+                state[panel_key] = "profile_preview"
+                state[notice_key] = "Pieza autorizada." if target == "Aprobado" else "Pedido de cambios guardado."
+            piece_card(repo, piece, False, plans, opened=True, panel_key=panel_key,
+                       on_reviewed=reviewed_from_profile, show_history=False)
+        else:
+            st.info("Esta versión ya cambió o no está disponible. Volvé a la vista previa.")
+        return None
     if panel:
         back_panel(panel_key, "Volver a Aprobaciones" if client_board and review_only else
                    "Cancelar" if panel in ("new_piece", "new_shoot", "batch_piece") else "Volver a la agenda")
@@ -537,6 +559,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                 if match:
                     shoot_card(repo, scope, get_materials, *match, opened=True, panel_key=panel_key)
         return None
+    if not staff and section == "Calendario":
+        open_panel(panel_key, "Vista previa del perfil", "profile_preview")
     if review_only and not client_board:
         st.markdown("## Aprobaciones")
     elif staff:
@@ -938,17 +962,17 @@ def internal_review_panel(repo, piece, key):
                     attempt(lambda: decide(repo, ident, rev, approve=False, note=note))
 
 
-def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=None):
+def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=None, show_history=True):
     from am_hub_editorial_internal_review import can_edit_piece, can_handoff, ready_to_share
-    stamp = datetime.fromisoformat(p["scheduled"])
     state = p["state"]
     key = f'piece_{p["id"]}_{p["number"]}_{p["revision"]}_{staff}'
-    label = ("Programado (interno)" if state == "Programado" else state) if staff else client_piece_state(state)
-    if staff and state == "Borrador":
-        label = p.get("internal_review", {}).get("status", label)
     with st.container(border=True):
-        card_meta("Pieza", label, f'{stamp:%H:%M} · {p["channel"]} · {p["format"]} · v{p["number"]}',
-                  title=p["title"])
+        from am_hub_editorial_piece_detail import card_header, render_content, exact_visible_version
+        st.markdown(card_header(p, staff=staff), unsafe_allow_html=True)
+        if staff and state == "Borrador":
+            from am_hub_editorial_internal_review import policy_for
+            if policy_for(repo) and can_edit_piece(repo) and not p.get("internal_review", {}).get("status"):
+                st.caption("Pendiente de revisión interna.")
         if staff:
             from am_hub_editorial_publication_source import render as publication_source
             publication_source(repo, p, st, attempt, opened=opened)
@@ -966,26 +990,40 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
             st.caption("Vinculada a estrategia " + p["strategy"])
         if p.get("published_at"):
             st.caption("Publicación real registrada: " + datetime.fromisoformat(p["published_at"]).strftime("%d/%m/%Y %H:%M"))
-        piece_link(p)
+        with st.container(key=key+"_detail_content"):
+            if not render_content(st, components, repo, p, key):
+                return
         action = [(p["id"], p["revision"])]
         if not staff and p["review_open"]:
+            st.markdown("#### Autorizar esta versión")
             def decide(target, note=""):
+                # Form callbacks run before the next page rerender. Revalidate
+                # the current session/tenant when the app supplies that live
+                # checker, then the exact current version and existing writer.
+                actor_check = getattr(repo, "tracking_actor_check", None)
+                if actor_check is not None and not actor_check():
+                    raise PermissionError("Tu acceso cambió. Volvé a iniciar sesión.")
+                if not exact_visible_version(repo, p):
+                    raise ValueError("Esta versión ya cambió. Volvé a abrir la pieza.")
                 repo.transition(action, target, note)
                 if on_reviewed:
                     on_reviewed(target)
+            note_key = key+"_review_note"
             with st.form(key+"_review"):
-                note = st.text_area("Comentario (obligatorio para pedir cambios)", max_chars=2000)
-                if st.form_submit_button("Autorizar", type="primary"):
-                    attempt(lambda: decide("Aprobado"))
-                if st.form_submit_button("Pedir cambios"):
-                    attempt(lambda: decide("Cambios solicitados", note))
-        preview(repo, p, key, show_documents=not staff)
+                st.text_area("Comentario (obligatorio para pedir cambios)", max_chars=2000, key=note_key)
+                st.form_submit_button("Autorizar", type="primary",
+                                      on_click=lambda: attempt(lambda: decide("Aprobado"), rerun=False))
+                st.form_submit_button("Pedir cambios", on_click=lambda: attempt(
+                    lambda: decide("Cambios solicitados", st.session_state.get(note_key, "")), rerun=False))
+        if not staff:
+            piece_review_documents(repo, p, key)
         if staff:
-            internal_review_panel(repo, p, key)
-            from am_hub_editorial_external_approval import form as external_approval_form
-            external_approval_form(repo, p, st, attempt)
-            from am_hub_editorial_changes_closure import form as changes_closure_form
-            changes_closure_form(repo, p, st, attempt)
+            with st.container(key=key+"_staff_review"):
+                internal_review_panel(repo, p, key)
+                from am_hub_editorial_external_approval import form as external_approval_form
+                external_approval_form(repo, p, st, attempt)
+                from am_hub_editorial_changes_closure import form as changes_closure_form
+                changes_closure_form(repo, p, st, attempt)
         if staff:
             reference = idea_reference(repo, p["id"])
             if reference:
@@ -1020,27 +1058,28 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
                     back_panel(cancel_key, "Conservar pieza")
                 else:
                     open_panel(cancel_key, "Anular pieza")
-        with st.expander("Historial y versiones"):
-            for e in reversed(p["history"]):
-                safe_line(f'{e["at"][:16].replace("T", " ")} · v{e["version"]} · {e["action"]} · {e["actor"]}')
-                if e.get("scheduled_before") and e.get("scheduled_after"):
-                    before = datetime.fromisoformat(e["scheduled_before"])
-                    after = datetime.fromisoformat(e["scheduled_after"])
-                    safe_line(f'Fecha prevista: {before:%d/%m/%Y %H:%M} → {after:%d/%m/%Y %H:%M} (Argentina)')
-                if e.get("external_approval"):
-                    external = e["external_approval"]
-                    safe_line(f'Visto bueno externo: {external["approved_on"]} · {external["source"]} · registrado por {external["recorded_by"]}')
-                    safe_line(external["reference"])
-                if e["note"]:
-                    safe_line(e["note"])
-            older = {v["number"]: v for v in p["versions"] if v["number"] != p["number"]}
-            version = st.selectbox("Ver otra versión", [None, *reversed(older)], key=key+"_history",
-                                   format_func=lambda v: f"v{v}" if v else "Seleccionar")
-            if version:
-                v = older[version]
-                st.caption(f'{v["title"]} · {v["scheduled"][:16].replace("T", " ")} · {v["channel"]} · {v["format"]}')
-                piece_link(v)
-                preview(repo, dict(v, id=p["id"]), key + f"_old{version}")
+        if show_history:
+            with st.expander("Historial y versiones"):
+                for e in reversed(p["history"]):
+                    safe_line(f'{e["at"][:16].replace("T", " ")} · v{e["version"]} · {e["action"]} · {e["actor"]}')
+                    if e.get("scheduled_before") and e.get("scheduled_after"):
+                        before = datetime.fromisoformat(e["scheduled_before"])
+                        after = datetime.fromisoformat(e["scheduled_after"])
+                        safe_line(f'Fecha prevista: {before:%d/%m/%Y %H:%M} → {after:%d/%m/%Y %H:%M} (Argentina)')
+                    if e.get("external_approval"):
+                        external = e["external_approval"]
+                        safe_line(f'Visto bueno externo: {external["approved_on"]} · {external["source"]} · registrado por {external["recorded_by"]}')
+                        safe_line(external["reference"])
+                    if e["note"]:
+                        safe_line(e["note"])
+                older = {v["number"]: v for v in p["versions"] if v["number"] != p["number"]}
+                version = st.selectbox("Ver otra versión", [None, *reversed(older)], key=key+"_history",
+                                       format_func=lambda v: f"v{v}" if v else "Seleccionar")
+                if version:
+                    v = older[version]
+                    st.caption(f'{v["title"]} · {v["scheduled"][:16].replace("T", " ")} · {v["channel"]} · {v["format"]}')
+                    piece_link(v)
+                    preview(repo, dict(v, id=p["id"]), key + f"_old{version}")
         if staff:
             piece_review_documents(repo, p, key, manage=True)
 
