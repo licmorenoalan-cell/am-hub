@@ -154,7 +154,7 @@ def preview(repo, p, key, show_documents=True):
         piece_review_documents(repo, p, key)
 
 
-def piece_review_documents(repo, p, key, manage=False):
+def piece_review_documents(repo, p, key, manage=False, *, collapsible=True):
     from am_hub_editorial_internal_review import CHANGES, can_edit_piece, can_handoff, policy_for
     from am_hub_editorial_review_documents import add_review_pdf, render_review_page, review_pdf, share_review_pdf
 
@@ -165,7 +165,9 @@ def piece_review_documents(repo, p, key, manage=False):
                                        and p.get("internal_review", {}).get("status") in (None, CHANGES)))
     if not items and not editable:
         return
-    with st.expander("Documentos de revisión (PDF)"):
+    with (st.expander("Documentos de revisión (PDF)") if collapsible else st.container()):
+        if not collapsible:
+            st.markdown("**Documentos de revisión (PDF)**")
         if upload_allowed:
             with st.form(key + "_pdf_form"):
                 upload = st.file_uploader("Adjuntar PDF privado · hasta 12 MB", type=["pdf"])
@@ -504,6 +506,13 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
             return None
         tracking_view(repo, scope, (lo, hi), bool(selected_week))
         return None
+    if section != "Estrategia" and isinstance(panel, tuple) and panel[0] == "piece":
+        back_panel(panel_key, "Volver a Aprobaciones" if client_board and review_only else "Volver a la agenda")
+        piece = next(iter(repo.pieces(calendar_context=True, piece_id=panel[1])), None)
+        if piece and (staff or calendar_status_visible(piece["state"], cancelled=piece.get("calendar_cancelled"))):
+            piece_card(repo, piece, staff, None, opened=True, panel_key=panel_key,
+                       on_reviewed=reviewed_from_calendar if calendar_return else None)
+        return None
     pieces = pieces_for()
     plans = repo.strategies()
     if section == "Estrategia":
@@ -550,15 +559,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
             calendar_options(repo, scope, pieces, lo, hi, today, legacy)
         elif isinstance(panel, tuple):
             kind, ident = panel
-            if kind == "piece":
-                piece = next((p for p in pieces if p["id"] == ident), None)
-                # Staff can inspect historical cancellations (including after
-                # a transition or through a direct authorized task link).
-                if piece and (staff or calendar_status_visible(piece["state"],
-                            cancelled=piece.get("calendar_cancelled"))):
-                    piece_card(repo, piece, staff, plans, opened=True, panel_key=panel_key,
-                               on_reviewed=reviewed_from_calendar if calendar_return else None)
-            else:
+            if kind != "piece":
                 match = next((item for item in visits if item[0] == ident), None)
                 if match:
                     shoot_card(repo, scope, get_materials, *match, opened=True, panel_key=panel_key)
@@ -1008,7 +1009,7 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
             piece_editor(repo, p, plans=plans, done=lambda: st.session_state.pop(edit_key, None))
             piece_review_documents(repo, p, key, manage=True)
             return
-        if p.get("strategy") in plans:
+        if p.get("strategy") and p["strategy"] in (plans if plans is not None else repo.strategies()):
             st.caption("Vinculada a estrategia " + p["strategy"])
         if p.get("published_at"):
             st.caption("Publicación real registrada: " + datetime.fromisoformat(p["published_at"]).strftime("%d/%m/%Y %H:%M"))
@@ -1108,7 +1109,11 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
                     v = older[version]
                     st.caption(f'{v["title"]} · {v["scheduled"][:16].replace("T", " ")} · {v["channel"]} · {v["format"]}')
                     piece_link(v)
-                    preview(repo, dict(v, id=p["id"]), key + f"_old{version}")
+                    old_piece = dict(v, id=p["id"])
+                    old_key = key + f"_old{version}"
+                    # The historic view already lives inside an expander.
+                    preview(repo, old_piece, old_key, show_documents=False)
+                    piece_review_documents(repo, old_piece, old_key, collapsible=False)
         if staff:
             piece_review_documents(repo, p, key, manage=True)
 
