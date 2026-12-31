@@ -345,7 +345,7 @@ def _selected_json(folder,name,*,limit):
 def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
                     drive_dir=None, archive_dir=None, today=None, capture_name=None,
                     recurrence_name=None,drive_manifest_name=None,archive_index_name=None,
-                    capture_selection_name=None):
+                    capture_selection_name=None, expected_scope_sha256=None):
     """Review only explicitly supplied private evidence; no discovery or writer."""
     stage="packet";acquired=None;ignored=False;assembly=None;archive_assembly=None;selection_pin=None
     live_day=today is None
@@ -361,6 +361,7 @@ def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
             # inner references and approvals remain unchanged and validated.
             stage="scope"
             seed_scope=read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST)
+            _need(expected_scope_sha256 is None or _pin(seed_scope)==expected_scope_sha256)
             stage="capture"
             if assembled:
                 try:
@@ -431,7 +432,8 @@ def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
         for spec in refs:specimen(spec)
         stage="scope"
         scope_raw=read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST)
-        _need(packet["scope_sha256"]==_pin(scope_raw))
+        _need(packet["scope_sha256"]==_pin(scope_raw) and
+              (expected_scope_sha256 is None or _pin(scope_raw)==expected_scope_sha256))
         extra_pins=(_pin(seed_cap),assembly.observation_evidence_pin) if assembled else ()
         top_pins={_pin(packet_raw),_pin(scope_raw),*extra_pins,*(x["sha256"] for x in refs)}
         _need(len(top_pins)==2+len(refs)+len(extra_pins) and len({x["name"].casefold() for x in refs})==len(refs))
