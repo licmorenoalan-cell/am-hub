@@ -154,7 +154,7 @@ def preview(repo, p, key, show_documents=True):
         piece_review_documents(repo, p, key)
 
 
-def piece_review_documents(repo, p, key, manage=False):
+def piece_review_documents(repo, p, key, manage=False, *, collapsible=True):
     from am_hub_editorial_internal_review import CHANGES, can_edit_piece, can_handoff, policy_for
     from am_hub_editorial_review_documents import add_review_pdf, render_review_page, review_pdf, share_review_pdf
 
@@ -165,7 +165,9 @@ def piece_review_documents(repo, p, key, manage=False):
                                        and p.get("internal_review", {}).get("status") in (None, CHANGES)))
     if not items and not editable:
         return
-    with st.expander("Documentos de revisión (PDF)"):
+    with (st.expander("Documentos de revisión (PDF)") if collapsible else st.container()):
+        if not collapsible:
+            st.markdown("**Documentos de revisión (PDF)**")
         if upload_allowed:
             with st.form(key + "_pdf_form"):
                 upload = st.file_uploader("Adjuntar PDF privado · hasta 12 MB", type=["pdf"])
@@ -1107,7 +1109,11 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
                     v = older[version]
                     st.caption(f'{v["title"]} · {v["scheduled"][:16].replace("T", " ")} · {v["channel"]} · {v["format"]}')
                     piece_link(v)
-                    preview(repo, dict(v, id=p["id"]), key + f"_old{version}")
+                    old_piece = dict(v, id=p["id"])
+                    old_key = key + f"_old{version}"
+                    # The historic view already lives inside an expander.
+                    preview(repo, old_piece, old_key, show_documents=False)
+                    piece_review_documents(repo, old_piece, old_key, collapsible=False)
         if staff:
             piece_review_documents(repo, p, key, manage=True)
 
