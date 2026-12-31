@@ -80,7 +80,10 @@ def exact_visible_version(repo, piece):
 
 
 def exact_link(repo, piece):
-    current = exact_visible_version(repo, piece)
+    return _link_for_verified_version(exact_visible_version(repo, piece), piece)
+
+
+def _link_for_verified_version(current, piece):
     if not current:
         return None
     url = current.get("url", "")
@@ -113,7 +116,7 @@ def render_content(st, components, repo, piece, key):
     if not current:
         st.info("Esta versión ya cambió o no está disponible. Volvé a la agenda para abrir la vigente.")
         return False
-    link = exact_link(repo, piece)
+    link = _link_for_verified_version(current, piece)
     st.markdown("#### Contenido de esta versión")
     left, right = st.columns([1, 1], gap="medium")
     with left:
