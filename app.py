@@ -3967,7 +3967,10 @@ def module_hero(eyebrow, title, description, highlights=None):
 def render_inicio_cliente(cliente, contenidos, materiales, campanias, reportes):
     header("AM Hub", f"Portal de gestión digital | {cliente}")
 
+    from am_hub_editorial_period import is_cancelled
     contenidos_c = filter_cliente(contenidos, cliente)
+    if "estado" in contenidos_c.columns:
+        contenidos_c = contenidos_c[~contenidos_c["estado"].map(is_cancelled)]
     materiales_c = filter_cliente(materiales, cliente)
     campanias_c = filter_cliente(campanias, cliente)
     reportes_c = filter_cliente(reportes, cliente)
@@ -4299,21 +4302,23 @@ def render_contenidos_equipo(cliente, *, reports=False):
         return
 
     df = df.copy()
+    from am_hub_editorial_period import is_cancelled
+    active_df = df[~df["estado"].map(is_cancelled)]
 
-    pendientes = df["estado"].astype(str).str.contains(
+    pendientes = active_df["estado"].astype(str).str.contains(
         "Pendiente|revisión|aprobación|Correcciones|En diseño",
         case=False,
         na=False,
     ).sum()
 
-    aprobados = df["estado"].astype(str).str.contains(
+    aprobados = active_df["estado"].astype(str).str.contains(
         "Aprobado|Programado|Publicado",
         case=False,
         na=False,
     ).sum()
 
     c1, c2, c3 = st.columns(3)
-    c1.metric("Total contenidos", len(df))
+    c1.metric("Total contenidos", len(active_df))
     c2.metric("Pendientes / revisión", int(pendientes))
     c3.metric("Aprobados / programados", int(aprobados))
 
@@ -4336,7 +4341,8 @@ def render_contenidos_equipo(cliente, *, reports=False):
         canales = ["Todos"] + sorted(df["canal"].dropna().astype(str).unique().tolist())
         filtro_canal = st.selectbox("Canal", canales, key=f"cont_equipo_canal_{cliente}")
 
-    vista = df.copy()
+    # The archived row is still available through an explicit state filter.
+    vista = df.copy() if is_cancelled(filtro_estado) else active_df.copy()
 
     if filtro_estado != "Todos":
         vista = vista[vista["estado"].astype(str) == filtro_estado]
@@ -4641,6 +4647,12 @@ def render_calendario_legacy(cliente, contenidos):
     for col in ["fecha", "canal", "formato", "tema", "objetivo", "copy", "link_canva", "estado", "comentario_cliente"]:
         if col not in df.columns:
             df[col] = ""
+
+    from am_hub_editorial_period import is_cancelled
+    df = df[~df["estado"].map(is_cancelled)].copy()
+    if df.empty:
+        st.info("No hay contenidos para esta vista.")
+        return
 
     df["fecha"] = df["fecha"].astype(str)
     df["mes"] = df["fecha"].str.slice(0, 7)

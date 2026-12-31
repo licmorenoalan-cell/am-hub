@@ -7,6 +7,24 @@ MONTHS = ("Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agost
           "Septiembre", "Octubre", "Noviembre", "Diciembre")
 LEGACY_SHARED = {"aprobado", "programado", "publicado", "correcciones"}
 
+CANCELLED_STATES = frozenset(("cancelado", "cancelada", "anulado", "anulada"))
+
+
+def is_cancelled(state):
+    return str(state).strip().casefold() in CANCELLED_STATES
+
+
+def calendar_status_visible(state, *, staff=False, selected=(), cancelled=False):
+    """Cancelled work is archived, never part of the ordinary agenda.
+
+    Staff may explicitly consult archived pieces using the cancellation filter.
+    Clients never see archived cards, regardless of a stale/injected filter.
+    """
+    if cancelled or is_cancelled(state):
+        return bool(staff and any(is_cancelled(value) for value in selected))
+    return True
+
+
 
 def month_label(month):
     return f"{MONTHS[month.month-1]} {month.year}"

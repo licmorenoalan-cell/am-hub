@@ -32,7 +32,8 @@ from am_hub_editorial_service_plan import (
     service_progress,
 )
 from am_hub_editorial_period import (
-    as_day, legacy_calendar_rows, month_label, month_options, tracking_filter, tracking_matches, weeks_in_month,
+    as_day, calendar_status_visible, is_cancelled, legacy_calendar_rows, month_label, month_options,
+    tracking_filter, tracking_matches, weeks_in_month,
 )
 from am_hub_editorial_ideas import idea_reference
 from am_hub_editorial_ideas_ui import weekly_ideas
@@ -391,9 +392,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
     def pieces_for():
         nonlocal pieces
         if pieces is None:
-            pieces = repo.pieces()
-            if client_board and not review_only:
-                pieces = [p for p in pieces if p["state"] != "Cancelado"]
+            pieces = repo.pieces(calendar_context=True) if section == "Calendario" else repo.pieces()
         return pieces
 
     if marketing and section == "Inicio":
@@ -413,7 +412,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
         if section == "Calendario":
             visits = repo.shoots()
             history = legacy_calendar_rows(legacy().to_dict("records"), pieces_for(), staff=staff) if legacy else []
-            dates.extend(as_day(p["scheduled"]) for p in pieces_for())
+            dates.extend(as_day(p["scheduled"]) for p in pieces_for()
+                         if staff or calendar_status_visible(p["state"], cancelled=p.get("calendar_cancelled")))
             dates.extend(as_day(s[k]) for _, _, s in visits for k in ("start", "end"))
             dates.extend(as_day(r["fecha"]) for r in history)
         with st.container(key="editorial_board_toolbar" if (client_board or (staff_board and section == "Calendario")) else "editorial_toolbar"):
@@ -436,7 +436,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                 selected = next((first for first, last in windows.items() if first <= today <= last), None)
                 if pilot and not staff and section == "Calendario":
                     upcoming = next((as_day(p["scheduled"]) for p in pieces_for()
-                                     if as_day(p["scheduled"]) >= today), None)
+                                     if calendar_status_visible(p["state"], cancelled=p.get("calendar_cancelled"))
+                                     and as_day(p["scheduled"]) >= today), None)
                     if upcoming:
                         selected = next((first for first, last in windows.items() if first <= upcoming <= last), selected)
                     elif windows:
@@ -551,7 +552,10 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
             kind, ident = panel
             if kind == "piece":
                 piece = next((p for p in pieces if p["id"] == ident), None)
-                if piece:
+                # Staff can inspect historical cancellations (including after
+                # a transition or through a direct authorized task link).
+                if piece and (staff or calendar_status_visible(piece["state"],
+                            cancelled=piece.get("calendar_cancelled"))):
                     piece_card(repo, piece, staff, plans, opened=True, panel_key=panel_key,
                                on_reviewed=reviewed_from_calendar if calendar_return else None)
             else:
@@ -573,7 +577,10 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                 open_panel(panel_key, "Cargar varias piezas", "batch_piece")
         with st.popover("Filtros" if not any(selection.values()) else "Filtros · activos"):
             calendar_filters(scope, selection, staff, repo)
-    display = [p for p in pieces if (mode == "Todas" or lo.isoformat() <= p["scheduled"][:10] <= hi.isoformat())
+    selected_states = selection["state"] if staff else []
+    display = [p for p in pieces if calendar_status_visible(p["state"], staff=staff,
+                   selected=selected_states, cancelled=p.get("calendar_cancelled"))
+               and (mode == "Todas" or lo.isoformat() <= p["scheduled"][:10] <= hi.isoformat())
                and (not selection["net"] or p["channel"] in selection["net"])
                and (not selection["format"] or p["format"] in selection["format"])
                and (not selection["state"] or p["state"] in selection["state"]
@@ -582,7 +589,7 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
                and (not review_only or p["review_open"])]
     if ((pilot and not staff) or staff_board) and mode == "Semana" and not review_only:
         weekly_summary(display, lo, hi, panel_key, staff=staff,
-                       show_version=staff_board and staff_version_labels)
+                       show_version=staff_board and staff_version_labels, selected_states=selected_states)
         if not client_board and (visits or history):
             with st.expander("Jornadas e historial"):
                 render_agenda(repo, scope, get_materials, (), visits, mode, lo, hi, staff, review_only, plans,
@@ -592,7 +599,8 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
     else:
         render_agenda(repo, scope, get_materials, display, visits, mode, lo, hi, staff, review_only, plans,
                       panel_key=panel_key, history=history, selection=selection)
-    undated = [r for r in history if not as_day(r["fecha"])] if not client_board else []
+    undated = [r for r in history if not as_day(r["fecha"]) and calendar_status_visible(
+        r.get("estado"), staff=staff, selected=selected_states)] if not client_board else []
     if undated:
         with st.expander(f"Historial sin fecha válida · {len(undated)}"):
             for row in undated:
@@ -741,9 +749,10 @@ def board_style():
     </style>''', unsafe_allow_html=True)
 
 
-def weekly_summary(pieces, lo, hi, panel_key, *, staff=False, show_version=False):
+def weekly_summary(pieces, lo, hi, panel_key, *, staff=False, show_version=False, selected_states=()):
     board_style()
-    days = day_groups((p for p in pieces if staff or p["state"] != "Cancelado"), lo, hi)
+    days = day_groups((p for p in pieces if calendar_status_visible(p["state"], staff=staff,
+        selected=selected_states, cancelled=p.get("calendar_cancelled"))), lo, hi)
     if not days:
         return
     with st.container(key="editorial_compact_week"):
@@ -781,6 +790,8 @@ def calendar_filters(scope, selection, staff, repo):
         nets = st.multiselect("Canal", CHANNELS, default=selection["net"])
         forms = st.multiselect("Formato", FORMATS, default=selection["format"])
         states = st.multiselect("Estado", options, default=[v for v in selection["state"] if v in options]) if staff else []
+        if staff:
+            st.caption("Las piezas canceladas se archivan. Elegí Cancelado para consultar su historial.")
         if st.form_submit_button("Aplicar filtros"):
             state["editorial_filter_values_" + scope] = dict(net=nets, format=forms, state=states)
             st.rerun()
@@ -858,16 +869,21 @@ def calendar_options(repo, scope, pieces, lo, hi, today, legacy):
 
 def render_agenda(repo, scope, materials, display, visits, mode, lo, hi, staff, review_only, visible_plans, panel_key,
                   *, history=(), selection=None):
-    agenda = [(p["scheduled"], "piece", p["id"], p["revision"], p) for p in display]
+    selection = selection or {}
+    selected_states = selection.get("state", ()) if staff else ()
+    agenda = [(p["scheduled"], "piece", p["id"], p["revision"], p) for p in display
+              if calendar_status_visible(p["state"], staff=staff, selected=selected_states,
+                                         cancelled=p.get("calendar_cancelled"))]
     agenda.extend((max(s["start"], lo.isoformat()+"T00:00") if mode != "Todas" else s["start"],
                    "shoot", ident, rev, s) for ident, rev, s in visits if mode == "Todas" or
                   (s["start"][:10] <= hi.isoformat() and s["end"][:10] >= lo.isoformat()))
-    selection = selection or {}
     for row in history:
         day = as_day(row["fecha"])
-        if day and lo <= day <= hi and all(
+        if day and lo <= day <= hi and calendar_status_visible(
+                row.get("estado"), staff=staff, selected=selected_states) and all(
                 not selection.get(key) or str(row[field]).strip().casefold() in
-                {value.casefold() for value in selection[key]}
+                {value.casefold() for value in selection[key]} or
+                (key == "state" and is_cancelled(row[field]) and any(is_cancelled(v) for v in selected_states))
                 for key, field in (("net", "canal"), ("format", "formato"), ("state", "estado"))):
             agenda.append((day.isoformat(), "legacy", str(row["id"]), 0, row))
     today = now().date().isoformat()
@@ -1060,7 +1076,14 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
                 cancel_key = key+"_cancel_check"
                 if st.session_state.get(cancel_key):
                     if st.button("Confirmar cancelación", key=key+"_cancel"):
-                        attempt(lambda: repo.transition(action, "Cancelado"))
+                        def cancel_piece():
+                            repo.transition(action, "Cancelado")
+                            # Return only after a successful, current-version cancellation.
+                            # The stored piece and its full history remain available.
+                            if panel_key:
+                                st.session_state.pop(panel_key, None)
+                            st.session_state.pop(cancel_key, None)
+                        attempt(cancel_piece)
                     back_panel(cancel_key, "Conservar pieza")
                 else:
                     open_panel(cancel_key, "Anular pieza")

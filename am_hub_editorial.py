@@ -184,7 +184,7 @@ class Editorial:
         return dict(version=version, action=action, note=note, actor=self.access.name,
                     at=now().isoformat(timespec="minutes"))
 
-    def pieces(self):
+    def pieces(self, *, calendar_context=False):
         from am_hub_editorial_internal_review import CHANGES, READY, REQUESTED, can_edit_piece, policy_for
         result = []
         internal_visible = self.access.role == "staff" and can_edit_piece(self)
@@ -220,8 +220,13 @@ class Editorial:
                 visible = dict(visible, briefing=doc["briefing"])
             if internal_visible and doc.get("linked_creative_task_id"):
                 visible = dict(visible, linked_creative_task_id=doc["linked_creative_task_id"])
+            # A cancelled private replacement must also disappear from the
+            # customer's agenda, without revealing its content, revision or history.
+            # This marker is confined to the calendar projection, not storage.
+            calendar_status = {"calendar_cancelled": doc["versions"][-1]["state"] == "Cancelado"} if calendar_context else {}
             result.append(dict(visible, id=ident, revision=revision if active else None, versions=versions,
-                               history=history, review_open=active and visible["state"] == "Enviado"))
+                               history=history, review_open=active and visible["state"] == "Enviado",
+                               **calendar_status))
         return sorted(result, key=lambda item: (item["scheduled"], item["id"]))
 
     def save_piece(self, fields, ident=None, expected=0, media=None, keep_media=True):
