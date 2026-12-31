@@ -114,6 +114,9 @@ def test_linkedin_escaped_copy_and_missing_asset(repos):
     assert cover is None and "Sin imagen de portada" in markup
     assert "<script>" not in markup and "&lt;script&gt;" in markup
     assert "Copy &lt;privado&gt;" in markup
+    assert "am-profile-state sent" in markup
+    markup=card_html(dict(piece,copy="Primero <script>\n\nSegundo & tercero"),cover,note,network="LinkedIn")
+    assert "Primero &lt;script&gt;<br><br>Segundo &amp; tercero" in markup
 
 def test_calendar_profile_entry_exact_approval_and_history_hidden(monkeypatch):
     from streamlit.testing.v1 import AppTest

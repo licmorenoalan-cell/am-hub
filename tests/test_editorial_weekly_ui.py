@@ -154,6 +154,8 @@ def test_board_chip_mapping_and_escaping():
         markup, external = board_piece_html(dict(title='<script>QA</script>', channel='Instagram',
             format='Feed', scheduled='2026-12-21T10:00', state=state, url='https://canva.link/test', approved=True))
         assert label in markup and '&lt;script&gt;' in markup
+        if state == "Enviado":
+            assert "am-board-sent" in markup
         assert '<script>' not in markup and '<a ' not in markup and not external
 
 
@@ -177,3 +179,13 @@ def test_approval_origin_keeps_existing_detail(monkeypatch):
     shown(app,'Ver detalle')[0].click().run()
     shown(app,'Autorizar')[0].click().run()
     assert shown(app,'Volver a la agenda') and not app.success
+
+
+def test_board_draft_color_class_is_distinct_from_sent():
+    from am_hub_editorial_workspace_requests import board_piece_html
+    p=dict(title="QA",channel="Web",format="Novedad",scheduled="2026-12-21T10:00",
+           state="Borrador")
+    draft,_=board_piece_html(p,staff=True)
+    sent,_=board_piece_html(dict(p,state="Enviado"),staff=True)
+    assert "am-board-draft" in draft and "am-board-sent" not in draft
+    assert "am-board-sent" in sent and "am-board-draft" not in sent
