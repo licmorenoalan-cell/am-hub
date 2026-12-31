@@ -7,7 +7,7 @@ from streamlit.testing.v1 import AppTest
 from am_hub_editorial import Access, Conflict, Editorial, META, TZ, planned_piece
 from am_hub_editorial_changes_closure import eligible as closes_without_client
 from am_hub_editorial_external_approval import eligible as external_approval
-from am_hub_editorial_internal_review import CHANGES, READY, REQUESTED, Policy, decide, request, set_brief
+from am_hub_editorial_internal_review import CHANGES, READY, REQUESTED, Policy, approve_draft_as_reviewer, decide, request, set_brief
 from am_hub_editorial_publication_source import source
 
 DATE = datetime(2027, 1, 5, 12, tzinfo=TZ)
@@ -108,6 +108,72 @@ def test_roles_revocation_no_brief_missing_copy_and_other_clients(accounts):
     assert not jaz.pieces()
 
 
+
+@pytest.mark.parametrize(("channel", "fmt", "copy", "media", "url"), [
+    ("Instagram", "Feed", "Copy", FILE, ""),
+    ("Instagram", "Story", "", FILE, ""),
+    ("Facebook", "Feed", "Copy", FILE, ""),
+    ("LinkedIn", "Placa", "Copy", FILE, ""),
+    ("Web", "Novedad", "Copy", None, "https://example.com/creative"),
+    ("Web", "Novedad", "Copy", FILE, ""),
+])
+def test_assigned_reviewer_can_approve_complete_draft_without_brief(
+        accounts, channel, fmt, copy, media, url):
+    alan, lali, other, jaz = accounts
+    ident = alan.save_piece(planned_piece("Fixture", DATE, channel, fmt, copy, url), media=media)
+    for unauthorized in (lali, other, jaz):
+        with pytest.raises(PermissionError):
+            approve_draft_as_reviewer(unauthorized, ident, 1)
+    with pytest.raises(PermissionError):
+        alan.transition([(ident, 1)], "Enviado")
+    approve_draft_as_reviewer(alan, ident, 1)
+    p = alan.pieces()[0]
+    assert p["number"] == 1 and p["state"] == "Borrador"
+    assert p["internal_review"]["status"] == READY
+    assert p["internal_review"]["actor"] == "alan.qa"
+    assert not jaz.pieces()
+    with pytest.raises(Conflict):
+        approve_draft_as_reviewer(alan, ident, 1)
+    with pytest.raises(Conflict):
+        approve_draft_as_reviewer(alan, ident, 2)
+    with pytest.raises(PermissionError):
+        lali.transition([(ident, 2)], "Enviado")
+    alan.transition([(ident, 2)], "Enviado")
+    assert jaz.pieces()[0]["review_open"]
+    assert "internal_review" not in jaz.pieces()[0]
+    with pytest.raises(ValueError):
+        alan.transition([(ident, 3)], "Programado")
+
+
+@pytest.mark.parametrize(("media", "copy", "message"), [
+    (None, "Copy", "archivo anterior"),
+    (FILE, "", "copy"),
+])
+def test_admin_review_refuses_incomplete_draft(accounts, media, copy, message):
+    alan, _, _, jaz = accounts
+    ident = alan.save_piece(planned_piece("Incompleta", DATE, "LinkedIn", "Placa", copy), media=media)
+    with pytest.raises(ValueError, match=message):
+        approve_draft_as_reviewer(alan, ident, 1)
+    assert alan.pieces()[0]["revision"] == 1
+    assert not jaz.pieces()
+
+
+def test_admin_draft_review_does_not_bypass_active_workflow_or_live_policy(accounts):
+    alan, lali, _, _ = accounts
+    ident = create(alan)
+    set_brief(alan, ident, 1, "Briefing")
+    request(lali, ident, 2)
+    with pytest.raises(Conflict):
+        approve_draft_as_reviewer(alan, ident, 3)
+    decide(alan, ident, 3, approve=False, note="Corregir")
+    with pytest.raises(Conflict):
+        approve_draft_as_reviewer(alan, ident, 4)
+    other = create(alan)
+    alan.internal_review_policy = Policy("alan.qa", "lali.qa", lambda _stage: False)
+    with pytest.raises(PermissionError):
+        approve_draft_as_reviewer(alan, other, 1)
+
+
 UI = r"""
 import streamlit as st
 from am_hub_editorial import Access, Editorial, META, TZ, planned_piece
@@ -141,6 +207,7 @@ def button(app, label):
 
 @pytest.mark.parametrize(("role", "phase", "wanted", "absent"), [
     ("lali", "draft", "Enviar a revisión interna", "Compartir para revisión"),
+    ("alan", "draft", "Aprobar internamente", "Compartir para revisión"),
     ("alan", "requested", "Aprobar internamente", "Compartir para revisión"),
     ("alan", "ready", "Compartir para revisión", "Aprobar internamente"),
     ("lali", "ready", None, "Compartir para revisión"),
@@ -198,3 +265,24 @@ def test_client_calendar_and_detail_keep_exact_public_presentation(approved):
         assert not any("NOTA PRIVADA" in m.value or "Briefing confidencial" in m.value for m in app.markdown)
         return visible_copy, [b.label for b in app.button]
     assert visible(with_policy) == visible(legacy)
+
+
+def test_admin_ui_approval_then_share_keeps_exact_version():
+    from streamlit import cache_resource
+    cache_resource.clear()
+    script = UI.replace("    set_brief(a, piece, 1, 'Briefing confidencial')", "")
+    script = script.replace("'test_role','lali'", "'test_role','alan'")
+    app = AppTest.from_string(script).run(timeout=15)
+    assert not app.exception
+    assert button(app, "Aprobar internamente") and not button(app, "Compartir para revisión")
+    button(app, "Aprobar internamente")[0].click().run(timeout=15)
+    assert not app.exception
+    assert button(app, "Compartir para revisión")
+    button(app, "Compartir para revisión")[0].click().run(timeout=15)
+    assert not app.exception
+    assert not button(app, "Compartir para revisión") and not button(app, "Aprobar internamente")
+    client_app = AppTest.from_string(script)
+    client_app.session_state["test_role"] = "jaz"
+    client_app.run(timeout=15)
+    assert not client_app.exception
+    assert button(client_app, "Autorizar") and not button(client_app, "Aprobar internamente")
