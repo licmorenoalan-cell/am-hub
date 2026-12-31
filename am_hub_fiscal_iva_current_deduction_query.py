@@ -34,20 +34,22 @@ def _scope(owner, period, observed_on, scope_sha256):
                 scope_sha256=scope_sha256)
 
 
-def empty_review_requested(raw):
-    """Only the explicit new claim opts in; a mislabeled zero also holds.
-
-    Legacy review artifacts can remain arbitrary documentary pins in intake.
-    They are not accepted as structured current-empty query reviews.
-    """
+def structured_review_requested(raw):
+    """Only explicit current QUERY format opts in; legacy pins stay legacy."""
     if type(raw) is not bytes or not 0 < len(raw) <= MAX_REVIEW:
         return False
     try:
         obj = read_unique_json(raw)
     except Exception:
         return False
-    return (type(obj) is dict and obj.get("format") == QUERY
-            and (obj.get("coverage") == EMPTY_COVERAGE or obj.get("row_count") == 0))
+    return type(obj) is dict and obj.get("format") == QUERY
+
+
+def empty_review_requested(raw):
+    if not structured_review_requested(raw):
+        return False
+    obj=read_unique_json(raw)
+    return obj.get("coverage")==EMPTY_COVERAGE or obj.get("row_count")==0
 
 
 def decode_query(raw, *, scope, role, file_sha256):
@@ -77,8 +79,8 @@ def review_current_query(raw, review_raw, *, owner, period, today, scope_sha256,
     return rows, state
 
 
-def empty_query_evidence_pins(source_dir, capture, *, owner, today):
-    """Reserve nested empty query proof independently of recurrence evidence.
+def query_evidence_pins(source_dir, capture, *, owner, today):
+    """Reserve nested current query proof independently of recurrence evidence.
 
     Intake already validates the original and proof bytes. Resolve the exact
     reviewed references again to reject using the same proof in a later role.
@@ -96,7 +98,7 @@ def empty_query_evidence_pins(source_dir, capture, *, owner, today):
             continue
         raw = read_private(source_dir, ref["name"], limit=10_000_000)
         _need(_pin(raw) == ref["sha256"])
-        if empty_review_requested(raw):
+        if structured_review_requested(raw):
             obj = decode_query(raw, scope=scope, role=role, file_sha256=item["file"]["sha256"])
             evidence = obj["query_evidence"]["sha256"]
             _need(evidence not in pins)

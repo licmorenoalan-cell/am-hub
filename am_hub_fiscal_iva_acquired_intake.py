@@ -22,7 +22,8 @@ from am_hub_fiscal_iva_prior_history import review_prior_history,prior_periods,R
 from am_hub_fiscal_iva_recurrence import PacketFiles,read_profile,MAX_PACKET,specimen
 from am_hub_fiscal_drive_purchases import POLICY_NAME,MAX_MANIFEST
 from am_hub_fiscal_iva_presentation_observation import decode_observation,MAX_QUERY
-from am_hub_fiscal_iva_current_deduction_query import empty_review_requested, review_current_query, EMPTY_STATE
+from am_hub_fiscal_iva_current_deduction_query import structured_review_requested, review_current_query
+from am_hub_fiscal_iva_current_sct_query import structured_sct_requested, review_sct
 
 FORMAT="AMHUB-IVA-ACQUIRED-INTAKE-1"
 FORMAT_TYPED="AMHUB-IVA-ACQUIRED-INTAKE-2"
@@ -214,13 +215,13 @@ def review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,*,today=
             item=doc["deductions"][role]
             raw,states[role],reviewed=_capture(source_dir,pins,item,extension=".xlsx",limit=DEDUCTION_MAX)
             if states[role]=="captured_pin_only":
-                # Opt-in current V2 only. A header-only export without the
-                # separately reviewed exact zero-row query remains unsupported.
-                if typed and item["review"]["name"].lower().endswith(".json") and empty_review_requested(reviewed):
+                # Explicit V2 query format: validate independent reviewed
+                # proof for nonempty and empty inventories, before history.
+                if typed and structured_review_requested(reviewed):
+                    _need(item["review"]["name"].lower().endswith(".json"))
                     rows,state=review_current_query(raw,reviewed,owner=scope.owner,period=scope.period,
                         today=today,scope_sha256=doc["scope_sha256"],role=role,
                         read_proof=lambda ref:pins.read(source_dir,ref))
-                    _need(state==EMPTY_STATE and not rows)
                     states[role]=state
                     counts[role]=len(rows)  # documentary row count, never currency/eligibility
                     continue
@@ -251,12 +252,18 @@ def review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,*,today=
                 pins.pins.update(prior_pins)
         else:states["prior_history"]="missing"
         stage="current_balances"
+        sct_coverage=None
         if doc["current_balances"] is not None:
             # No existing validator proves current independent availability
             # from arbitrary SCT screenshots/notes. Keep only a reviewed
             # source pin; do not parse/pay from an unsupported layout.
-            pins.read(source_dir,doc["current_balances"])
+            balance_raw=pins.read(source_dir,doc["current_balances"])
             states["current_balances"]="pinned_document_only_independent_availability_unverified"
+            if typed and structured_sct_requested(balance_raw):
+                _need(doc["current_balances"]["name"].lower().endswith(".json"))
+                expected=dict(owner=scope.owner,period=scope.period,observed_on=today.isoformat(),scope_sha256=doc["scope_sha256"])
+                sct_coverage=review_sct(balance_raw,scope=expected,today=today,read_proof=lambda ref:pins.read(source_dir,ref))
+                states["current_balances"]="scoped_sct_queries_documentary_only"
         else:states["current_balances"]="missing"
         stage="final_scope_and_policy"
         _need(_digest(read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST))==doc["scope_sha256"]
@@ -281,6 +288,7 @@ def review_acquired_intake(case_dir,source_dir,policy_dir,capture_bytes,*,today=
                        "draft":"HOLD_requires_official_filed_pair_current_payment_state_and_reviewed_notice",
                    })
         if typed:result["typed_source_inventory"]=typed_counts
+        if sct_coverage is not None:result["sct_query_coverage"]=sct_coverage
         if prepared is not None:
             # Only aggregate counts in normal output; no raw document facts.
             result["preparation_exceptions"]=prepared.get("exception_rows")

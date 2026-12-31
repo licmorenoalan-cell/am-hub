@@ -11,12 +11,15 @@ import sys
 from am_hub_fiscal_card_schedule import TZ
 from am_hub_fiscal_intake import read_unique_json
 from am_hub_fiscal_iva_acquired_intake import MAX_CAPTURE,FORMAT_TYPED,_Pins,review_acquired_intake
-from am_hub_fiscal_iva_acquisition_plan import MAX_REQUEST
+from am_hub_fiscal_iva_acquisition_plan import MAX_REQUEST, review_acquisition_plan
 from am_hub_fiscal_iva_documentary_lifecycle import FORMAT as LIFECYCLE,review_documentary_lifecycle
 from am_hub_fiscal_iva_current_triage import FORMAT as TRIAGE,review_current_triage
 from am_hub_fiscal_iva_current_deduction_query import EMPTY_STATE,NONEMPTY_STATE
 from am_hub_fiscal_iva_historical_replay import read_private
 from am_hub_fiscal_iva_prefiling_readiness import SCOPE_NAME
+from am_hub_fiscal_onboarding import validate_cuit
+from am_hub_fiscal_iva_presentation_observation import strict_evidence_pins
+from am_hub_fiscal_iva_prior_history import prior_periods
 from am_hub_fiscal_iva_recurrence import MAX_PACKET,specimen
 from am_hub_fiscal_iva_typed_technical import FORMAT as TECHNICAL,_refs
 from am_hub_fiscal_drive_purchases import MAX_MANIFEST
@@ -33,6 +36,8 @@ STATES={
     "typed_inventory_review_only":"Inventario documental revisado",
     "empty_export_and_observation_review_only":"Exportación vacía y consulta revisadas; no prueba de saldo cero",
     "no_rows_not_zero":"Consulta sin filas; no equivale a cero",
+    NONEMPTY_STATE:"Exportación original con filas y consulta exacta revisadas; aplicación pendiente",
+    "scoped_sct_queries_documentary_only":"Consultas de saldos y usos revisadas; importes y disponibilidad no verificados",
     EMPTY_STATE:"Exportación original sin filas y consulta exacta revisadas; no acredita deducción cero",
     "partial":"Cobertura parcial",
     "captured_pin_only":"Archivo identificado, no validado",
@@ -168,6 +173,9 @@ def _summary(checkpoint,*,review=None,acquired=None,ignored_preparation=False,tr
         states=acquired.get("source_states",{})
         out["source_checklist"]={role:STATES.get(states.get(role),"Revisión pendiente") for role in ROLES}
         out["missing_documentary_roles"]=[role for role in ROLES if states.get(role)=="missing"]
+        cover=acquired.get("sct_query_coverage")
+        if type(cover) is dict and set(cover)=={"balance_query","uses_query"} and all(type(v) is str and v in TRIAGE_COVERAGE for v in cover.values()):
+            out["current_sct_documentary_query_coverage"]={role:cover[role] for role in ("balance_query","uses_query")}
     if review:
         observation=review.get("filing_observation")
         if observation in ("uncertain","unfiled_observed","already_filed_reported"):out["filing_observation"]=observation
@@ -216,6 +224,115 @@ def _summary(checkpoint,*,review=None,acquired=None,ignored_preparation=False,tr
     return out
 
 
+# The operator handoff is a projection of the existing reviewed plan and
+# current read-only results. It has no grant, persistence or source action.
+_HANDOFF_ROLES={
+    "unfiled_observation":None,"registration_review":"profile",
+    "ventas_raw":"ventas_raw","compras_raw":"compras_raw",
+    "source_ret":"source_ret","source_perc":"source_perc",
+    "prior_filed_pair":"prior_history","prior_deduction_use_history":"prior_history",
+    "current_balances_adjustments":"current_balances","native_document_facts":None,
+    "drive_purchase_corroboration":None,
+}
+_EXACT_INVENTORY={
+    "profile":{"reviewed_reference_only"},
+    "ventas_raw":{"typed_inventory_review_only","empty_export_and_observation_review_only"},
+    "compras_raw":{"typed_inventory_review_only","empty_export_and_observation_review_only"},
+    "source_ret":{EMPTY_STATE,NONEMPTY_STATE},
+    "source_perc":{EMPTY_STATE,NONEMPTY_STATE},
+    "prior_history":{"historical_five_period_documentary_match"},
+}
+
+
+def _operator_handoff(plan,acquired,summary,*,today,structured_observation):
+    """Fixed, non-authorizing requirements record; not a new fiscal manifest."""
+    _need(type(today) is date and type(structured_observation) is bool and
+          plan["disposition"]=="operator_plan_only" and acquired["disposition"]=="acquired_documentary_review_only"
+          and summary["disposition"]=="HOLD" and summary["external_actions"]==0
+          and summary.get("filing_observation") not in ("uncertain","already_filed_reported")
+          and summary.get("do_not_repeat_filing") is not True)
+    period=plan["period"];months=prior_periods(period)
+    _need(period<today.strftime("%Y-%m") and plan["purchase_source_policy"] in ("official_only","drive"))
+    roles=list(_HANDOFF_ROLES)
+    if plan["purchase_source_policy"]=="official_only":roles.remove("drive_purchase_corroboration")
+    _need([item["role"] for item in plan["steps"]]==roles)
+    states=acquired["source_states"];requirements=[]
+    for step in plan["steps"]:
+        role=step["role"];source_role=_HANDOFF_ROLES[role]
+        expected=months if role=="prior_deduction_use_history" else [months[-1]] if role=="prior_filed_pair" else [period]
+        _need(list(step["periods"])==list(expected) and type(step["source"]) is str)
+        status="review_required";action="review_exact_original_and_scope"
+        if role=="unfiled_observation":
+            status="documentary_review_only" if structured_observation else "legacy_observation"
+            action="reconfirm_current_portal_status_before_any_operation" if structured_observation else "obtain_structured_exact_query_proof"
+        elif role=="current_balances_adjustments":
+            state=states.get(source_role)
+            if state=="missing":status="missing";action="obtain_independent_balance_origin_and_uses_queries"
+            elif state=="scoped_sct_queries_documentary_only":
+                cover=summary.get("current_sct_documentary_query_coverage")
+                _need(type(cover) is dict and set(cover)=={"balance_query","uses_query"})
+                status="documentary_queries_only"
+                action=("resolve_query_coverage_and_obtain_independent_monetary_movements"
+                        if any(v!="complete_reviewed" for v in cover.values()) else "obtain_independent_monetary_movements")
+            else:status="reference_only";action="obtain_structured_exact_balance_origin_and_uses_queries"
+        elif role=="native_document_facts":
+            if summary.get("technical_candidates_documentary_only") is True:
+                status="candidate_classification_only";action="verify_computable_credit_and_independent_control"
+            elif summary.get("exception_categories"):
+                status="classification_exceptions";action="resolve_only_unverified_or_conflicting_treatments"
+            elif summary["checkpoint"]=="technical_missing":
+                status="missing";action="obtain_exact_reviewed_document_facts_and_recurrence"
+            else:status="review_required";action="check_source_policy_facts_and_recurrence"
+        elif role=="drive_purchase_corroboration":
+            # A completed candidate under explicit Drive policy necessarily
+            # passed its independently scoped documentary comparison.
+            if summary.get("technical_candidates_documentary_only") is True:
+                status="documentary_review_only";action="retain_exact_reviewed_crosscheck"
+            else:status="review_required";action="verify_independent_drive_purchase_comparison"
+        else:
+            state=states.get(source_role)
+            if state in _EXACT_INVENTORY[source_role]:
+                status="documentary_review_only"
+                action=("retain_accepted_history_and_verify_prior_use_separately" if source_role=="prior_history"
+                        else "retain_exact_reviewed_original")
+            elif state=="missing":status="missing";action="obtain_exact_original_and_review"
+            elif state=="partial":status="partial";action="complete_exact_query_and_original_coverage"
+            elif state=="no_rows_not_zero":status="no_rows_observed_without_original";action="obtain_original_if_available_never_assume_zero"
+            elif state in ("captured_pin_only","source_inventory_only_owner_and_eligibility_unverified"):
+                status="reference_only";action="obtain_structured_exact_query_proof"
+            else:status="review_required";action="review_original_format_identity_and_scope"
+        item=dict(role=role,source=step["source"],periods=list(expected),status=status,next_review=action)
+        if role=="current_balances_adjustments" and status=="documentary_queries_only":
+            item["query_coverage"]={k:cover[k] for k in ("balance_query","uses_query")}
+        if role=="native_document_facts" and status=="classification_exceptions":
+            item["exception_categories"]=dict(summary["exception_categories"])
+        requirements.append(item)
+    return dict(mode="DOCUMENTARY_OPERATOR_HANDOFF_ONLY",period=period,observed_on=today.isoformat(),
+        review_freshness="same_local_day_capture_only_recheck_before_reuse",
+        scope_state="reviewed_local_projection_not_live_authority",
+        requirements=requirements,
+        pending_documentary_roles=[item["role"] for item in requirements if item["status"] not in
+                                   ("documentary_review_only","candidate_classification_only")],
+        remaining_independent_controls=["current_authorized_live_scope","source_provenance_and_coverage",
+            "computable_credit_and_independent_ledger_totals","deduction_eligibility_prior_use_and_non_overlap",
+            "monetary_sct_balances_movements_and_adjustments","separate_fiscal_operation_authorization"],
+        calculation="HOLD",query_authorized=False,download_authorized=False,filing_authorized=False,
+        payment_authorized=False,writer_enabled=False,external_actions=0)
+
+
+def _attach_operator_handoff(summary,*,case_dir,policy_dir,cap,scope_raw,plan_raw,acquired,today):
+    """Only after final recheck, using exact plan bytes already scoped."""
+    _need(cap["unfiled"]["status"]=="unfiled_observed" and cap["observed_on"]==today.isoformat()
+          and _pin(scope_raw)==cap["scope_sha256"] and _pin(plan_raw)==cap["plan"]["sha256"])
+    plan=review_acquisition_plan(case_dir,policy_dir,plan_raw,today=today)
+    _need(plan["disposition"]=="operator_plan_only" and plan["period"]==cap["period"])
+    owner=validate_cuit(read_unique_json(scope_raw)["cuit"])
+    strict=bool(strict_evidence_pins(case_dir,cap,owner=owner,today=today))
+    summary["operator_review_handoff"]=_operator_handoff(plan,acquired,summary,today=today,
+        structured_observation=strict)
+    return summary
+
+
 def _selected_json(folder,name,*,limit):
     """Hash a single explicitly selected existing private JSON, never discover."""
     _need(folder is not None and type(name) is str and name.lower().endswith(".json"))
@@ -231,8 +348,9 @@ def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
                     capture_selection_name=None):
     """Review only explicitly supplied private evidence; no discovery or writer."""
     stage="packet";acquired=None;ignored=False;assembly=None;archive_assembly=None;selection_pin=None
+    live_day=today is None
     try:
-        today=datetime.now(TZ).date() if today is None else today
+        today=datetime.now(TZ).date() if live_day else today
         _need(type(today) is date)
         assembled=capture_selection_name is not None
         explicit=capture_name is not None or assembled
@@ -282,12 +400,12 @@ def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
             else:
                 _need(observed=="unfiled_observed" and acquired.get("disposition")=="acquired_documentary_review_only")
                 if archive_index_name is not None:return _summary("contradictory_archive",acquired=acquired)
-                if recurrence_name is None:return _summary("technical_missing",acquired=acquired)
-                stage="recurrence"
-                _,rec_ref=_selected_json(source_dir,recurrence_name,limit=MAX_PACKET)
-                if drive_manifest_name is not None:
-                    stage="drive"
-                    _,drive_ref=_selected_json(drive_dir,drive_manifest_name,limit=MAX_MANIFEST)
+                if recurrence_name is not None:
+                    stage="recurrence"
+                    _,rec_ref=_selected_json(source_dir,recurrence_name,limit=MAX_PACKET)
+                    if drive_manifest_name is not None:
+                        stage="drive"
+                        _,drive_ref=_selected_json(drive_dir,drive_manifest_name,limit=MAX_MANIFEST)
             # The index is ephemeral. No pathname is inferred, no existing
             # index is overwritten or silently amended; nothing is printed.
             if assembled:
@@ -346,8 +464,20 @@ def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
             return _summary(acquired.get("stage"),acquired=acquired)
         # Files reserved by all declared capture roles and policy cannot be
         # re-used as the outer recurrence/Drive/archive manifests.
-        plan=read_unique_json(read_private(case_dir,cap["plan"]["name"],limit=MAX_REQUEST))
-        _need(plan["policy_sha256"] not in top_pins)
+        plan_raw=read_private(case_dir,cap["plan"]["name"],limit=MAX_REQUEST)
+        plan=read_unique_json(plan_raw)
+        _need(_pin(plan_raw)==cap["plan"]["sha256"] and plan["policy_sha256"] not in top_pins)
+        def recheck_current():
+            reader.recheck()
+            _need((explicit or read_private(case_dir,NAME,limit=MAX_REQUEST)==packet_raw)
+                  and read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST)==scope_raw
+                  and read_private(case_dir,cap["plan"]["name"],limit=MAX_REQUEST)==plan_raw
+                  and review_acquired_intake(case_dir,source_dir or case_dir,policy_dir,cap_raw,today=today,
+                      history_dir=history_dir,_reserved_selection_pin=selection_pin)==acquired)
+            if assembly is not None:assembly.recheck()
+            # A real CLI execution cannot retain a same-day handoff after
+            # midnight in Argentina; injected dates are for local fixtures.
+            _need(not live_day or datetime.now(TZ).date()==today)
         tech=rec=drive=None;arch=None
         if status=="uncertain":return _summary("uncertain",review={"filing_observation":"uncertain"})
         if status=="already_filed":
@@ -364,7 +494,13 @@ def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
                 _need(not top_pins.intersection(_refs(arch)) and arch["scope_sha256"]==_pin(scope_raw))
         else:
             if packet["archive"] is not None:return _summary("contradictory_archive",acquired=acquired)
-            if packet["recurrence"] is None:return _summary("technical_missing",acquired=acquired)
+            if packet["recurrence"] is None:
+                stage="input_recheck"
+                summary=_summary("technical_missing",acquired=acquired)
+                _attach_operator_handoff(summary,case_dir=case_dir,policy_dir=policy_dir,cap=cap,
+                    scope_raw=scope_raw,plan_raw=plan_raw,acquired=acquired,today=today)
+                recheck_current()
+                return summary
             stage="recurrence"
             rec=reader.read(source_dir,packet["recurrence"],limit=MAX_PACKET,extension=".json")
             rec_obj=read_unique_json(rec)
@@ -410,18 +546,17 @@ def review_one_card(case_dir, *, source_dir=None, policy_dir, history_dir=None,
                     stage="input_recheck"
                     _need(False)
         stage="input_recheck"
-        reader.recheck()
-        _need((explicit or read_private(case_dir,NAME,limit=MAX_REQUEST)==packet_raw)
-              and read_private(case_dir,SCOPE_NAME,limit=MAX_REQUEST)==scope_raw
-              and review_acquired_intake(case_dir,source_dir or case_dir,policy_dir,cap_raw,today=today,
-                  history_dir=history_dir,_reserved_selection_pin=selection_pin)==acquired)
-        if assembly is not None:assembly.recheck()
-        if archive_assembly is not None:archive_assembly.recheck()
         checkpoint=reviewed["stage"]
         if checkpoint=="technical_preparation":
             checkpoint="technical_complete" if reviewed.get("technical_disposition")=="complete_technical_candidates_only" else reviewed.get("technical_stage")
         if checkpoint=="current_observation":checkpoint=reviewed.get("observation_stage",checkpoint)
-        return _summary(checkpoint,review=reviewed,acquired=acquired,ignored_preparation=ignored,triage=triage)
+        summary=_summary(checkpoint,review=reviewed,acquired=acquired,ignored_preparation=ignored,triage=triage)
+        if cap["unfiled"]["status"]=="unfiled_observed" and reviewed.get("filing_observation")=="unfiled_observed":
+            _attach_operator_handoff(summary,case_dir=case_dir,policy_dir=policy_dir,cap=cap,
+                scope_raw=scope_raw,plan_raw=plan_raw,acquired=acquired,today=today)
+        recheck_current()
+        if archive_assembly is not None:archive_assembly.recheck()
+        return summary
     except Exception:
         # No exception string, pathname, hashes or caller-controllable text.
         return _summary(stage,acquired=acquired if stage!="input_recheck" else None,ignored_preparation=ignored)

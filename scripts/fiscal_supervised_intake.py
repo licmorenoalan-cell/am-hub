@@ -11,6 +11,8 @@ def main():
     parser.add_argument("--private-dir", type=Path, required=True)
     parser.add_argument("--detail")
     parser.add_argument("--receipt")
+    parser.add_argument("--ccma-preselection",action="store_true",
+                        help="Review one monthly Monotributo reference-free preselection from private manifest on stdin; HOLD only")
     parser.add_argument("--iibb-archived-diagnostic", action="store_true",
                         help="Redacted private archived COMARB Art10 or ARBA ledger diagnostic (reviewed manifest on stdin); HOLD only")
     parser.add_argument("--iva-accepted-historical-replay", action="store_true",
@@ -38,6 +40,18 @@ def main():
         directory = args.private_dir
         if (args.with_drive_purchases and not args.iva_prefiling_readiness) or ((args.drive_policy_dir is not None or args.drive_capture_dir is not None) and not args.with_drive_purchases):
             raise ValueError
+        if args.ccma_preselection:
+            import sys
+            from am_hub_fiscal_ccma_preselection import review_preselection,MAX_MANIFEST
+            if (any(x is not None for x in (args.detail,args.receipt,args.external_receipt,args.dossier_as_of,
+                    args.iva_payable_as_of,args.notice_review_at,args.drive_policy_dir,args.drive_capture_dir,
+                    args.replay_source_dir)) or any((args.observation,args.confirmed_notice,args.iibb_archived_diagnostic,
+                    args.iva_historical_replay,args.iva_accepted_historical_replay,args.iva_prefiling_readiness,
+                    args.iva_portal_handoff,args.with_drive_purchases))):
+                raise ValueError
+            result=review_preselection(directory,sys.stdin.buffer.read(MAX_MANIFEST+1))
+            print(json.dumps(result,ensure_ascii=False))
+            return
         if args.iibb_archived_diagnostic:
             import sys
             from am_hub_fiscal_iibb_archived_diagnostic import review_archived_iibb_diagnostic, MAX_MANIFEST

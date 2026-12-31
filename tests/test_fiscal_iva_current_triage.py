@@ -150,4 +150,5 @@ def test_mutation_after_nested_read_holds(tmp_path,monkeypatch):
             (Path(folder)/spec["name"]).write_bytes(b"changed")
         return raw
     monkeypatch.setattr(_Pins,"read",mutate)
-    r=run(f,h);safe(r);assert r["stage"]=="final_recheck" and "deduction_triage" not in r,r
+    r=run(f,h);safe(r);assert r["stage"]=="technical_candidate" and "deduction_triage" not in r,r
+    assert r["technical_stage"]=="acquired_current_sources"

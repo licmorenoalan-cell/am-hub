@@ -256,3 +256,96 @@ caso vivo faltan autorización de lectura exacta y una observación legítima
 que recupere el PDF y, cuando corresponda, el QR del mismo VEP. Antes de cualquier
 borrador real debe verificarse imputación y aviso previo por separado; si la
 salida del escritor es incierta, conciliar por ID sin un segundo guardado.
+
+## Reference-free monthly Monotributo preselection (operator preparation)
+
+The existing signed CCMA read request and historical observation require a
+real, existing VEP reference. Neither can be used to invent one prior to
+issuance. For the ordinary monthly Monotributo pilot there is now a separate
+local, **read-only** reconciliation of the screen before selecting a payment
+entity. This mode does not access CCMA or SETI, produce a reference, grant a
+read/download, select an entity, issue a VEP, pay, send, draft or mark a card.
+
+Use an already authorized **local** snapshot of the exact account/profile
+and card inventory, which includes every matching card, even previously
+closed. The pure `build_scope` function in
+`am_hub_fiscal_ccma_preselection.py` projects the reference-free minimal
+card/agenda and rejects ambiguity, another period or nonordinary route,
+inactive account/series, incompatible due date and future month. This does
+not read AM Hub or attest live uniqueness beyond the supplied inventory.
+There is no new production exporter or role. For a real pilot, a separately
+approved exact local snapshot must be acquired first; the existing archived
+scope export with a reference is not a substitute. Keep the resulting
+`alcance-ccma-preseleccion.json` only in the private folder, not Git. The
+month need not be closed for a monthly quota. Older exact months are labeled
+historical and must remain separate from the current quota. If its legal
+deadline passed, refresh the visible interest before review.
+
+The operator prepares an exact local reviewed record for each observation,
+with its independent original evidence (no fabricated capture). These
+structured records are operator transcriptions, not an official machine
+export, certified coverage or issuer authentication. All records share
+the exact scope object `owner,period,legal_due,scope_sha256,observed_on`.
+The local date is Argentina; a later day or midnight rollover requires
+revalidation. Store each JSON and evidence in a private 0700 directory,
+files 0600, without symlinks or hard links. Each role and proof must be
+distinct; absent roles can be `null` in the index.
+
+- `ccma_review`: source `CCMA`, exact same queried month for
+  `query_from` and `query_to`, coverage
+  `exact_month_visible_selection_only`. Retain the visible selected
+  `rows` with literal tax/concept/subconcept codes and positive two-decimal
+  amount and `selected_total`. The deliberately narrow observed shape
+  accepts only 020/019/019 and 020/019/051; unobserved component codes
+  require a new reviewed case. Missing contributions are not exempt or zero,
+  and a visible selection is not the complete account debt.
+- `seti_review`: source `SETI / Consulta de VEP`, same
+  `query_month`, coverage `exact_month_visible_query_only`, state
+  `no_rows_observed` (integer row count 0), `existing_observed` (positive
+  row count), or `uncertain` (null row count). No rows in a reviewed query
+  do **not** establish that no usable VEP exists. If existing or uncertain,
+  stop and reconcile; do not open the selection evidence.
+- `payment_review`: source `CCMA / movimientos e imputaciones`, same
+  `query_month`, state `no_payment_movement_observed`,
+  `bank_pending`, `imputed_observed` or `uncertain`. Use a separately
+  reviewed original, not the CCMA selection or existing VEP as a payment
+  receipt; no observed movement does not establish unpaid status. Pending,
+  imputed or uncertain stops before selection.
+- `selection_review`: source `CCMA / preseleccion`, exact screen
+  `before_entity_selection`, `entity_selected:false`,
+  `vep_reference:null`, visible `rows` and `selected_total`.
+  The same tax/concept/subconcept groups and exact cents must reconcile
+  with the independently recorded CCMA selection. Equal aggregate is
+  insufficient; duplicates, unexpected codes, mismatched groups and
+  stale/recycled evidence hold. No candidate VEP identifier is generated.
+
+Every review includes `format:"AMHUB-CCMA-PRESELECTION-OBSERVATION-1"`,
+`role`, `source`, the above `scope`, its role-specific fields and
+`evidence:{name,sha256}`. Each independent byte reference in the private
+index is `{name,sha256}`. The index schema is:
+
+```json
+{"format":"AMHUB-CCMA-PRESELECTION-1","scope_sha256":"<exact scope digest>",
+ "files":{"ccma_review":null,"seti_review":null,"payment_review":null,"selection_review":null}}
+```
+
+Only replace nulls with exact already reviewed private-file references.
+Run the existing supervised operator CLI:
+
+```sh
+python -m scripts.fiscal_supervised_intake --private-dir /private/case \
+  --ccma-preselection < /private/reviewed-index.json
+```
+
+The redacted JSON returns HOLD and the outstanding documentary step,
+or `preselection_documentary_match` after final re-reading of the exact
+scope and all observation proofs. Only the count of matched code groups,
+period/day/legal due date and fixed coverage descriptions are returned,
+not amounts, CUIT, reference, hashes or source paths. The result confirms
+consistency of the retained reviews, never authority, balance, payment, or
+absence or creation of a VEP. Before any separate authorized generation,
+reconfirm the current live CCMA inventory (including all applicable
+components and fresh interest), SETI voucher query and independent payment
+state. Obtain exact authorization for generation and entity separately;
+an already generated VEP requires the existing issued-reference route.
+No writer access or flag is changed.

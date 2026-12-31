@@ -231,8 +231,8 @@ def test_observation_proof_cannot_also_be_nested_current_sct_query(tmp_path,monk
     bundle["uses_query"]["evidence"]=copied
     save(f[1],selection["current_balances"],bundle)
     r=run(f,history=h);safe(r)
-    assert r["checkpoint"]=="technical_complete" and r["current_triage_checkpoint"]=="current_sct_queries",r
-    assert not r["current_triage_documentary_only"]
+    assert r["checkpoint"]=="current_balances",r
+    assert not r.get("technical_candidates_documentary_only") and "current_triage_checkpoint" not in r
 
 
 def test_selection_itself_cannot_also_be_nested_registration_evidence(tmp_path,monkeypatch):
@@ -287,3 +287,208 @@ def test_selection_drive_policy_retained_and_nested_query_pin_cannot_be_recycled
     safe(r)
     assert r["checkpoint"]=="purchase_source_gate",r
     assert not r["technical_candidates_documentary_only"]
+
+
+def install_exact_native_zero_sales(f):
+    """Shared synthetic fixture: original-shaped physical zero-row result."""
+    from test_fiscal_iva_typed_technical import native_xlsx
+    from test_fiscal_mc_capture_review import native_zero_row
+    from test_fiscal_iva_recurrence import facts
+    _,src,_,cap,recurrence=f
+    sale=cap["sources"]["ventas_raw"]
+    # One synthetic exact native zero-sale result, with genuine current
+    # reviewed count zero and a distinct query proof; one purchase remains
+    # independently classified (or explicitly unresolved without history).
+    raw=native_zero_row(native_xlsx("ventas_raw",empty=True),"ventas")
+    sale["file"]=save(src,sale["file"]["name"],raw)
+    meta=json.loads((src/sale["review"]["name"]).read_bytes())
+    meta.update(row_count=0,source_sha256=sale["file"]["sha256"])
+    sale["review"]=save(src,sale["review"]["name"],meta)
+    recurrence["sources"]["ventas_raw"]=dict(sale["file"],source_kind=XLSX,
+                                               review=sale["review"],query_evidence=sale["query_evidence"])
+    recurrence["facts"]=facts(src,recurrence["scope"],TODAY,recurrence["profile"],recurrence["sources"])
+
+
+@pytest.mark.parametrize("history",[True,False])
+def test_one_card_names_exact_native_zero_sales_and_nonempty_purchases(tmp_path,monkeypatch,capsys,history):
+    monkeypatch.setattr("am_hub_fiscal_iva_documentary_lifecycle.decode_prefiling_scope",
+                        lambda raw:decode_prefiling_scope(raw,fixture=True))
+    f=setup(tmp_path,monkeypatch,kind=XLSX,history=history)
+    case,src,pol,cap,recurrence=f
+    install_exact_native_zero_sales(f)
+    names(f,monkeypatch)
+    before=snapshot(tmp_path)
+    original=cli.review_one_card
+    monkeypatch.setattr(cli,"review_one_card",lambda *a,**kw:original(*a,**kw,today=TODAY))
+    args=["--private-case-dir",str(case),"--drive-policy-dir",str(pol),"--source-dir",str(src),
+          "--capture-selection-name",NAME,"--recurrence-name",REC_NAME]
+    assert cli.main(args)==2
+    out=capsys.readouterr();r=json.loads(out.out);safe(r)
+    assert not out.err and r["inventory_rows"]==1 and not r["source_completeness_verified"]
+    assert "Exportación vacía" in r["source_checklist"]["ventas_raw"]
+    if history:
+        assert r["checkpoint"]=="technical_complete" and r["technical_candidates_documentary_only"]
+        assert sorted(r["missing_documentary_roles"])==sorted(["source_ret","source_perc","prior_history","current_balances"])
+        assert r["current_triage_checkpoint"]=="accepted_prior_history"
+    else:
+        assert r["checkpoint"]=="recurrence_proposals"
+        assert not r["technical_candidates_documentary_only"]
+        assert r["exception_categories"]=={"no_verified_recurring_pattern":1}
+    assert snapshot(tmp_path)==before
+
+
+def test_structured_current_sources_preflight_before_missing_history(tmp_path,monkeypatch):
+    f,h,_=triage_fixture(tmp_path,monkeypatch)
+    f[3]["prior_history"]=None
+    names(f,monkeypatch)
+    before=snapshot(tmp_path)
+    r=run(f,history=None);safe(r)
+    assert r["checkpoint"]=="technical_complete" and r["current_triage_checkpoint"]=="accepted_prior_history",r
+    assert all("consulta exacta revisadas" in r["source_checklist"][role] for role in ("source_ret","source_perc"))
+    assert r["current_sct_documentary_query_coverage"]==dict(balance_query="complete_reviewed",uses_query="no_rows_observed")
+    assert not r["current_sct_verified"] and not r["current_triage_documentary_only"]
+    assert snapshot(tmp_path)==before
+
+
+@pytest.mark.parametrize("role",["source_ret","source_perc","balance_query","uses_query"])
+@pytest.mark.parametrize("mutation",["missing","wrong_pin","reused_fact"])
+def test_structured_nested_proof_preflight_no_prior_history(tmp_path,monkeypatch,role,mutation):
+    f,h,_=triage_fixture(tmp_path,monkeypatch)
+    case,src,_,capture,recurrence=f;capture["prior_history"]=None
+    if role in ("source_ret","source_perc"):
+        item=capture["deductions"][role];ref=item["review"]
+        obj=json.loads((src/ref["name"]).read_bytes());proof=obj["query_evidence"]
+    else:
+        ref=capture["current_balances"]
+        obj=json.loads((src/ref["name"]).read_bytes());proof=obj[role]["evidence"]
+    if mutation=="missing":(src/proof["name"]).unlink()
+    elif mutation=="wrong_pin":save(src,proof["name"],b"SYNTHETIC changed independently scoped proof")
+    else:
+        # The old candidate checked only top-level R/P and SCT refs. A copy
+        # of a valid facts JSON could also masquerade as query evidence.
+        copied=save(src,proof["name"],(src/recurrence["facts"]["name"]).read_bytes())
+        proof.update(copied)
+        edited=save(src,ref["name"],obj)
+        if role in ("source_ret","source_perc"):item["review"]=edited
+        else:capture["current_balances"]=edited
+    names(f,monkeypatch)
+    before=snapshot(tmp_path)
+    r=run(f,history=None);safe(r)
+    assert r["checkpoint"] in ("deduction_sources","current_balances","recurrence_proposals"),r
+    assert not r.get("technical_candidates_documentary_only") and "current_deduction_exception_counts" not in r
+    assert snapshot(tmp_path)==before
+
+
+def test_partial_structured_sct_coverage_visible_but_not_promoted(tmp_path,monkeypatch):
+    f,_,bundle=triage_fixture(tmp_path,monkeypatch)
+    f[3]["prior_history"]=None
+    bundle["balance_query"]["coverage"]="partial"
+    f[3]["current_balances"]=save(f[1],"partial-sct.json",bundle)
+    names(f,monkeypatch)
+    r=run(f,history=None);safe(r)
+    assert r["checkpoint"]=="technical_complete" and r["current_triage_checkpoint"]=="accepted_prior_history",r
+    assert r["current_sct_documentary_query_coverage"]==dict(balance_query="partial",uses_query="no_rows_observed")
+    assert not r["current_sct_verified"] and not r["current_triage_documentary_only"]
+
+
+def test_operator_handoff_groups_current_and_historical_requirements(tmp_path,monkeypatch):
+    f,_,bundle=triage_fixture(tmp_path,monkeypatch)
+    case,src,_,cap,_=f
+    cap["prior_history"]=None
+    cap["deductions"]["source_ret"]["coverage"]="partial"
+    cap["deductions"]["source_perc"]=dict(coverage="no_rows_observed",file=None,
+        review=save(src,"perc-unavailable.txt",b"SYNTHETIC no rows without export"))
+    bundle["balance_query"]["coverage"]="partial"
+    cap["current_balances"]=save(src,"partial-sct.json",bundle)
+    names(f,monkeypatch)
+    before=snapshot(tmp_path);r=run(f,history=None);safe(r)
+    h=r["operator_review_handoff"]
+    assert r["checkpoint"]=="technical_complete" and r["current_triage_checkpoint"]=="accepted_prior_history",r
+    assert h["period"]==CURRENT and h["observed_on"]==TODAY.isoformat()
+    assert h["review_freshness"]=="same_local_day_capture_only_recheck_before_reuse"
+    by_role={item["role"]:item for item in h["requirements"]}
+    assert by_role["unfiled_observation"]["status"]=="documentary_review_only"
+    assert by_role["registration_review"]["status"]=="documentary_review_only"
+    assert by_role["source_ret"]["status"]=="partial" and by_role["source_perc"]["status"]=="no_rows_observed_without_original"
+    assert by_role["prior_filed_pair"]["periods"]==["2026-11"]
+    assert by_role["prior_deduction_use_history"]["periods"]==["2026-07","2026-08","2026-09","2026-10","2026-11"]
+    assert by_role["current_balances_adjustments"]["query_coverage"]==dict(balance_query="partial",uses_query="no_rows_observed")
+    assert by_role["native_document_facts"]["status"]=="candidate_classification_only"
+    assert set(h["pending_documentary_roles"])=={"source_ret","source_perc","prior_filed_pair","prior_deduction_use_history","current_balances_adjustments"}
+    assert h["calculation"]=="HOLD" and h["external_actions"]==0 and not any(v for k,v in h.items() if k.endswith("_authorized"))
+    assert h["remaining_independent_controls"] and snapshot(tmp_path)==before
+    assert r==run(f,history=None)
+
+
+def test_operator_handoff_missing_recurrence_has_all_requirements(tmp_path,monkeypatch):
+    f=fixture(tmp_path,monkeypatch);names(f,monkeypatch,rec=False)
+    r=run(f,recurrence=None);safe(r)
+    assert r["checkpoint"]=="technical_missing"
+    h=r["operator_review_handoff"]
+    assert "native_document_facts" in h["pending_documentary_roles"]
+    by_role={item["role"]:item for item in h["requirements"]}
+    assert by_role["native_document_facts"]["status"]=="missing"
+    assert by_role["unfiled_observation"]["status"]=="documentary_review_only"
+
+
+@pytest.mark.parametrize("missing_rec",[True,False])
+def test_handoff_final_recheck_discards_changed_evidence(tmp_path,monkeypatch,missing_rec):
+    f=fixture(tmp_path,monkeypatch);names(f,monkeypatch,rec=not missing_rec)
+    original=cli._attach_operator_handoff
+    def mutate(*a,**kw):
+        result=original(*a,**kw)
+        # Change an exact original after handoff construction but before return.
+        (f[1]/f[3]["sources"]["ventas_raw"]["file"]["name"]).write_bytes(b"SYNTHETIC altered")
+        return result
+    monkeypatch.setattr(cli,"_attach_operator_handoff",mutate)
+    r=run(f,recurrence=None if missing_rec else REC_NAME);safe(r)
+    assert r["checkpoint"]=="input_recheck" and "operator_review_handoff" not in r and "source_checklist" not in r
+
+
+@pytest.mark.parametrize("wrong",["period","stale","ambiguous_scope","uncertain","filed"])
+def test_no_operator_handoff_when_gate_invalid_or_nonpreparation(tmp_path,monkeypatch,wrong):
+    f=fixture(tmp_path,monkeypatch)
+    _,obs=names(f,monkeypatch,status="uncertain" if wrong=="uncertain" else "already_filed" if wrong=="filed" else "unfiled_observed")
+    if wrong=="period":
+        obs["period"]="2026-11";save(f[0],OBS_NAME,obs)
+    elif wrong=="ambiguous_scope":
+        scope=json.loads((f[0]/"alcance-preliquidacion.json").read_bytes())
+        scope["cards"].append(dict(scope["cards"][0]))
+        ref=save(f[0],"alcance-preliquidacion.json",scope)
+        plan_ref=f[3]["plan"]
+        plan=json.loads((f[0]/plan_ref["name"]).read_bytes());plan["scope_sha256"]=ref["sha256"]
+        save(f[0],plan_ref["name"],plan)
+        obs["scope_sha256"]=ref["sha256"];save(f[0],OBS_NAME,obs)
+    r=run(f,today=date(2027,1,5) if wrong=="stale" else TODAY);safe(r)
+    assert r["checkpoint"]!="technical_complete" and "operator_review_handoff" not in r,r
+
+
+def test_live_day_rollover_discards_handoff(tmp_path,monkeypatch):
+    from datetime import datetime,timedelta
+    f=fixture(tmp_path,monkeypatch);names(f,monkeypatch,rec=False)
+    count=0
+    class Clock:
+        @staticmethod
+        def now(tz):
+            nonlocal count
+            count+=1
+            return datetime.combine(TODAY if count==1 else TODAY+timedelta(days=1),
+                                    datetime.min.time(),tzinfo=tz)
+    monkeypatch.setattr(cli,"datetime",Clock)
+    r=cli.review_one_card(f[0],policy_dir=f[2],source_dir=f[1],capture_selection_name=NAME)
+    safe(r)
+    assert count>=2 and r["checkpoint"]=="input_recheck" and "operator_review_handoff" not in r
+
+
+def test_handoff_preserves_classification_exception_categories(tmp_path,monkeypatch):
+    from test_fiscal_iva_typed_technical import setup
+    monkeypatch.setattr("am_hub_fiscal_iva_documentary_lifecycle.decode_prefiling_scope",
+                        lambda raw:decode_prefiling_scope(raw,fixture=True))
+    f=setup(tmp_path,monkeypatch,kind=XLSX,history=False)
+    install_exact_native_zero_sales(f)
+    names(f,monkeypatch)
+    r=run(f);safe(r)
+    assert r["checkpoint"]=="recurrence_proposals"
+    by_role={item["role"]:item for item in r["operator_review_handoff"]["requirements"]}
+    assert by_role["native_document_facts"]["status"]=="classification_exceptions"
+    assert by_role["native_document_facts"]["exception_categories"]=={"no_verified_recurring_pattern":1}

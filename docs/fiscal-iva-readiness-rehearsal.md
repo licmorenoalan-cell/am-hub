@@ -104,14 +104,17 @@ El subconjunto de este ensayo es deliberadamente estrecho:
   completo, no solo de importes agregados. La vista de cálculo continúa
   limitada al estimador de prueba.
 - Casos ejecutables: factura ordinaria con crédito, factura ordinaria con
-  resultado ficticio a pagar, y un período sin comprobantes ni R/P actuales
+  resultado ficticio a pagar, una consulta nativa sin ventas con una fila
+  física final vacía y compras no vacías, y un período sin comprobantes ni R/P actuales
   (el saldo anterior **independientemente aportado** no desaparece por estar
   vacío el período). Los números de este ensayo son de ejemplo ficticio,
   nunca saldos de clientes. La huella y el resumen agregado identifican
   únicamente la comprobación de ensayo.
 - Evidencias faltantes o alteradas, observación previa presentada/incierta,
   identidad de factura distinta pese a tener igual total, deducción
-  independiente contradictoria, saldo inválido, y modificación en la etapa
+  independiente contradictoria, saldo inválido o incompleto, ausencia de uno de
+  los originales R/P (cada rol por separado, incluso con observación visible
+  sin filas y controles sintéticos en cero), y modificación en la etapa
   final bloquean la cadena. Se vuelven a cotejar los archivos seleccionados
   y las referencias exactas después de repetir el lector real; un resumen
   agregado idéntico por sí solo no puede sustituir los bytes originales.
@@ -131,3 +134,92 @@ del lector real. Luego, con autorización y evidencia separadas, se requiere
 el par oficial presentado/aceptado y los controles de pago/VEP y del aviso.
 El ensayo no abre un portal, no sustituye esas fuentes y no habilita
 escritura, presentación, pago, cierre de tarjeta o correo.
+
+
+## Qué falta al proveedor real (cierre sin ventas)
+
+El caso mixto de cero ventas con compras demuestra el recorrido de cálculo
+independiente **de prueba**, no ausencia de movimiento, deducciones legales
+ni disponibilidad. Ambos caminos existentes pasan por el mismo comparador
+por comprobante; no se introduce otro calculador ni se fabrican archivos
+de importación desde un XLSX. El estimador de prueba exige seis archivos
+independientes, totales de control y todos los campos de saldos/usos.
+
+Para desbloquear el proveedor real sin aceptar una mera declaración manual:
+
+1. Alcance real vigente, rol, permiso de consulta separado, cuenta/perfil
+   y tarjeta únicos; observación actual genuina de no presentación y período
+   cerrado. El JSON de alcance local de V2 no es una credencial ni un permiso
+   de ejecución. Debe existir una lectura restringida y revalidada en servidor.
+2. Conservación de originales de ambos caminos y comprobación realmente
+   independiente de su procedencia y cobertura. Actualmente el inventario
+   V2 es un resultado documental revisado; no existe lector para adquirir y
+   verificar los seis insumos independientes exactos del estimador real, o
+   una fuente alternativa de igual detalle con layout observado y validado.
+3. Evidencia del crédito computable por renglón y control independiente de
+   totales, incluidos NC/ND y tratamientos excluidos: el crédito potencial
+   V2 no puede pasar a crédito computable sin prueba. Para deducciones,
+   inventario original exacto de R/P, cobertura, elegibilidad, uso previo
+   y no duplicación; una consulta visible sin filas no prueba cero.
+4. Evidencia monetaria independiente de SCT, con layout oficial observado:
+   saldo técnico anterior aplicable, saldo libre bruto anterior, saldo libre
+   ya utilizado, ajustes positivos y negativos de débito y crédito, pagos a
+   cuenta y restituciones, con desglose de movimientos y no solapamiento.
+   El triaje actual solo coteja alcance y cobertura de las consultas de
+   saldos/usos; no interpreta los importes de estos layouts. No se obtiene
+   la disponibilidad actual de una DDJJ histórica o de una ausencia de filas.
+
+Hasta contar con esos contratos y sus originales, el entrypoint
+`preview_operator_calculation` continúa HOLD. Los campos de prueba
+independientemente estipulados no son un esquema de captura oficial ni pueden
+rellenarse con valores por defecto. El circuito local de una tarjeta puede
+avanzar únicamente hasta la clasificación/triage documental descritos en el
+[checklist de cierre](fiscal-iva-zero-sales-closeout.md), manteniendo todos
+los bloqueos fiscales.
+
+## Inventario positivo R/P independiente (solo fixture)
+
+El mismo ensayo `rehearse_typed_one_card_preview_fixture` acepta una opción
+**exclusivamente DEMO/00**, `positive_deduction_review`, para comprobar un
+inventario ordinario positivo de retenciones y percepciones. Es un modo de
+cotejo, **no** una extensión del estimador, y permanece HOLD. El operador
+real no puede invocarlo mediante un expediente real ni rellenar dicha
+revisión a partir del listado nativo. La prueba sintética proporciona tres
+insumos distintos, preparados fuera del algoritmo:
+
+- dos exportaciones R/P originales-shaped, con sus consultas exactas
+  revisadas, más la cadena de una tarjeta cerrada y cinco períodos
+  históricos de prueba;
+- una revisión independiente **ficticia** con identidad exacta de cada
+  certificado, agente, tributo, régimen, fecha, comprobante, tipo e importe
+  positivo; está vinculada al mismo alcance DEMO y a la huella de revisión
+  independiente de deducciones del contrato de prueba;
+- los CSV independientes de prueba, y sus controles de montos. No se
+  construye un CSV a partir de filas nativas. La revisión ficticia estipula
+  explícitamente para ese ensayo la relación del documento de origen con
+  el número del comprobante del inventario fijo. No establece una regla
+  general de conversión de numeración entre layouts. El CSV de percepción
+  no tiene certificado: la identidad completa se compara contra la
+  revisión separada, nunca se inventa del CSV.
+
+La coincidencia exige inventario completo de ambos roles, consulta actual
+exacta y original, ausencia de colisiones potenciales con el historial
+revisado y de duplicados o reversión. Los números de comprobante y
+certificado se comparan como cadenas exactas, no como alias numéricos;
+se rechaza además que una misma referencia numérica se repita en el
+subconjunto de prueba. Se coteja el vínculo con una factura del inventario
+independiente y nativo, y se revalidan los archivos/pines al terminar.
+Una ausencia de coincidencias históricas **no** acredita no utilización
+legal; no se modifica el triaje real.
+
+El resultado positivo de este ensayo es
+`typed_fixture_positive_deduction_inventory_matched_no_fiscal_authority`,
+con recuentos agregados, sin montos, saldo, importes a pagar, créditos,
+archivo de auditoría/calculado ni salida fiscal. La ruta de cálculo
+independiente existente continúa limitada a las consultas R/P vacías.
+En particular no se presupone que una percepción se corresponda con
+un rubro explícito en el original de compras, que sea aplicable, ni que
+las deducciones dejen saldos disponibles. Si hay una diferencia, duplicado,
+restitución, alias, choque histórico, control o prueba ausente, o cambio
+de evidencia durante el ensayo, queda HOLD sin resultado de cotejo.
+No se amplía el proveedor real ni se habilita ninguna acción fiscal.
