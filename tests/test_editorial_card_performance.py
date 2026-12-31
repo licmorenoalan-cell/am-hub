@@ -19,7 +19,7 @@ def test_calendar_open_avoids_full_piece_list_and_return_refreshes(staff_view, m
     assert "piece" in app.session_state["listed_kinds"]
     if staff_view:
         app.selectbox(key="editorial_week_pick_Cuenta Piloto QA_True_False_marketing_2026-12-01").set_value("2026-12-21").run(timeout=20)
-    shown(app,"Ver detalle")[0].click().run(timeout=20)
+    next(b for b in shown(app,"Ver detalle") if b.proto.help=="Saludo semanal").click().run(timeout=20)
     assert not app.exception
     assert "piece" not in app.session_state["listed_kinds"]
     assert "shoot" not in app.session_state["listed_kinds"]

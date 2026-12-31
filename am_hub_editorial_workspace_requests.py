@@ -240,7 +240,9 @@ def piece_editor(repo, p=None, day=None, plans=None, done=lambda: None):
                                     index=plans.index(previous)+1 if previous in plans else 0,
                                     format_func=lambda month: month or "Sin vincular",
                                     help="Si solo cambiás la fecha, se conserva el vínculo original aunque la pieza pase a otro mes.")
-            keep = st.checkbox("Conservar archivo actual si no se reemplaza", value=True) if p and p.get("asset") else True
+            keep = st.checkbox("Conservar exactamente el archivo adjunto (la creatividad no cambió)", value=True,
+                               help="Solo para conservar los mismos bytes al corregir título o copy. Si cambia el enlace, "
+                                    "la red o el formato, adjuntá el archivo final nuevo.") if p and p.get("asset") else True
         if p:
             st.caption("Cambiar solo la fecha u hora conserva el estado y la versión. Los cambios de contenido crean un borrador nuevo.")
         if st.form_submit_button("Guardar cambios" if p else "Crear borrador", type="primary"):

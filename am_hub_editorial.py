@@ -235,11 +235,15 @@ class Editorial:
                                **calendar_status))
         return sorted(result, key=lambda item: (item["scheduled"], item["id"]))
 
-    def save_piece(self, fields, ident=None, expected=0, media=None, keep_media=True):
+    def save_piece(self, fields, ident=None, expected=0, media=None, keep_media=None):
         from am_hub_editorial_internal_review import can_edit_piece
         if not can_edit_piece(self):
             raise PermissionError("No tenés permiso para editar piezas de esta cuenta.")
         ident = ident or uuid4().hex
+        # Omitted keep_media preserves legacy preview behavior only; affirmative
+        # True explicitly confirms the operator did not change the artwork.
+        retain_exact = keep_media is True
+        keep_media = True if keep_media is None else keep_media
         # Enforce the payload contract at the storage boundary as well as in the UI.
         legacy_id = fields.get("legacy_id")
         strategy = fields.get("strategy", "")
@@ -281,12 +285,33 @@ class Editorial:
                 if strategy != fields["scheduled"][:7] or not self._read(conn, "strategy", strategy)[1]:
                     raise ValueError("Elegí una estrategia de esta cuenta y del mismo mes de la pieza.")
             number = len(doc["versions"]) + 1
-            asset = number if media else old.get("asset") if old and keep_media else None
+            retained_from = None
+            if (old and not media and retain_exact and old.get("asset") == old["number"]
+                    and all(old.get(k, False if k == "adaptation" else "") ==
+                            fields.get(k, False if k == "adaptation" else "")
+                            for k in ("channel", "format", "url", "adaptation", "strategy", "legacy_id"))):
+                # Explicitly unchanged artwork may be frozen in this new version.
+                # Never promote a stale inherited pointer or another piece/account's bytes.
+                prior = conn.execute(select(ASSETS.c.name, ASSETS.c.mime, ASSETS.c.payload).where(
+                    _scope(ASSETS, self.client, piece=ident, version=old["number"]))).first()
+                if prior is None:
+                    raise ValueError("No se pudo conservar el archivo exacto de esta versión. Adjuntalo nuevamente.")
+                media = checked_media(prior.name, prior.mime, prior.payload)
+                if media != (prior.name, prior.mime, prior.payload):
+                    raise ValueError("No se pudo conservar el archivo exacto de esta versión. Adjuntalo nuevamente.")
+                retained_from = old["number"]
+            # An implicit save may keep the historical preview pointer, but it
+            # cannot satisfy review/publication's current-version asset gate.
+            # Explicit reuse of a changed or stale creative leaves no current asset.
+            asset = number if media else old.get("asset") if old and keep_media and not retain_exact else None
             doc["versions"].append(dict(fields, number=number, state="Borrador", asset=asset, shared=False,
                                         approved=False))
             if old and old.get("approved"):
                 doc["history"].append(self._event(old["number"], "Aprobación invalidada por nueva versión"))
             doc["history"].append(self._event(number, "Nueva versión"))
+            if retained_from is not None:
+                doc["history"].append(self._event(number, "Creatividad conservada sin cambios",
+                                                 f"Archivo exacto de v{retained_from} confirmado por el editor."))
             self._save(conn, "piece", ident, rev, doc)
             if media:
                 name, mime, payload = media
