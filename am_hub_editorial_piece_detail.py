@@ -119,6 +119,13 @@ def render_content(st, components, repo, piece, key):
     with left:
         st.caption("Vista previa de la creatividad · v"+str(current["number"]))
         asset = repo.asset(piece["id"], current["number"]) if current.get("asset") else None
+        documents = []
+        if current["format"] == "Carrusel":
+            from am_hub_editorial_review_documents import review_pdf, render_review_page
+            # Only exact-version visible PDF IDs are considered; repo checks sharing again.
+            for item in piece.get("review_documents", ()):
+                if item.get("pages", 0) > 0 and (repo.access.role != "cliente" or item.get("shared")):
+                    documents.append(item)
         if asset and asset.mime in MEDIA_TYPES:
             if asset.mime in VIDEO_MEDIA_TYPES:
                 from am_hub_editorial_media_preview import inline_creative
@@ -128,20 +135,11 @@ def render_content(st, components, repo, piece, key):
                                 + tag + download, height=310)
                 if asset.mime == QUICKTIME_MIME:
                     st.caption(MOV_GUIDANCE)
-            else:
+            elif not documents:
                 st.markdown(image_markup(asset, current["title"]), unsafe_allow_html=True)
-        else:
+        elif not documents:
             st.info("Vista previa aún no adjuntada" + (". Diseño disponible en Canva." if link and link[1] else "."))
         if current["format"] == "Carrusel":
-            from am_hub_editorial_review_documents import review_pdf, render_review_page
-            # p.review_documents is already filtered by visibility policy. Re-check in repo.
-            documents = []
-            for item in piece.get("review_documents", ()):
-                if item.get("pages", 0) > 0:
-                    # Only select permitted IDs; content read rechecks the exact version and sharing policy.
-                    if repo.access.role == "cliente" and not item.get("shared"):
-                        continue
-                    documents.append(item)
             if documents:
                 st.markdown("**Páginas disponibles del carrusel**")
                 st.caption("PDF de revisión · no reemplaza el arte de publicación. "
@@ -152,16 +150,42 @@ def render_content(st, components, repo, piece, key):
                 item=next(d for d in documents if d["id"]==rid)
                 source=review_pdf(repo,piece["id"],current["number"],rid)
                 if source:
-                    page=st.selectbox("Página del carrusel", range(1,item["pages"]+1),
-                                      key=key+"_detail_page_"+rid) if item["pages"]>1 else 1
+                    count = item["pages"]
+                    page_key = key+"_detail_page_"+rid
+                    if count > 1:
+                        if st.session_state.get(page_key) not in range(1, count+1):
+                            st.session_state[page_key] = 1
+                        def shift_page(delta):
+                            current_page = st.session_state.get(page_key, 1)
+                            st.session_state[page_key] = max(1, min(count, current_page+delta))
+                        previous, indicator, following = st.columns([1, 2, 1])
+                        with previous:
+                            st.button("← Anterior", key=page_key+"_previous",
+                                      disabled=st.session_state[page_key]==1,
+                                      on_click=shift_page, args=(-1,), use_container_width=True)
+                        with indicator:
+                            page = st.selectbox("Página del carrusel", range(1,count+1), key=page_key,
+                                                format_func=lambda index: f"{index} de {count}")
+                        with following:
+                            st.button("Siguiente →", key=page_key+"_next",
+                                      disabled=st.session_state[page_key]==count,
+                                      on_click=shift_page, args=(1,), use_container_width=True)
+                    else:
+                        page = 1
+                    st.caption(f"Placa {page} de {count}")
                     image=render_review_page(source.payload,page)
                     if image:
                         b64=base64.b64encode(image).decode("ascii")
-                        st.markdown(f'<img alt="Página {page} de {item["pages"]}" style="max-width:100%;width:100%;'
+                        st.markdown(f'<img alt="Página {page} de {item["pages"]}" style="max-width:100%;max-height:680px;width:100%;'
                                     f'object-fit:contain" src="data:image/png;base64,{b64}">',unsafe_allow_html=True)
                     else:
                         st.caption("No se pudo generar la vista de esta página; abrí el PDF de revisión en su apartado.")
+                if asset and asset.mime in ("image/jpeg","image/png"):
+                    with st.expander("Portada adjunta para publicación"):
+                        st.markdown(image_markup(asset, current["title"]), unsafe_allow_html=True)
                 else:
+                    st.caption("Falta adjuntar el archivo de publicación; la vista del PDF es solo para revisión.")
+                if not source:
                     st.caption("Las páginas no están disponibles para esta cuenta.")
             else:
                 st.caption("No hay un documento con todas las páginas disponible para esta versión. "

@@ -83,9 +83,9 @@ def setup():
     ident=staff.save_piece(planned_piece('Carrusel de ejemplo',now()+timedelta(days=2),'Instagram','Carrusel',
                                          'Texto ficticio','https://canva.link/demo'),media=('fixture.png','image/png',buf.getvalue()))
     staff.transition([(ident,1)],'Enviado')
-    pdf=BytesIO();w=PdfWriter()
-    for _ in range(3):w.add_blank_page(300,400)
-    w.write(pdf)
+    pdf=BytesIO()
+    pages=[Image.new('RGB',(300,400),color) for color in ('red','green','blue')]
+    pages[0].save(pdf,format='PDF',save_all=True,append_images=pages[1:])
     rid=add_review_pdf(staff,ident,2,('ejemplo.pdf','application/pdf',pdf.getvalue()))
     share_review_pdf(staff,ident,3,rid)
     private=BytesIO();w=PdfWriter();w.add_blank_page(300,400);w.write(private)
@@ -102,7 +102,30 @@ piece_card(repo,repo.pieces()[0],STAFF,{},opened=True,panel_key='fixture')
     assert app.get("link_button")[0].label=="Abrir copia editable en Canva"
     picker=next(x for x in app.selectbox if x.label=="Página del carrusel")
     assert len(picker.options)==3
+    assert any(c.value=="Placa 1 de 3" for c in app.caption)
+    def rendered_page(n):
+        import shutil
+        if not shutil.which("pdftoppm"):
+            return None
+        return next(m.value for m in app.markdown if f'alt="Página {n} de 3"' in m.value)
+    page1 = rendered_page(1)
+    assert next(b for b in app.button if b.label=="← Anterior").disabled
+    next(b for b in app.button if b.label=="Siguiente →").click().run(timeout=20)
+    assert not app.exception
+    assert any(c.value=="Placa 2 de 3" for c in app.caption)
+    page2 = rendered_page(2)
+    next(b for b in app.button if b.label=="Siguiente →").click().run(timeout=20)
+    assert any(c.value=="Placa 3 de 3" for c in app.caption)
+    page3 = rendered_page(3)
+    if page1 is not None:
+        import re
+        assert len({re.search(r'base64,([^"]+)', page).group(1) for page in (page1,page2,page3)}) == 3
+    assert next(b for b in app.button if b.label=="Siguiente →").disabled
+    next(b for b in app.button if b.label=="← Anterior").click().run(timeout=20)
+    assert any(c.value=="Placa 2 de 3" for c in app.caption)
+    picker=next(x for x in app.selectbox if x.label=="Página del carrusel")
     picker.set_value(3).run(timeout=20)
+    assert any(c.value=="Placa 3 de 3" for c in app.caption)
     assert not app.exception
     if staff_view:
         assert not any(b.label=="Autorizar" for b in app.button)
@@ -220,3 +243,38 @@ def test_exact_host_routes_assigned_operator_and_separates_client():
     assert customer.access.role=="cliente" and not customer.pieces()
     assert exact_visible_version(customer,stale) is None
     assert errors
+
+def test_web_novedad_exact_header_art_and_full_copy():
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+    st.cache_resource.clear()
+    app=AppTest.from_string('''
+import streamlit as st
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from am_hub_editorial import Access,Editorial,META,planned_piece,now
+from am_hub_editorial_workspace_requests import piece_card
+from datetime import timedelta
+from PIL import Image
+from io import BytesIO
+@st.cache_resource
+def setup():
+    db=create_engine('sqlite://',poolclass=StaticPool,connect_args={'check_same_thread':False})
+    META.create_all(db)
+    staff=Editorial(db,Access('staff','staff',('QA',)),'QA')
+    client=Editorial(db,Access('client','cliente',('QA',)),'QA')
+    buf=BytesIO();Image.new('RGB',(600,250),'blue').save(buf,'PNG')
+    ident=staff.save_piece(planned_piece('Novedad web',now()+timedelta(days=1),'Web','Novedad','Párrafo completo 1\\n\\nPárrafo completo 2','https://canva.link/web'),media=('header.png','image/png',buf.getvalue()))
+    staff.transition([(ident,1)],'Enviado')
+    return client
+repo=setup()
+piece_card(repo,repo.pieces()[0],False,{},opened=True,panel_key='web_fixture')
+''').run()
+    assert not app.exception
+    markup="\n".join(m.value for m in app.markdown)
+    assert "Novedad web" in markup and "Web · Novedad" in markup
+    assert "data:image/png;base64," in markup
+    assert "Párrafo completo 1\n\nPárrafo completo 2" in markup
+    assert app.get("link_button")[0].label=="Abrir copia editable en Canva"
+    assert not any("Página del carrusel" in s.label for s in app.selectbox)
+    st.cache_resource.clear()
