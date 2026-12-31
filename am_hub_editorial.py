@@ -184,11 +184,17 @@ class Editorial:
         return dict(version=version, action=action, note=note, actor=self.access.name,
                     at=now().isoformat(timespec="minutes"))
 
-    def pieces(self, *, calendar_context=False):
+    def pieces(self, *, calendar_context=False, piece_id=None):
         from am_hub_editorial_internal_review import CHANGES, READY, REQUESTED, can_edit_piece, policy_for
         result = []
         internal_visible = self.access.role == "staff" and can_edit_piece(self)
-        for ident, revision, doc in self._list("piece"):
+        if piece_id is None:
+            rows = self._list("piece")
+        else:
+            with self.engine.connect() as conn:
+                revision, doc = self._read(conn, "piece", piece_id)
+            rows = [(piece_id, revision, doc)] if doc else []
+        for ident, revision, doc in rows:
             versions = doc["versions"]
             if self.access.role == "cliente":
                 versions = [{**{k: value for k, value in v.items() if k not in
