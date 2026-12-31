@@ -81,13 +81,20 @@ to the simpler branch automatically.
 - **Then, after the verified unfiled observation and explicit scope
   approval for each operation:** capture current registration/profile;
   Mis Comprobantes Emitidos and Recibidos original supported CSV ZIPs
-  for the exact closed month; Mis Retenciones current-period IVA
-  retenciones and percepciones original exports for the reviewed
-  regimes. Record owner/period, source view, exact capture time,
+  **or native XLSX** for the exact closed month; Mis Retenciones
+  current-period IVA retenciones and percepciones original exports for
+  the reviewed regimes. Record owner/period, source view, exact capture time,
   coverage, and immutable source/review hashes privately. Query and
-  download permissions are distinct. If the interface only offers a
-  distinct XLSX/other layout, preserve it unchanged but HOLD; do not
-  rename/repackage or reinterpret it as the current supported ZIP.
+  download permissions are distinct. The typed V2 one-card path
+  admits the already reviewed native XLSX layout with its exact
+  separately reviewed query and immutable source bytes; never rename or
+  repackage it as an official ZIP. A genuine zero-result native export
+  may have the one observed cell-free physical trailing row; only an
+  explicit reviewed row count of zero admits that exact layout. A
+  missing export, an incomplete cutoff, or other unsupported XLSX
+  layouts still HOLD. With a Drive-required policy, the existing
+  independent cross-check currently requires the exact official ZIP;
+  XLSX alone cannot satisfy that additional comparison.
 - Independently capture the previous filed F2051/accepted receipt,
   prior deduction-use evidence over the applicable five previous
   months, and current Sistema de Cuentas Tributarias balance/use/
@@ -102,10 +109,16 @@ to the simpler branch automatically.
   scope/allowlist-bound Drive acquisition, with its own approved read
   grant and exact folder; then its purchase comparison. Do not acquire
   a Drive token in this plan or use a general credential.
-- Reuse `fiscal_supervised_intake --iva-prefiling-readiness` for current
-  ZIP/classification review, the existing prior-history reviewer for
-  item-level application, and `fiscal_prepare_iva` for native document
-  facts/recurrence/purchase-source gate. Preserve the source/review
+- Reuse `fiscal_supervised_intake --iva-prefiling-readiness` for the
+  supported legacy ZIP/classification review, or the existing
+  [typed V2 one-card CLI](fiscal-iva-one-card-pilot.md) for exact
+  native XLSX or ZIP source review and recurring facts. Reuse the
+  prior-history reviewer for item-level application, and
+  `fiscal_prepare_iva` as appropriate to its native document
+  facts/recurrence/purchase-source gate. See the
+  [zero-sales operational closeout checklist](fiscal-iva-zero-sales-closeout.md)
+  for the distinction between preclose files, fresh scope, documentary
+  candidates and actual preliquidation readiness. Preserve the source/review
   packets; these tools cannot infer a missing independent current
   balance or a valid prior use. No production current-scope ARCA reader
   or calculation provider is newly installed. The synthetic preview
