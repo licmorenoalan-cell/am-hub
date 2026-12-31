@@ -134,13 +134,15 @@ def card_html(piece, cover, caption, *, network):
     title = escape(piece["title"], quote=True)
     date = datetime.fromisoformat(piece.get("published_at") or piece["scheduled"]).strftime("%d/%m/%Y · %H:%M")
     label = _LABELS[piece["state"]]
-    status = "pending" if piece["state"] in ("Enviado", "Cambios solicitados") else "published" if piece["state"] == "Publicado" else "approved"
+    status = ("sent" if piece["state"] == "Enviado" else
+              "pending" if piece["state"] == "Cambios solicitados" else
+              "published" if piece["state"] == "Publicado" else "approved")
     cls = "am-profile-linkedin" if network == "LinkedIn" else "am-profile-story" if network == "Historias" else "am-profile-ig"
     media = (f'<img alt="{title}" src="data:image/jpeg;base64,{b64encode(cover).decode("ascii")}">'
              if cover else '<span class="am-profile-fallback">Sin imagen de portada</span>')
-    copy = escape(piece.get("copy", ""), quote=True)
-    if len(copy) > 350:
-        copy = escape(piece.get("copy", "")[:300], quote=True) + "…"
+    from am_hub_editorial_piece_detail import escaped_copy
+    raw_copy = piece.get("copy", "")
+    copy = escaped_copy(raw_copy[:300] + "…" if len(raw_copy) > 350 else raw_copy)
     copy_html = f'<p class="am-profile-copy">{copy}</p>' if network == "LinkedIn" and copy else ""
     return (f'<article class="am-profile-card {cls}"><div class="am-profile-top"><strong>{title}</strong>'
             f'<span>{escape(date)} · v{int(piece["number"])}</span>'
@@ -154,6 +156,7 @@ STYLE = """<style>
 .st-key-am_profile_preview .am-profile-top {display:grid;gap:.27rem;padding:.5rem .5rem .4rem;overflow-wrap:anywhere;font-size:.79rem}
 .st-key-am_profile_preview .am-profile-top strong {font-size:.9rem}
 .st-key-am_profile_preview .am-profile-state {width:fit-content;border-radius:.4rem;padding:.08rem .35rem;font-weight:650;font-size:.72rem;background:#e7eef5;color:#344663}
+.st-key-am_profile_preview .am-profile-state.sent {color:#174778;background:#dbeafe}
 .st-key-am_profile_preview .am-profile-state.pending {color:#835800;background:#fff0c2}
 .st-key-am_profile_preview .am-profile-state.approved {color:#1b6537;background:#e4f4e8}
 .st-key-am_profile_preview .am-profile-state.published {color:#134c81;background:#dbeeff}

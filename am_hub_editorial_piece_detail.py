@@ -11,8 +11,8 @@ from urllib.parse import urlparse
 from am_hub_editorial import MEDIA_TYPES, VIDEO_MEDIA_TYPES, valid_url
 
 STATUS_COLORS = {
-    "Borrador": ("#eef1f5", "#3c5268"),
-    "Enviado": ("#fff1c5", "#76500a"),
+    "Borrador": ("#fff1c5", "#76500a"),
+    "Enviado": ("#dbeafe", "#174778"),
     "Cambios solicitados": ("#ffe8e4", "#8a2c22"),
     "En revisión interna": ("#eee7f9", "#523773"),
     "Cambios internos solicitados": ("#ffe8e4", "#8a2c22"),
@@ -54,9 +54,15 @@ def card_header(piece, *, staff):
     )
 
 
-def copy_box(text):
-    text = str(text or "")
-    body = escape(text) if text else "Todavía no hay copy cargado."
+def escaped_copy(text):
+    """Render literal text and explicit breaks, without markdown or HTML injection."""
+    normalized = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    return escape(normalized, quote=True).replace("\n", "<br>")
+
+
+def copy_box(text, fmt=None):
+    body = ("No corresponde" if fmt == "Story" else
+            escaped_copy(text) if text else "Todavía no hay copy cargado.")
     return ('<section class="am-piece-copy" style="background:#f5f8fb;border:1px solid #dce5ed;border-radius:.65rem;'
             'padding:.9rem 1rem;color:#23394c;font-size:1rem;line-height:1.55">'
             '<div style="font-size:.78rem;font-weight:750;color:#506b83;margin-bottom:.4rem">COPY DE LA PUBLICACIÓN</div>'
@@ -194,7 +200,7 @@ def render_content(st, components, repo, piece, key):
                 st.caption("No hay un documento con todas las páginas disponible para esta versión. "
                            "Si hay una imagen adjunta, solo es la portada.")
     with right:
-        st.markdown(copy_box(current.get("copy")),unsafe_allow_html=True)
+        st.markdown(copy_box(current.get("copy"), current.get("format")),unsafe_allow_html=True)
         if link:
             url,canva=link
             label="Abrir copia editable en Canva" if canva else "Abrir enlace compartido"
