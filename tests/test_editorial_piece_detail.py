@@ -175,3 +175,48 @@ piece_card(repo,repo.pieces()[0],True,{},opened=True,panel_key='fixture')
     assert "Próximo paso:" not in captions and "No usar una aprobación anterior." not in captions
     assert (any(x.label=="Abrir copia editable en Canva" for x in app.get("link_button")))==canva
     st.cache_resource.clear()
+
+def test_exact_host_routes_assigned_operator_and_separates_client():
+    """Execute only the real host scope functions, with synthetic users/DB."""
+    import ast
+    from pathlib import Path
+    from types import SimpleNamespace
+    import pandas as pd
+    from am_hub_core import clientes_asignados_activos
+    from am_hub_editorial_workspace_requests import open_editorial
+    from am_hub_editorial_piece_detail import exact_visible_version, exact_link
+    nodes=[n for n in ast.parse((Path(__file__).parents[1]/"app.py").read_text()).body
+           if isinstance(n,ast.FunctionDef) and n.name in ("clientes_visibles_para_usuario","editorial_repo")]
+    assert len(nodes)==2
+    db=create_engine("sqlite://")
+    META.create_all(db)
+    staff=Editorial(db,Access("admin","staff",("A","B")),"A")
+    ident=staff.save_piece(planned_piece("Borrador privado",now()+timedelta(days=1),"Instagram","Feed","Texto privado",
+                                        "https://canva.link/private"))
+    stale=staff.pieces()[0]
+    users={"operador":{"role":"equipo"},"operador2":{"role":"equipo"},"cliente":{"role":"cliente","cliente":"B"}}
+    rows=pd.DataFrame([dict(username="operador",cliente="A",activo="Sí"),
+                       dict(username="operador2",cliente="B",activo="Sí")])
+    clients=pd.DataFrame([dict(cliente="A"),dict(cliente="B")])
+    state={"username":"operador","role":"equipo"}
+    errors=[]
+    env=dict(st=SimpleNamespace(session_state=state,error=errors.append),load_users=lambda:users,
+             read_csv=lambda *_:clients,CLIENTES_PATH="",cargar_asignaciones_equipo=lambda:rows,
+             clientes_asignados_activos=clientes_asignados_activos,editorial_para_cliente=lambda _:True,
+             open_editorial=open_editorial,usar_postgres=lambda:True,get_postgres_engine=lambda:db,pd=pd)
+    exec(compile(ast.Module(body=nodes,type_ignores=[]),"host-functions","exec"),env)
+    repo=env["editorial_repo"]("A")
+    assert repo.access.role=="staff" and repo.access.name=="operador"
+    assert repo.pieces()[0]["title"]=="Borrador privado"
+    assert exact_visible_version(repo,stale) and exact_link(repo,stale)==("https://canva.link/private",True)
+    assert env["editorial_repo"]("B") is None
+    state.update(username="operador2",role="equipo")
+    assert env["editorial_repo"]("A") is None
+    op2=env["editorial_repo"]("B")
+    assert not op2.pieces() and exact_link(op2,stale) is None
+    state.update(username="cliente",role="cliente",cliente="B")
+    assert env["editorial_repo"]("A") is None
+    customer=env["editorial_repo"]("B")
+    assert customer.access.role=="cliente" and not customer.pieces()
+    assert exact_visible_version(customer,stale) is None
+    assert errors
