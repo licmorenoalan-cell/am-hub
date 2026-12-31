@@ -27,15 +27,18 @@ def test_header_copy_and_exact_link_visibility():
     staff,client,other,ident=fixture()
     draft=staff.pieces()[0]
     assert "Borrador" in card_header(draft,staff=True)
+    assert "background:#fff1c5;color:#76500a" in card_header(draft,staff=True)
     assert "&lt;Title&gt;" in card_header(draft,staff=True)
     assert "<Title>" not in card_header(draft,staff=True)
-    assert "Copy &lt;script&gt;\nPárrafo 2" in copy_box(draft["copy"])
+    assert "Copy &lt;script&gt;<br>Párrafo 2" in copy_box(draft["copy"])
     assert exact_link(staff,draft)==("https://canva.link/fixture",True)
     assert exact_visible_version(client,draft) is None
     assert exact_link(client,draft) is None and exact_link(other,draft) is None
     staff.transition([(ident,1)],"Enviado")
     shared=client.pieces()[0]
     assert "Listo para autorizar" in card_header(shared,staff=False)
+    for staff_view in (True, False):
+        assert "background:#dbeafe;color:#174778" in card_header(shared,staff=staff_view)
     assert exact_link(client,shared)==("https://canva.link/fixture",True)
     assert exact_link(client,dict(shared,url="https://canva.link/forged")) is None
     assert exact_link(other,shared) is None
@@ -274,7 +277,46 @@ piece_card(repo,repo.pieces()[0],False,{},opened=True,panel_key='web_fixture')
     markup="\n".join(m.value for m in app.markdown)
     assert "Novedad web" in markup and "Web · Novedad" in markup
     assert "data:image/png;base64," in markup
-    assert "Párrafo completo 1\n\nPárrafo completo 2" in markup
+    assert "Párrafo completo 1<br><br>Párrafo completo 2" in markup
     assert app.get("link_button")[0].label=="Abrir copia editable en Canva"
     assert not any("Página del carrusel" in s.label for s in app.selectbox)
     st.cache_resource.clear()
+
+
+@pytest.mark.parametrize("channel,fmt", [("Instagram","Story"),("Web","Novedad"),("LinkedIn","Placa")])
+@pytest.mark.parametrize("staff_view", [True, False])
+def test_format_copy_rendering_does_not_change_stored_text(channel,fmt,staff_view):
+    from streamlit.testing.v1 import AppTest
+    script = """
+import streamlit as st
+from datetime import timedelta
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from am_hub_editorial import Access, Editorial, META, now, planned_piece
+from am_hub_editorial_workspace_requests import piece_card
+@st.cache_resource
+def setup():
+    db=create_engine('sqlite://',poolclass=StaticPool,connect_args={'check_same_thread':False})
+    META.create_all(db)
+    staff=Editorial(db,Access('staff','staff',('QA',)),'QA')
+    client=Editorial(db,Access('client','cliente',('QA',)),'QA')
+    ident=staff.save_piece(planned_piece('Formato de prueba',now()+timedelta(days=2),CHANNEL,FMT,
+                                         'Primero <script>\\n\\nSegundo & tercero','https://canva.link/fixture'))
+    staff.transition([(ident,1)],'Enviado')
+    return staff,client
+staff,client=setup()
+repo=staff if STAFF else client
+piece=repo.pieces()[0]
+piece_card(repo,piece,STAFF,{},opened=True,panel_key='fixture')
+st.caption('Texto guardado correctamente' if piece["copy"] == 'Primero <script>\\n\\nSegundo & tercero' else 'ERROR')
+""".replace("CHANNEL",repr(channel)).replace("FMT",repr(fmt)).replace("STAFF",repr(staff_view))
+    app=AppTest.from_string(script).run(timeout=15)
+    assert not app.exception
+    markup=next(m.value for m in app.markdown if "am-piece-copy" in m.value)
+    assert "<script>" not in markup
+    if fmt == "Story":
+        assert "No corresponde" in markup and "Primero" not in markup
+    else:
+        assert "Primero &lt;script&gt;<br><br>Segundo &amp; tercero" in markup
+        assert "No corresponde" not in markup
+    assert any(c.value=="Texto guardado correctamente" for c in app.caption)

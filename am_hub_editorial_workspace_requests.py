@@ -145,11 +145,9 @@ def preview(repo, p, key, show_documents=True):
                 + download,
                 height=(420 if ratio == "9 / 16" else 290) + (46 if download else 0),
             )
-    if p["copy"]:
-        st.markdown(
-            '<div style="white-space:pre-wrap;overflow-wrap:anywhere">' + html.escape(p["copy"]) + "</div>",
-            unsafe_allow_html=True,
-        )
+    if p["copy"] or p["format"] == "Story":
+        from am_hub_editorial_piece_detail import copy_box
+        st.markdown(copy_box(p["copy"], p["format"]), unsafe_allow_html=True)
     if show_documents:
         piece_review_documents(repo, p, key)
 
@@ -681,7 +679,9 @@ def board_piece_html(piece, *, review=False, staff=False, show_version=False):
               if staff else client_piece_state(piece["state"]))
     if staff and piece["state"] == "Borrador":
         status = piece.get("internal_review", {}).get("status", status)
-    status_class = " am-board-authorized" if piece["state"] in ("Aprobado", "Aprobada con cambios") else ""
+    status_class = (" am-board-authorized" if piece["state"] in ("Aprobado", "Aprobada con cambios")
+                    else " am-board-sent" if piece["state"] == "Enviado"
+                    else " am-board-draft" if status == "Borrador" else "")
     version = ""
     if staff and show_version and piece.get("number"):
         version_label = f'v{piece["number"]} · versión ' + (
@@ -724,6 +724,12 @@ def board_style():
     .st-key-am_editorial_surface .am-board-time {font-size:.76rem;color:#445572}
     .st-key-am_editorial_surface .am-board-review-status {
       color:#69440c;background:#fef3c7;padding:.15rem .42rem;border-radius:.35rem;width:fit-content;font-size:.78rem
+    }
+    .st-key-am_editorial_surface .am-board-review-status.am-board-sent {
+      color:#174778;background:#dbeafe;
+    }
+    .st-key-am_editorial_surface .am-board-review-status.am-board-draft {
+      color:#76500a;background:#fff1c5;
     }
     .st-key-am_editorial_surface .am-board-review-status.am-board-authorized {
       color:#166534;background:#dcfce7;
@@ -1435,7 +1441,7 @@ def card_meta(kind, state, *details, title=None):
         "Pendiente": ("#fff0c9", "#624100"), "Pendiente de revisión": ("#fff0c9", "#624100"),
         "En curso": ("#e6effa", "#22476b"),
         "En revisión": ("#eee8fa", "#453462"), "Finalizada": ("#e1f2e9", "#17563e"),
-        "Enviado": ("#fff0c9", "#624100"), "Cambios solicitados": ("#fce5e2", "#80271d"),
+        "Borrador": ("#fff1c5", "#76500a"), "Enviado": ("#dbeafe", "#174778"), "Cambios solicitados": ("#fce5e2", "#80271d"),
         "Cancelado": ("#fce5e2", "#80271d"),
         "Aprobada con cambios": ("#e1f2e9", "#17563e"), "Aprobado": ("#e1f2e9", "#17563e"), "Publicado": ("#e1f2e9", "#17563e"),
         "Confirmada": ("#e1f2e9", "#17563e"), "Realizada": ("#e1f2e9", "#17563e"),
