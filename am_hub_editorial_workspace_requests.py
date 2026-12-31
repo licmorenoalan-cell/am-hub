@@ -32,7 +32,7 @@ from am_hub_editorial_service_plan import (
     service_progress,
 )
 from am_hub_editorial_period import (
-    as_day, calendar_status_visible, is_cancelled, legacy_calendar_rows, month_label, month_options,
+    as_day, calendar_month_options, calendar_status_visible, is_cancelled, legacy_calendar_rows, month_label, month_options,
     tracking_filter, tracking_matches, weeks_in_month,
 )
 from am_hub_editorial_ideas import idea_reference
@@ -420,9 +420,10 @@ def _calendar_view(repo, *, review_only=False, legacy=None, materials=None, sour
             dates.extend(as_day(r["fecha"]) for r in history)
         with st.container(key="editorial_board_toolbar" if (client_board or (staff_board and section == "Calendario")) else "editorial_toolbar"):
             if section == "Calendario":
-                available = month_options(today, dates)
+                available = calendar_month_options(today, dates)
                 month_widget = "editorial_month_pick_" + scope
-                state.setdefault(month_widget, month.isoformat())
+                # The canonical month key survives option-list reconstruction (month rollover).
+                state[month_widget] = month.isoformat()
                 def change_month():
                     chosen_month = date.fromisoformat(state.get(month_widget) or month.isoformat())
                     state[month_key] = chosen_month
