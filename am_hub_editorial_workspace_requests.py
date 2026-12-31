@@ -964,15 +964,23 @@ def internal_review_panel(repo, piece, key):
 
 def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=None, show_history=True):
     from am_hub_editorial_internal_review import can_edit_piece, can_handoff, ready_to_share
-    stamp = datetime.fromisoformat(p["scheduled"])
     state = p["state"]
     key = f'piece_{p["id"]}_{p["number"]}_{p["revision"]}_{staff}'
-    label = ("Programado (interno)" if state == "Programado" else state) if staff else client_piece_state(state)
-    if staff and state == "Borrador":
-        label = p.get("internal_review", {}).get("status", label)
     with st.container(border=True):
-        card_meta("Pieza", label, f'{stamp:%H:%M} · {p["channel"]} · {p["format"]} · v{p["number"]}',
-                  title=p["title"])
+        from am_hub_editorial_piece_detail import card_header, render_content, exact_visible_version
+        st.markdown(card_header(p, staff=staff), unsafe_allow_html=True)
+        if staff and state == "Borrador":
+            from am_hub_editorial_internal_review import CHANGES, READY, REQUESTED, policy_for
+            policy = policy_for(repo)
+            if policy and can_edit_piece(repo):
+                internal = p.get("internal_review", {}).get("status")
+                if internal in (None, CHANGES):
+                    st.caption("Próximo paso: la persona asignada de producción debe completar la pieza y enviarla a revisión interna. "
+                               "Después se autoriza internamente y se comparte con el cliente.")
+                elif internal == REQUESTED:
+                    st.caption("Próximo paso: revisión y autorización interna. Todavía no está compartida con el cliente.")
+                elif internal == READY:
+                    st.caption("Próximo paso: compartir esta versión revisada para autorización del cliente.")
         if staff:
             from am_hub_editorial_publication_source import render as publication_source
             publication_source(repo, p, st, attempt, opened=opened)
@@ -990,26 +998,40 @@ def piece_card(repo, p, staff, plans, opened=False, panel_key=None, on_reviewed=
             st.caption("Vinculada a estrategia " + p["strategy"])
         if p.get("published_at"):
             st.caption("Publicación real registrada: " + datetime.fromisoformat(p["published_at"]).strftime("%d/%m/%Y %H:%M"))
-        piece_link(p)
+        with st.container(key=key+"_detail_content"):
+            if not render_content(st, components, repo, p, key):
+                return
         action = [(p["id"], p["revision"])]
         if not staff and p["review_open"]:
+            st.markdown("#### Autorizar esta versión")
             def decide(target, note=""):
+                # Form callbacks run before the next page rerender. Revalidate
+                # the current session/tenant when the app supplies that live
+                # checker, then the exact current version and existing writer.
+                actor_check = getattr(repo, "tracking_actor_check", None)
+                if actor_check is not None and not actor_check():
+                    raise PermissionError("Tu acceso cambió. Volvé a iniciar sesión.")
+                if not exact_visible_version(repo, p):
+                    raise ValueError("Esta versión ya cambió. Volvé a abrir la pieza.")
                 repo.transition(action, target, note)
                 if on_reviewed:
                     on_reviewed(target)
+            note_key = key+"_review_note"
             with st.form(key+"_review"):
-                note = st.text_area("Comentario (obligatorio para pedir cambios)", max_chars=2000)
-                if st.form_submit_button("Autorizar", type="primary"):
-                    attempt(lambda: decide("Aprobado"))
-                if st.form_submit_button("Pedir cambios"):
-                    attempt(lambda: decide("Cambios solicitados", note))
-        preview(repo, p, key, show_documents=not staff)
+                st.text_area("Comentario (obligatorio para pedir cambios)", max_chars=2000, key=note_key)
+                st.form_submit_button("Autorizar", type="primary",
+                                      on_click=lambda: attempt(lambda: decide("Aprobado"), rerun=False))
+                st.form_submit_button("Pedir cambios", on_click=lambda: attempt(
+                    lambda: decide("Cambios solicitados", st.session_state.get(note_key, "")), rerun=False))
+        if not staff:
+            piece_review_documents(repo, p, key)
         if staff:
-            internal_review_panel(repo, p, key)
-            from am_hub_editorial_external_approval import form as external_approval_form
-            external_approval_form(repo, p, st, attempt)
-            from am_hub_editorial_changes_closure import form as changes_closure_form
-            changes_closure_form(repo, p, st, attempt)
+            with st.container(key=key+"_staff_review"):
+                internal_review_panel(repo, p, key)
+                from am_hub_editorial_external_approval import form as external_approval_form
+                external_approval_form(repo, p, st, attempt)
+                from am_hub_editorial_changes_closure import form as changes_closure_form
+                changes_closure_form(repo, p, st, attempt)
         if staff:
             reference = idea_reference(repo, p["id"])
             if reference:

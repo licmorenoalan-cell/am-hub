@@ -1,0 +1,142 @@
+"""Presentation and exact scoped version checks without modifying editorial writers."""
+from datetime import timedelta
+from io import BytesIO
+import pytest
+from PIL import Image
+from pypdf import PdfWriter
+from sqlalchemy import create_engine
+from am_hub_editorial import Access, Editorial, META, now, planned_piece
+from am_hub_editorial_piece_detail import card_header, copy_box, exact_visible_version, exact_link, image_markup
+from am_hub_editorial_review_documents import add_review_pdf, share_review_pdf
+
+
+def fixture():
+    db=create_engine("sqlite://")
+    META.create_all(db)
+    staff=Editorial(db,Access("staff","staff",("A",)),"A")
+    client=Editorial(db,Access("client","cliente",("A",)),"A")
+    other=Editorial(db,Access("other","cliente",("B",)),"B")
+    target=BytesIO(); Image.new("RGB",(40,50),"red").save(target,"PNG")
+    ident=staff.save_piece(planned_piece("<Title>",now()+timedelta(days=2),"Instagram","Carrusel",
+                                         "Copy <script>\nPárrafo 2", "https://canva.link/fixture"),
+                           media=("fixture.png","image/png",target.getvalue()))
+    return staff,client,other,ident
+
+
+def test_header_copy_and_exact_link_visibility():
+    staff,client,other,ident=fixture()
+    draft=staff.pieces()[0]
+    assert "Borrador" in card_header(draft,staff=True)
+    assert "&lt;Title&gt;" in card_header(draft,staff=True)
+    assert "<Title>" not in card_header(draft,staff=True)
+    assert "Copy &lt;script&gt;\nPárrafo 2" in copy_box(draft["copy"])
+    assert exact_link(staff,draft)==("https://canva.link/fixture",True)
+    assert exact_visible_version(client,draft) is None
+    assert exact_link(client,draft) is None and exact_link(other,draft) is None
+    staff.transition([(ident,1)],"Enviado")
+    shared=client.pieces()[0]
+    assert "Listo para autorizar" in card_header(shared,staff=False)
+    assert exact_link(client,shared)==("https://canva.link/fixture",True)
+    assert exact_link(client,dict(shared,url="https://canva.link/forged")) is None
+    assert exact_link(other,shared) is None
+    assert "data:image/png;base64," in image_markup(client.asset(ident,1),shared["title"])
+    staff.save_piece(planned_piece("Nueva privada",now()+timedelta(days=2),"Instagram","Carrusel","Nuevo","https://canva.link/private"),
+                     ident,2)
+    assert exact_link(client,shared) is None
+    assert exact_visible_version(client,shared) is None
+    assert exact_link(client,staff.pieces()[0]) is None
+
+
+def test_no_link_and_missing_asset():
+    staff,client,other,ident=fixture()
+    p=staff.pieces()[0]
+    ident2=staff.save_piece(planned_piece("Sin archivo",now()+timedelta(days=1),"Instagram","Feed","Texto"))
+    p=next(p for p in staff.pieces() if p["id"]==ident2)
+    assert exact_link(staff,p) is None and staff.asset(ident2,1) is None
+    assert "Todavía no hay copy" in copy_box("")
+
+
+@pytest.mark.parametrize("staff_view", [True, False])
+def test_detail_actual_controls_and_all_shared_pages(staff_view):
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+    st.cache_resource.clear()
+    script="""
+import streamlit as st
+import streamlit.components.v1 as components
+from io import BytesIO
+from PIL import Image
+from pypdf import PdfWriter
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from am_hub_editorial import Access, Editorial, META, now, planned_piece
+from am_hub_editorial_review_documents import add_review_pdf, share_review_pdf
+from am_hub_editorial_workspace_requests import piece_card
+from datetime import timedelta
+@st.cache_resource
+def setup():
+    db=create_engine('sqlite://',poolclass=StaticPool,connect_args={'check_same_thread':False})
+    META.create_all(db)
+    staff=Editorial(db,Access('staff','staff',('QA',)),'QA')
+    client=Editorial(db,Access('client','cliente',('QA',)),'QA')
+    buf=BytesIO();Image.new('RGB',(40,50),'red').save(buf,'PNG')
+    ident=staff.save_piece(planned_piece('Carrusel de ejemplo',now()+timedelta(days=2),'Instagram','Carrusel',
+                                         'Texto ficticio','https://canva.link/demo'),media=('fixture.png','image/png',buf.getvalue()))
+    staff.transition([(ident,1)],'Enviado')
+    pdf=BytesIO();w=PdfWriter()
+    for _ in range(3):w.add_blank_page(300,400)
+    w.write(pdf)
+    rid=add_review_pdf(staff,ident,2,('ejemplo.pdf','application/pdf',pdf.getvalue()))
+    share_review_pdf(staff,ident,3,rid)
+    private=BytesIO();w=PdfWriter();w.add_blank_page(300,400);w.write(private)
+    add_review_pdf(staff,ident,4,('privado.pdf','application/pdf',private.getvalue()))
+    return staff,client
+staff,client=setup()
+repo=staff if STAFF else client
+piece_card(repo,repo.pieces()[0],STAFF,{},opened=True,panel_key='fixture')
+""".replace("STAFF","True" if staff_view else "False")
+    app=AppTest.from_string(script).run(timeout=20)
+    assert not app.exception
+    markup="\n".join(m.value for m in app.markdown)
+    assert "am-piece-art" in markup and "am-piece-copy" in markup and "Texto ficticio" in markup
+    assert app.get("link_button")[0].label=="Abrir copia editable en Canva"
+    picker=next(x for x in app.selectbox if x.label=="Página del carrusel")
+    assert len(picker.options)==3
+    picker.set_value(3).run(timeout=20)
+    assert not app.exception
+    if staff_view:
+        assert not any(b.label=="Autorizar" for b in app.button)
+    else:
+        assert len([b for b in app.button if b.label=="Autorizar"])==1
+        assert "privado.pdf" not in "\n".join(m.value for m in app.markdown)
+    st.cache_resource.clear()
+
+def test_revoked_live_actor_cannot_approve_from_existing_detail():
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+    st.cache_resource.clear()
+    app=AppTest.from_string("""
+import streamlit as st
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from am_hub_editorial import Access,Editorial,META,planned_piece,now
+from am_hub_editorial_workspace_requests import piece_card
+from datetime import timedelta
+@st.cache_resource
+def setup():
+    db=create_engine('sqlite://',poolclass=StaticPool,connect_args={'check_same_thread':False})
+    META.create_all(db)
+    staff=Editorial(db,Access('staff','staff',('A',)),'A')
+    client=Editorial(db,Access('client','cliente',('A',)),'A')
+    ident=staff.save_piece(planned_piece('Test',now()+timedelta(days=1),'Instagram','Feed','Texto'))
+    staff.transition([(ident,1)],'Enviado')
+    return client
+repo=setup()
+repo.tracking_actor_check=lambda: not st.session_state.get('revoked',False)
+piece_card(repo,repo.pieces()[0],False,{},opened=True,panel_key='fixture')
+""").run()
+    app.session_state["revoked"]=True
+    next(b for b in app.button if b.label=="Autorizar").click().run()
+    assert any("Tu acceso cambió" in e.value for e in app.error)
+    assert "Listo para autorizar" in "\n".join(m.value for m in app.markdown)
+    st.cache_resource.clear()
