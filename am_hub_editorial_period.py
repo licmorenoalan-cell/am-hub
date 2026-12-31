@@ -44,6 +44,14 @@ def month_options(today, dates=()):
     return sorted(months, reverse=True)
 
 
+def calendar_month_options(today, dates=()):
+    """Current month first; upcoming months chronologically; archive newest first."""
+    current = today.replace(day=1)
+    available = month_options(today, dates)
+    return [current, *sorted(month for month in available if month > current),
+            *sorted((month for month in available if month < current), reverse=True)]
+
+
 def weeks_in_month(month):
     lo, hi = month_bounds(month.strftime("%Y-%m"))
     week = week_start(lo)
