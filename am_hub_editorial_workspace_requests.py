@@ -925,7 +925,7 @@ def legacy_card(item):
 
 
 def internal_review_panel(repo, piece, key):
-    from am_hub_editorial_internal_review import CHANGES, REQUESTED, decide, policy_for, request, set_brief
+    from am_hub_editorial_internal_review import CHANGES, REQUESTED, READY, approve_draft_as_reviewer, decide, policy_for, request, set_brief
     policy = policy_for(repo)
     if not policy or piece["state"] != "Borrador":
         return
@@ -953,6 +953,12 @@ def internal_review_panel(repo, piece, key):
                 st.caption("Adjuntá la versión final (PNG, JPG, MP4 o MOV) y el copy si no es una historia.")
             if st.button("Enviar a revisión interna", key=key + "_request"):
                 attempt(lambda: request(repo, ident, rev))
+        if reviewer and review.get("status") is None:
+            st.caption("Revisá el archivo final y el copy. La aprobación interna no comparte la pieza con el cliente.")
+            if st.button("Aprobar internamente", key=key + "_approve_draft", type="primary"):
+                attempt(lambda: approve_draft_as_reviewer(repo, ident, rev))
+        if reviewer and review.get("status") == READY:
+            st.caption("Revisión interna aprobada. Podés compartir esta versión con el cliente.")
         if reviewer and review.get("status") == REQUESTED:
             with st.form(key + "_internal_decision"):
                 note = st.text_area("Comentario interno (obligatorio si pedís cambios)", max_chars=2000)

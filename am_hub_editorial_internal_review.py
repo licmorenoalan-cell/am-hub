@@ -110,17 +110,39 @@ def review_material_ready(repo, conn, ident, piece):
     )).scalar() == PDF for item in piece.get("review_documents", ()))
 
 
+def _require_review_material(repo, conn, ident, piece):
+    if piece["format"] != "Story" and not str(piece["copy"]).strip():
+        raise ValueError("Cargá el copy de esta versión antes de solicitar revisión.")
+    if not review_material_ready(repo, conn, ident, piece):
+        if (piece["channel"], piece["format"]) == ("Web", "Novedad"):
+            raise ValueError("Adjuntá el PDF o la creatividad de esta versión, o cargá un enlace HTTPS.")
+        raise ValueError("Adjuntá el PNG, JPG, MP4 o MOV final de esta versión, no un archivo anterior.")
+
+
+def approve_draft_as_reviewer(repo, ident, expected):
+    """The assigned reviewer may explicitly approve a complete unsubmitted draft.
+
+    This is an internal decision only. A separate transition must share it with
+    the client; neither client approval nor scheduling is granted. Existing
+    editor submissions and change requests still use the normal review flow.
+    """
+    with repo.engine.begin() as conn:
+        rev, doc, piece = _load(repo, conn, ident, expected, action=Policy.can_review)
+        if piece.get("internal_review", {}).get("status") is not None:
+            raise Conflict("Esta versión ya tiene una revisión interna. Usá el circuito vigente.")
+        _require_review_material(repo, conn, ident, piece)
+        stamp = repo._event(piece["number"], READY)
+        piece["internal_review"] = dict(status=READY, actor=stamp["actor"], at=stamp["at"], note="")
+        doc["history"].append(stamp)
+        repo._save(conn, "piece", ident, rev, doc)
+
+
 def request(repo, ident, expected):
     with repo.engine.begin() as conn:
         rev, doc, piece = _load(repo, conn, ident, expected, action=Policy.can_edit)
         if not doc.get("briefing"):
             raise ValueError("Primero se necesita el briefing de esta pieza.")
-        if piece["format"] != "Story" and not str(piece["copy"]).strip():
-            raise ValueError("Cargá el copy de esta versión antes de solicitar revisión.")
-        if not review_material_ready(repo, conn, ident, piece):
-            if (piece["channel"], piece["format"]) == ("Web", "Novedad"):
-                raise ValueError("Adjuntá el PDF o la creatividad de esta versión, o cargá un enlace HTTPS.")
-            raise ValueError("Adjuntá el PNG, JPG, MP4 o MOV final de esta versión, no un archivo anterior.")
+        _require_review_material(repo, conn, ident, piece)
         if piece.get("internal_review", {}).get("status") not in (None, CHANGES):
             raise Conflict("Esta versión ya fue presentada a revisión interna.")
         stamp = repo._event(piece["number"], REQUESTED)
