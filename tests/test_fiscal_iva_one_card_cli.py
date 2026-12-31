@@ -198,14 +198,16 @@ def test_changed_outer_packet_during_triage_clears_positive_report(tmp_path,monk
 
 
 def test_changed_nested_query_during_triage_clears_positive_report(tmp_path,monkeypatch):
-    from am_hub_fiscal_iva_acquired_intake import _Pins
+    import am_hub_fiscal_iva_current_triage as triage
     f,h,_=triage_fixture(tmp_path,monkeypatch);packet(f)
-    original=_Pins.read
-    def changed(self,folder,spec,**kw):
-        r=original(self,folder,spec,**kw)
-        if spec["name"]=="uses-query.txt":(Path(folder)/spec["name"]).write_bytes(b"SYNTHETIC altered")
+    original=triage.review_sct
+    def changed(*args,**kw):
+        r=original(*args,**kw)
+        (f[1]/"uses-query.txt").write_bytes(b"SYNTHETIC altered")
         return r
-    monkeypatch.setattr(_Pins,"read",changed)
+    # Mutate specifically during the final triage read. Earlier intake
+    # now verifies the same independent query and has its own recheck.
+    monkeypatch.setattr(triage,"review_sct",changed)
     r=run(f,history=h);safe(r)
     assert r["checkpoint"]=="input_recheck" and "current_triage_checkpoint" not in r
 
@@ -375,3 +377,12 @@ def test_archive_next_review_distinguishes_position_receipt_and_zero(tmp_path,mo
     packet(f,arc=a,recurrence=False);r=run(f,arc=a,source=False);safe(r)
     assert expected in r["archived_next_review"],r
     assert r["archived_declared_position"]==("zero_final_payable" if zero else "positive_payable")
+
+
+def test_legacy_observation_handoff_marks_exact_query_pending(tmp_path,monkeypatch):
+    f=fixture(tmp_path,monkeypatch);packet(f,recurrence=False)
+    r=run(f);safe(r);assert r["checkpoint"]=="technical_missing"
+    h=r["operator_review_handoff"]
+    assert h["requirements"][0]["role"]=="unfiled_observation"
+    assert h["requirements"][0]["status"]=="legacy_observation" and "unfiled_observation" in h["pending_documentary_roles"]
+    assert h["scope_state"]=="reviewed_local_projection_not_live_authority"

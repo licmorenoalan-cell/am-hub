@@ -102,3 +102,34 @@ muestra cero **filas**, no importe cero. El campo de importes documentales
 de ese origen permanece nulo y el informe no verifica titularidad externa,
 computabilidad, disponibilidad, usos anteriores, otras fuentes ni
 autorización de liquidación o presentación.
+
+
+## Revisión de las consultas al ingresar los originales
+
+Antes de contar con el historial de los cinco meses, el intake V2 puede
+validar las consultas **ya capturadas** y estructuradas de cada rol R/P
+(no solo exportaciones sin filas), y de SCT saldos por origen y usos.
+Verifica el alcance, fecha, período, tipo de consulta y prueba separada
+pinneada mediante el mismo lector del triaje; reserva las huellas de todas
+esas pruebas para que no puedan reutilizarse como hechos de comprobantes,
+recurrencia, otras consultas, historial u otras evidencias. No se obtienen
+datos adicionales ni se altera el flujo de presentación. Un documento
+histórico no estructurado continúa como inventario o referencia
+documental, **no** como consulta exacta revisada.
+
+Si la evidencia estructurada ya aportada es inválida, el intake la bloquea
+en `deduction_sources` o `current_balances`, antes del candidato técnico;
+si cambió durante la lectura se retiene en la revisión de evidencia.
+Si una prueba se reutiliza en recurrencia, se retiene el candidato aunque
+historial falte. No se reconstruye un original faltante o incorrecto.
+La ausencia de un rol sigue siendo ausencia (no cero); si el documento
+existente solo describe cobertura parcial, no adquiere cobertura completa.
+
+El resumen de una tarjeta añade `current_sct_documentary_query_coverage`
+si ambas consultas estructuradas existen y sus referencias concilian, aunque
+falte el historial. Los valores por rol describen **solo** la cobertura
+revisada: `complete_reviewed`, `partial`, `no_rows_observed`.
+El triaje final conserva su propia revisión de estos originales, colisiones
+e historial; no se adelanta por esta señal. Tanto el preflight como el
+triaje siguen HOLD, sin leer importes de SCT no implementados, acreditar
+saldos, usos anteriores ni verificar disponibilidad o habilitar acciones.

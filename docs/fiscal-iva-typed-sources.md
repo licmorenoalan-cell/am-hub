@@ -15,9 +15,17 @@ observación documental del operador, no una autenticación del portal.
 
 Se valida titular, período cerrado, tipo de documento, identidad, columnas,
 moneda, componentes aritméticos, filas y referencias. Una exportación original
-realmente vacía, acompañada por la evidencia y revisión exactas de cero filas,
-se informa como revisión documental vacía; jamás se presume cero por ausencia
-ni se habilita cálculo. Los casos ambiguos y excepciones permanecen HOLD.
+realmente vacía, acompañada por la evidencia y revisión exactas
+de cero filas, se informa como revisión documental vacía. En Mis
+Comprobantes v2.2.7, el resultado nativo sin filas puede conservar el título,
+encabezado y una única fila física final sin celdas (r=3). El lector tipificado
+reutiliza el guard físico estricto de captura Mis Comprobantes solo con
+`row_count: 0` revisado; verifica nuevamente título, encabezado, fila
+completamente vacía y fin de la hoja. No tolera otra fila, celda
+placeholder/oculta/estilo, dimensión contradictoria o cuenta positiva.
+No cambia el original ni inventa un registro. El caso de dos filas
+(título y encabezado) sigue aceptado. Jamás se presume cero por ausencia,
+corte provisional o falta de consulta, ni se habilita cálculo. Los casos ambiguos y excepciones permanecen HOLD.
 
 El inventario nativo tipificado permite a la recurrencia preservar huellas del
 original, celdas, revisión y prueba de consulta. Los comprobantes y criterios
