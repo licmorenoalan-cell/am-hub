@@ -186,7 +186,7 @@ render(st, row=selected["cards"][0], allowed=selected["allowed"],
 def test_private_delivery_refuses_cached_messages(selection, monkeypatch):
     from streamlit import config
     from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
-    from streamlit.runtime.runtime_util import is_cacheable_msg
+    from streamlit.runtime.forward_msg_cache import populate_hash_if_needed
     import streamlit.components.v1 as components
     from am_hub_fiscal_operator_scope import browser_delivery
 
@@ -199,11 +199,45 @@ def test_private_delivery_refuses_cached_messages(selection, monkeypatch):
     monkeypatch.setattr(components, "html", collect)
     value, _ = project(**selection)
     browser_delivery(value)
-    assert len(wire) == 1 and not is_cacheable_msg(wire[0])
+    assert len(wire) == 1
+    populate_hash_if_needed(wire[0])
+    assert wire[0].hash and not wire[0].metadata.cacheable
     monkeypatch.setattr(config, "get_option", lambda key: 1000)
     with pytest.raises(ValueError, match="sin caché"):
         browser_delivery(value)
     assert len(wire) == 1
+
+
+def test_private_delivery_fails_closed_on_unknown_runtime(selection, monkeypatch):
+    import streamlit
+    import streamlit.components.v1 as components
+    from am_hub_fiscal_operator_scope import browser_delivery
+    monkeypatch.setattr(streamlit, "__version__", "1.45.2")
+    received = []
+    monkeypatch.setattr(components, "html", lambda *a, **kw: received.append(a))
+    value, _ = project(**selection)
+    with pytest.raises(ValueError, match="sin caché"):
+        browser_delivery(value)
+    assert received == []
+
+
+@pytest.mark.parametrize("failure", ["cacheable", "exception"])
+def test_private_delivery_fails_closed_on_classifier_failure(selection, monkeypatch, failure):
+    import streamlit.components.v1 as components
+    import streamlit.runtime.forward_msg_cache as cache
+    from am_hub_fiscal_operator_scope import browser_delivery
+
+    delivered = []
+    monkeypatch.setattr(components, "html", lambda *a, **kw: delivered.append(a))
+    def classify(msg):
+        if failure == "exception":
+            raise RuntimeError("classification failed")
+        msg.metadata.cacheable = True
+    monkeypatch.setattr(cache, "populate_hash_if_needed", classify)
+    value, _ = project(**selection)
+    with pytest.raises(ValueError, match="sin caché"):
+        browser_delivery(value)
+    assert delivered == []
 
 
 def test_idle_logout_revokes_before_clearing_state(selection, monkeypatch):
@@ -246,7 +280,7 @@ def test_operator_download_wire_is_private_and_not_replayed(selection, tmp_path)
         app.write_text(textwrap.dedent(inspect.getsource(UIStore)) + """
 import streamlit as st
 from am_hub_fiscal_operator_scope import note_login, render
-st.session_state.update(auth=True, role="admin_general", username="operator-demo")
+st.session_state.update(auth=True, role="cliente" if st.query_params.get("role") == "cliente" else "admin_general", username="operator-demo")
 if st.button("Inicio con clave de prueba"):
     note_login(st.session_state, "operator-demo", UIStore())
 """ + f"selected = {selection!r}\n" + """
@@ -310,9 +344,37 @@ render(st, row=selected["cards"][0], allowed=selected["allowed"], active_admin=l
                         if "Guardar alcance.json" in message.delta.new_element.iframe.srcdoc:
                             delivered.append(message)
                     assert len(delivered) == 1 and not delivered[0].metadata.cacheable
+                    assert not any("_stcore/message" in req for req in requests)
+                    old_count = len(frames)
                     page.reload()
                     page.get_by_text("Permiso temporal de exportación IVA", exact=True).click()
                     expect(page.get_by_text("volvé a ingresar", exact=False)).to_be_visible()
                     expect(page.get_by_role("button", name="Exportar alcance privado")).to_have_count(0)
+                    for frame in frames[old_count:]:
+                        if isinstance(frame, bytes):
+                            msg = ForwardMsg.FromString(frame)
+                            assert "Guardar alcance.json" not in msg.delta.new_element.iframe.srcdoc
+                            assert msg.ref_hash != delivered[0].hash
+                    other = browser.new_context().new_page()
+                    other.goto(url)
+                    other.get_by_text("Permiso temporal de exportación IVA", exact=True).click()
+                    expect(other.get_by_text("volvé a ingresar", exact=False)).to_be_visible()
+                    expect(other.get_by_role("button", name="Exportar alcance privado")).to_have_count(0)
+                    expect(other.locator('iframe[title="st.iframe"]')).to_have_count(0)
+                    # A client role cannot render or obtain the fiscal export,
+                    # even after the synthetic login button is exercised.
+                    client_page = browser.new_context().new_page()
+                    client_frames = []
+                    client_page.on("websocket", lambda ws: ws.on("framereceived", lambda frame: client_frames.append(frame)))
+                    client_page.goto(url + "?role=cliente")
+                    client_page.get_by_role("button", name="Inicio con clave de prueba").click()
+                    expect(client_page.get_by_role("button", name="Exportar alcance privado")).to_have_count(0)
+                    expect(client_page.get_by_text("Permiso temporal de exportación IVA", exact=True)).to_have_count(0)
+                    expect(client_page.locator('iframe[title="st.iframe"]')).to_have_count(0)
+                    for frame in client_frames:
+                        if isinstance(frame, bytes):
+                            msg = ForwardMsg.FromString(frame)
+                            assert "Guardar alcance.json" not in msg.delta.new_element.iframe.srcdoc
+                            assert msg.ref_hash != delivered[0].hash
             finally:
                 server.terminate()

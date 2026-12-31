@@ -100,11 +100,28 @@ def browser_delivery(value):
     from streamlit.components.v1 import html
 
     markup = delivery_markup(value)
-    # Streamlit 1.40.2 otherwise offers larger ForwardMsgs by hash over HTTP.
-    # Leave ample space for the iframe's protobuf envelope and delta path.
-    ceiling = min(4096, int(config.get_option("global.minCachedMessageSize")) - 2048)
-    if __version__ != "1.40.2" or len(markup.encode("ascii")) >= ceiling:
+    # Only this exact, wire-tested runtime is eligible. Fail closed on every
+    # other version or configuration. Preserve the original conservative limit.
+    if __version__ != "1.45.1":
         raise ValueError("No se puede garantizar una entrega sin caché.")
+    ceiling = min(4096, int(config.get_option("global.minCachedMessageSize")) - 2048)
+    if len(markup.encode("ascii")) >= ceiling:
+        raise ValueError("No se puede garantizar una entrega sin caché.")
+    # The official 1.45.1 classifier computes cacheability before the
+    # ScriptRunContext checks the client's cached hashes. Check the same
+    # iframe payload with the runtime classifier, in addition to the limit.
+    try:
+        from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
+        from streamlit.runtime.forward_msg_cache import populate_hash_if_needed
+        probe = ForwardMsg()
+        probe.metadata.delta_path.extend([1, 2, 3, 8, 6])
+        probe.delta.new_element.iframe.srcdoc = markup
+        probe.delta.new_element.iframe.height = 42
+        populate_hash_if_needed(probe)
+        if probe.metadata.cacheable:
+            raise ValueError("No se puede garantizar una entrega sin caché.")
+    except Exception as exc:
+        raise ValueError("No se puede garantizar una entrega sin caché.") from exc
     html(markup, height=42)
 
 
