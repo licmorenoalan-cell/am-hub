@@ -9,6 +9,17 @@ from am_hub_fiscal_status import live_enabled
 LABEL = "Seguimiento fiscal por cliente y período"
 
 
+def _safe_selectbox(st, label, options, default, key, **kwargs):
+    # A rerun can briefly yield None or retain a choice no longer present
+    # in the period-dependent list. Reset only this UI widget before it is
+    # rendered, and validate its actual return value again.
+    previous = st.session_state.get(key, default)
+    if key in st.session_state and (not isinstance(previous, str) or previous not in options):
+        st.session_state[key] = default
+    chosen = st.selectbox(label, options, index=options.index(default), key=key, **kwargs)
+    return chosen if isinstance(chosen, str) and chosen in options else default
+
+
 def render(st, engine):
     if st.session_state.get("role") != "admin_general":
         return
@@ -41,10 +52,11 @@ def render(st, engine):
     today = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
     default = f"{today.year - (today.month == 1):04d}-{(today.month - 2) % 12 + 1:02d}"
     periods = sorted({r["Período"] for r in rows + holds if r["Período"] != "Sin período verificable"} | {default}, reverse=True)
-    period = st.selectbox("Período fiscal", periods, index=periods.index(default), key="fiscal_progress_period")
+    period = _safe_selectbox(st, "Período fiscal", periods, default, "fiscal_progress_period")
     selected, blocked, previous = select_period(rows, holds, period)
     names = sorted({r["Cliente"] for r in selected + blocked + previous})
-    name = st.selectbox("Cliente", [""] + names, format_func=lambda x: x or "Todos", key="fiscal_progress_client")
+    name = _safe_selectbox(st, "Cliente", [""] + names, "", "fiscal_progress_client",
+                           format_func=lambda x: x or "Todos")
     for title, data in (("Tarjetas con identidad estructurada del período", selected), ("Bloqueos de identidad y alcance", blocked),
                         ("Tarjetas abiertas del período anterior sin tarjeta actual verificable", previous)):
         subset = [r for r in data if not name or r["Cliente"] == name]

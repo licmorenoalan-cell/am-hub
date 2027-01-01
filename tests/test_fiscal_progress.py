@@ -125,3 +125,78 @@ def test_ui_admin_actual_snapshot_not_fixture(monkeypatch, snapshot):
     assert seen==[engine] and len(ui.tables)==1 and len(ui.tables[0])==1
     assert ui.tables[0][0]["DDJJ/acuse"]=="No verificado"
     assert ui.tables[0][0]["Cliente"]=="Prueba A"
+
+
+@pytest.mark.parametrize("invalid", [None, 202612, [], {}, "", "2026-13", "untrusted"])
+def test_select_period_invalid_widget_value_fails_closed(snapshot, invalid):
+    rows, holds=build_board(snapshot,role="admin_general",allowed=["Prueba A","Prueba B"])
+    assert select_period(rows,holds,invalid)==([],[],[])
+
+
+def test_transient_none_and_stale_client_ui_fallback(monkeypatch, snapshot):
+    from datetime import datetime, timezone
+    import am_hub_fiscal_progress_ui as ui
+    import am_hub_fiscal_upcoming_store as store
+    class Clock(datetime):
+        @classmethod
+        def now(cls,tz=None): return datetime(2027,1,1,12,tzinfo=timezone.utc).astimezone(tz)
+    monkeypatch.setattr(ui,"datetime",Clock)
+    monkeypatch.setattr(store,"snapshot_upcoming",lambda engine: snapshot)
+    monkeypatch.delenv("AMHUB_FISCAL_STATUS_LEDGER",raising=False)
+    class Stub:
+        session_state={"role":"admin_general","fiscal_progress_period":None,"fiscal_progress_client":"Cliente no visible"}
+        tables=[]
+        def subheader(self,*_):pass
+        def caption(self,*_):pass
+        def info(self,*_):pass
+        def markdown(self,*_):pass
+        def warning(self,*_):pytest.fail("Unexpected read error")
+        def selectbox(self,label,options,**kwargs):return None # actual transient behavior
+        def dataframe(self,rows,**kwargs): self.tables.append(rows)
+    st=Stub(); ui.render(st,object())
+    assert st.session_state["fiscal_progress_period"]=="2026-12"
+    assert st.session_state["fiscal_progress_client"]==""
+    assert all(r.get("Período", "2026-12")=="2026-12" for table in st.tables for r in table)
+    assert set(r["Cliente"] for r in st.tables[0])=={"Prueba A","Privado C"}
+
+
+def test_streamlit_period_client_roundtrip_and_changed_inventory(monkeypatch,snapshot):
+    from datetime import datetime, timezone
+    from streamlit.testing.v1 import AppTest
+    import am_hub_fiscal_progress_ui as ui
+    import am_hub_fiscal_upcoming_store as store
+    class Clock(datetime):
+        @classmethod
+        def now(cls,tz=None): return datetime(2027,1,1,12,tzinfo=timezone.utc).astimezone(tz)
+    monkeypatch.setattr(ui,"datetime",Clock)
+    monkeypatch.setattr(store,"snapshot_upcoming",lambda engine:snapshot)
+    monkeypatch.delenv("AMHUB_FISCAL_STATUS_LEDGER",raising=False)
+    app=AppTest.from_string('''import streamlit as st
+from am_hub_fiscal_progress_ui import render
+st.session_state["role"]="admin_general"
+render(st,object())
+''').run()
+    pk,ck="fiscal_progress_period","fiscal_progress_client"
+    assert not app.exception and app.selectbox(key=pk).value=="2026-12"
+    app.selectbox(key=ck).select("Prueba A").run()
+    assert not app.exception and app.selectbox(key=ck).value=="Prueba A"
+    assert app.dataframe[0].value["Cliente"].tolist()==["Prueba A"]
+    app.selectbox(key=pk).select("2026-11").run()
+    assert not app.exception and app.selectbox(key=pk).value=="2026-11"
+    assert set(app.dataframe[0].value["Período"])=={"2026-11"}
+    assert app.selectbox(key=ck).value in ("", "Prueba A")
+    app.selectbox(key=ck).select("Prueba B").run()
+    assert not app.exception and app.dataframe[0].value["Cliente"].tolist()==["Prueba B"]
+    # Simulate a changed snapshot: selected account and selected period
+    # disappear. The previous closed month default is always explicitly present.
+    snapshot["tasks"][:]=[r for r in snapshot["tasks"] if r["cliente"]=="Prueba A" and '2026-12' in r["id_externo"]]
+    app.run()
+    assert not app.exception and app.selectbox(key=pk).value=="2026-12"
+    assert app.selectbox(key=ck).value==""
+    assert app.dataframe[0].value["Cliente"].tolist()==["Prueba A"]
+    # Re-select client, then transient None from period selectbox.
+    app.selectbox(key=ck).select("Prueba A").run()
+    app.selectbox(key=pk).set_value(None).run()
+    assert not app.exception and app.dataframe[0].value["Período"].tolist()==["2026-12"]
+    app.selectbox(key=ck).set_value(None).run()
+    assert not app.exception and app.dataframe[0].value["Cliente"].tolist()==["Prueba A"]
