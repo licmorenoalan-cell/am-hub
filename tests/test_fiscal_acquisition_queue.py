@@ -1,0 +1,178 @@
+from copy import deepcopy
+from datetime import datetime
+import json
+import pytest
+
+from am_hub_fiscal_acquisition_queue import build_acquisition_plan, CAPABILITIES
+from am_hub_fiscal_stage_key import ART, stage_card_key
+from am_hub_tax_calendar import encode_metadata, resolve, metadata, load_calendar
+from am_hub_fiscal_card_schedule import ROUTE
+from am_hub_fiscal_progress import EVIDENCE
+
+NOW = datetime(2027,1,1,10,tzinfo=ART)
+
+
+def valid_cuit(prefix):
+    check=11-sum(int(n)*w for n,w in zip(prefix,(5,4,3,2,7,6,5,4,3,2)))%11
+    return prefix+str(0 if check==11 else 9 if check==10 else check)
+
+
+def item(tax, obligation, jurisdiction, period, who, prefix="3012345678", **profile_fields):
+    who_label="Cliente ficticio " + who
+    cuit=valid_cuit(prefix)
+    profile=dict(id="private-profile-"+who,cliente=who_label,cuit=cuit,**profile_fields)
+    raw=dict(impuesto=tax,obligacion=obligation,jurisdiccion=jurisdiction,periodo=period,terminacion=int(cuit[-1]))
+    result=resolve({"id_externo": encode_metadata(raw)})
+    task=dict(id="private-card-"+who,cliente=who_label,estado="Pendiente",tarea="texto privado 12345678901",categoria="Impuestos",
+              recurrente="Sí",serie_id="private-series-"+who,frecuencia="Mensual",intervalo=2 if obligation=="ANTICIPO_PH" else 1,
+              fecha_limite=result["fecha"],id_externo=encode_metadata(result["contexto"]))
+    return dict(cliente=who_label,estado="Activo"),profile,task
+
+
+def snapshot(*items):
+    return dict(zip(("clients","profiles","tasks"),map(list,zip(*items))))
+
+
+def run(s,now=NOW,**kw):
+    return build_acquisition_plan(s,role="admin_general",allowed={r["cliente"] for r in s["clients"]},now=now,**kw)
+
+
+def iva(who="A"):
+    return item("IVA","MENSUAL","NACIONAL","2026-12",who,condicion_iva="Responsable inscripto")
+
+
+def mono():
+    return item("MONOTRIBUTO","MENSUAL","NACIONAL","2027-01","B",prefix="2012345678",condicion_iva="Monotributo")
+
+
+def test_7_routes_and_plan_identity_is_deterministic_no_writer():
+    assert set(ROUTE)==set(CAPABILITIES)
+    s=snapshot(iva(),mono())
+    a,b=run(s),run(deepcopy(s))
+    assert a==b and a["mode"]=="preview_only"
+    p=[p for p in a["plans"] if p["display"]["Impuesto"]=="IVA"][0]
+    assert p["display"]["Estado plan"]=="Requiere adquisición supervisada"
+    assert p["display"]["Inicio sugerido de preparación"]=="2027-01-01"
+    assert all(p["display"][key]=="No verificado" for key in EVIDENCE)
+    assert all(x["display"]["Ejecución"]=="No programada" for x in a["plans"])
+    display=json.dumps([x["display"] for x in a["plans"]])
+    assert all(x not in display for x in ("private-card", "private-profile","private-series",s["profiles"][0]["cuit"],p["id"],p["revision"],"12345678901"))
+    s["tasks"][0]["estado"]="En curso"
+    newer=run(s)
+    np=[x for x in newer["plans"] if x["display"]["Impuesto"]=="IVA"][0]
+    assert p["id"]==np["id"] and p["revision"]!=np["revision"]
+
+
+def test_exact_date_mismatch_regime_unknown_preventive_and_duplicate_hold():
+    for mod in (lambda s: s["tasks"][0].update(fecha_limite="2027-01-31"),
+                lambda s: s["profiles"][0].update(condicion_iva="Monotributo"),
+                lambda s: s["tasks"][0].update(id_externo=encode_metadata(dict(metadata(s["tasks"][0]),modo_fecha="preventiva_sin_cuit"))),
+                lambda s: s["tasks"][0].update(id_externo=encode_metadata(dict(metadata(s["tasks"][0]),estado="pendiente"))),
+                lambda s: s["tasks"][0].update(id_externo=encode_metadata(dict(metadata(s["tasks"][0]),fuente="https://invalid.example/"))),
+                lambda s: s["tasks"][0].update(serie_id=""),
+                lambda s: s["tasks"][0].update(estado="Pausada")):
+        s=snapshot(iva());mod(s)
+        assert run(s)["plans"][0]["display"]["Estado plan"]=="HOLD"
+    s=snapshot(iva());s["tasks"].append(dict(s["tasks"][0],id="conflicting-duplicate"))
+    a=run(s)
+    assert not a["plans"] and a["identity_holds"][0]["Tarjetas"]==2
+    s=snapshot(iva());s["tasks"].append(dict(s["tasks"][0],id="unknown",id_externo="legacy"))
+    a=run(s);assert a["plans"][0]["display"]["Estado plan"]=="HOLD" and a["plans"][0]["id"] is None
+
+
+def test_windows_and_administrative_done_does_not_prove_filing():
+    s=snapshot(iva(),mono())
+    out=run(s,datetime(2026,12,31,12,tzinfo=ART))
+    assert [p for p in out["plans"] if p["display"]["Impuesto"]=="IVA"][0]["display"]["Estado plan"]=="HOLD"
+    mp=[p for p in run(s)["plans"] if p["display"]["Impuesto"]=="MONOTRIBUTO"][0]
+    assert mp["display"]["Estado plan"]=="Esperar ventana" and mp["display"]["Inicio sugerido de preparación"]=="2027-01-17"
+    s["tasks"][0]["estado"]="Finalizada"
+    row=[p for p in run(s)["plans"] if p["display"]["Impuesto"]=="IVA"][0]["display"]
+    assert row["Estado plan"]=="Histórico" and row["DDJJ/acuse"]=="No verificado"
+
+
+def test_scoped_operator_hold_only_and_positive_or_wrong_key_ignored():
+    from hashlib import sha256
+    from datetime import timezone
+    s=snapshot(iva())
+    key=stage_card_key(s["profiles"][0]["id"],s["tasks"][0]["id"],"IVA","MENSUAL","NACIONAL","2026-12")
+    row=dict(obligation=key,observed=datetime(2027,1,1,9,tzinfo=ART).astimezone(timezone.utc).isoformat(timespec="microseconds"),
+             operation="download",state="evidencia_descargada",evidence="a"*64,source="authorized_reader")
+    row["event_id"]=sha256(json.dumps(row,sort_keys=True).encode()).hexdigest()
+    # Positive events remain unverified in this one-card operator HOLD pilot.
+    p=run(s,event_reader=lambda keys:[row])["plans"][0]["display"]
+    assert p["Adquisición"]=="No verificado" and p["DDJJ/acuse"]=="No verificado"
+    row.update(source="authorized_operator",operation="read",state="revision_requerida",evidence="")
+    row.pop("event_id")
+    row["event_id"]=sha256(json.dumps(row,sort_keys=True).encode()).hexdigest()
+    p=run(s,event_reader=lambda keys:[row])["plans"][0]["display"]
+    assert p["Estado plan"]=="HOLD" and "declarada por operador" in p["Observación operadora"] and p["Adquisición"]=="No verificado"
+    bad=dict(row,event_id="0"*64)
+    assert "contradictorias" in run(s,event_reader=lambda keys:[bad])["plans"][0]["display"]["Próximo paso"]
+    mixed=dict(row,source="authorized_reader")
+    assert run(s,event_reader=lambda keys:[row,mixed])["plans"][0]["display"]["Observación operadora"]=="No registrada"
+
+
+def test_authorization_and_no_unsafe_user_visible_keys():
+    s=snapshot(iva())
+    with pytest.raises(PermissionError):build_acquisition_plan(s,role="equipo",allowed=[],now=NOW)
+    assert not build_acquisition_plan(s,role="admin_general",allowed=[],now=NOW)["plans"]
+    from am_hub_fiscal_acquisition_queue_ui import render
+    class Dummy: session_state={"role":"equipo"}
+    render(Dummy(),object())
+
+
+def test_actual_ui_readonly_plan_no_id_or_write(monkeypatch):
+    import am_hub_fiscal_acquisition_queue_ui as ui
+    s=snapshot(iva(),mono())
+    seen=[]
+    monkeypatch.setattr(ui,"snapshot_acquisition",lambda engine:(seen.append(engine) or s))
+    monkeypatch.delenv("AMHUB_FISCAL_STATUS_LEDGER",raising=False)
+    monkeypatch.setattr(ui,"live_enabled",lambda:False)
+    class Clock(datetime):
+        @classmethod
+        def now(cls,tz=None):return NOW.astimezone(tz)
+    monkeypatch.setattr(ui,"datetime",Clock)
+    class Stub:
+        session_state={"role":"admin_general"}
+        tables=[]
+        def subheader(self,*a):pass
+        def caption(self,*a):pass
+        def info(self,*a):pass
+        def warning(self,*a):pytest.fail("Unexpected read error")
+        def selectbox(self,label,opts,index=0,**kw): return opts[index]
+        def markdown(self,*a):pass
+        def dataframe(self,rows,**kw):self.tables.append(rows)
+    stub=Stub();engine=object();ui.render(stub,engine,ledger_engine_factory=lambda:pytest.fail("Disabled reader called"))
+    assert seen==[engine] and len(stub.tables)==1 and len(stub.tables[0])==2
+    assert all("id" not in row and "revision" not in row and row["Ejecución"]=="No programada" for row in stub.tables[0])
+
+
+def test_ui_passes_only_dedicated_factory_and_exact_card_keys(monkeypatch):
+    import am_hub_fiscal_acquisition_queue_ui as ui
+    s=snapshot(iva(),mono())
+    monkeypatch.setattr(ui,"snapshot_acquisition",lambda engine:s)
+    monkeypatch.setattr(ui,"live_enabled",lambda:True)
+    keys_expected={stage_card_key(p["id"],t["id"],*route,period) for p,t,route,period in (
+        (s["profiles"][0],s["tasks"][0],("IVA","MENSUAL","NACIONAL"),"2026-12"),
+        (s["profiles"][1],s["tasks"][1],("MONOTRIBUTO","MENSUAL","NACIONAL"),"2027-01"))}
+    seen=[]
+    generic=object()
+    def dedicated():pytest.fail("Reader must decide whether to connect")
+    def scoped(factory,keys,*,role):
+        seen.append((factory,set(keys),role));return None
+    monkeypatch.setattr(ui,"read_scoped_hold",scoped)
+    class Stub:
+        session_state={"role":"admin_general"}
+        def subheader(self,*a):pass
+        def caption(self,*a):pass
+        def info(self,*a):pass
+        def warning(self,*a):pytest.fail("Unexpected read error")
+        def selectbox(self,label,opts,index=0,**kw):return opts[index]
+        def markdown(self,*a):pass
+        def dataframe(self,rows,**kw):pass
+    ui.render(Stub(),generic,ledger_engine_factory=dedicated)
+    assert seen==[(dedicated,keys_expected,"admin_general")]
+    seen.clear()
+    ui.render(Stub(),generic)
+    assert seen==[(None,keys_expected,"admin_general")]

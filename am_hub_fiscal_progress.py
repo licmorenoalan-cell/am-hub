@@ -72,7 +72,7 @@ def _identity_reasons(name, client_names, profiles, cards):
     return reasons, cuit, own[0]["id"]
 
 
-def build_board(snapshot, *, role, allowed, event_reader=None, now=None):
+def _build_board(snapshot, *, role, allowed, event_reader=None, now=None):
     """Exact existing rows only; private server callback sees derived V1 keys.
 
     Full inventory validates aliases and duplicate IDs outside scope; no key,
@@ -104,6 +104,7 @@ def build_board(snapshot, *, role, allowed, event_reader=None, now=None):
         groups[(name, route, period)].append((row, m))
     rows = []
     bindings = {}
+    contexts = []
     for (name, route, period), items in sorted(groups.items()):
         base = {"Cliente": _client_label(name), "Período": period, "Impuesto": route[0],
                 "Obligación": route[1], "Jurisdicción": route[2]}
@@ -134,6 +135,7 @@ def build_board(snapshot, *, role, allowed, event_reader=None, now=None):
             blocker += " Hay otras tarjetas sin identidad fiscal verificable; revisar posible duplicidad."
         rows.append(dict(base, **{"Estado tarjeta": STATES[state], "Vencimiento registrado (no validado)": due, **EVIDENCE,
                                  "Última observación": "No verificado", "Observación operadora": "No registrada", "Bloqueo / próximo paso": blocker}))
+        contexts.append((name, route, period, row, meta, cuit, profile_id, name in unresolved, rows[-1]))
         # Unknown metadata on another card can conceal a duplicate. Do not
         # derive any evidence key for such an account, even for exact rows.
         if name not in unresolved:
@@ -162,7 +164,13 @@ def build_board(snapshot, *, role, allowed, event_reader=None, now=None):
                     row["Bloqueo / próximo paso"] = "Observación documental registrada; faltan conciliación y revisión completa."
 
     return rows, [{"Cliente": name, "Período": period, "Motivo": reason, "Tarjetas": count}
-                  for (name, period, reason), count in sorted(holds.items())]
+                  for (name, period, reason), count in sorted(holds.items())], contexts
+
+
+def build_board(snapshot, *, role, allowed, event_reader=None, now=None):
+    """Public display only: never return private identifiers or metadata."""
+    rows, holds, _ = _build_board(snapshot, role=role, allowed=allowed, event_reader=event_reader, now=now)
+    return rows, holds
 
 
 def select_period(rows, holds, period):
