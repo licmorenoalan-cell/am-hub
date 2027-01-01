@@ -183,3 +183,70 @@ def test_rls_filtered_scope_never_counts_as_complete(db):
             c.execute(text("ALTER TABLE fiscal_clientes DISABLE ROW LEVEL SECURITY"))
             c.execute(text("REVOKE SELECT ON clientes,fiscal_clientes FROM profile_fact_fixture_reader"))
             c.execute(text("DROP ROLE profile_fact_fixture_reader"))
+
+
+def _mock_ui(monkeypatch, *, fail=False):
+    from streamlit.testing.v1 import AppTest
+    import am_hub_fiscal_profile_fact_ui as ui
+    from am_hub_fiscal_profile_fact import Preview, _evidence
+    class Clock:
+        @staticmethod
+        def now(_):return NOW
+    monkeypatch.setattr(ui,"datetime",Clock)
+    def reviewed(engine,**kw):
+        return Preview("fixture-fingerprint",kw["state"]["username"],kw["client"],_evidence(kw["evidence"],kw["now"])[1])
+    def applied(engine,**kw):
+        if fail:raise FactHold("fixture stale")
+        return True
+    monkeypatch.setattr(ui,"preview",reviewed);monkeypatch.setattr(ui,"apply",applied)
+    return AppTest.from_string("""import streamlit as st
+from am_hub_fiscal_profile_fact_ui import render
+st.session_state.setdefault('role','admin_general')
+st.session_state.setdefault('auth',True)
+st.session_state.setdefault('logged_in',True)
+st.session_state.setdefault('username','fixture-operator')
+st.session_state.setdefault('selected','One')
+render(st,object(),client=st.session_state['selected'],allowed={'One','Two'},active_admin=lambda _:True)
+""").run()
+
+
+def _fill_review(at):
+    at.text_input[0].set_value(OWNER);at.text_input[1].set_value("Consulta oficial de prueba")
+    at.checkbox[0].set_value(True);at.button[0].click().run()
+    assert not at.exception and len(at.button)==2
+    at.checkbox[1].set_value(True).run()
+    assert not at.button[1].disabled
+
+
+@pytest.mark.parametrize("key,value",[("selected","Two"),("username","another-fixture"),("role","equipo")])
+def test_switch_context_clears_previous_attestation(monkeypatch,key,value):
+    at=_mock_ui(monkeypatch);_fill_review(at)
+    at.session_state[key]=value;at.run()
+    assert not at.exception
+    if key=="role":
+        assert not at.button and not at.text_input
+    else:
+        assert [v.value for v in at.text_input]==["",""]
+        assert [v.value for v in at.checkbox]==[False]
+        assert len(at.button)==1
+    assert "_fiscal_profile_fact_review" not in at.session_state
+
+
+@pytest.mark.parametrize("fail",[False,True])
+def test_apply_clears_sensitive_inputs_and_confirmation(monkeypatch,fail):
+    at=_mock_ui(monkeypatch,fail=fail);_fill_review(at)
+    at.button[1].click().run()
+    assert not at.exception
+    assert [v.value for v in at.text_input]==["",""]
+    assert [v.value for v in at.checkbox]==[False]
+    assert len(at.button)==1 and "_fiscal_profile_fact_review" not in at.session_state
+    assert bool(at.warning) if fail else bool(at.success)
+
+
+def test_new_preview_resets_confirmation_and_edited_evidence_invalidates(monkeypatch):
+    at=_mock_ui(monkeypatch);_fill_review(at)
+    at.button[0].click().run()
+    assert not at.exception and at.button[1].disabled and not at.checkbox[1].value
+    at.checkbox[1].set_value(True).run()
+    at.text_input[1].set_value("Consulta modificada después de revisar").run()
+    assert not at.exception and len(at.button)==1 and "_fiscal_profile_fact_review" not in at.session_state
