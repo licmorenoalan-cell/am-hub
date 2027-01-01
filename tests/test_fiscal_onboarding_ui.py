@@ -64,3 +64,29 @@ class OnboardingUITests(unittest.TestCase):
    st.button.side_effect=lambda label,**kw:label=='Guardar ficha y tarjetas propuestas'
    render_fiscal_onboarding(st,object())
   apply.assert_not_called()
+
+ def test_general_admin_new_access_collision_stops_preview_and_apply(self):
+  st=self.setup_ui();st.session_state={'role':'admin_general'}
+  st.radio.return_value='Crear cliente contable';st.selectbox.return_value='Ingresar un nombre nuevo'
+  old=st.text_input.side_effect
+  st.text_input.side_effect=lambda label,value='',**kw:'FICTICIO' if label=='Nombre del nuevo cliente / razón social' else old(label,value,**kw)
+  snap=dict(clients=[],profiles=[],tasks=[],fingerprint='fp')
+  plan=dict(profile={'cliente':'FICTICIO'},tasks=[],existing=[],conflicts=[],warnings=[])
+  counts=dict(usuarios_vinculados=1,asignaciones=0,coincidencias_nombre=0)
+  with patch('am_hub_onboarding_store.snapshot_onboarding',return_value=snap),patch('am_hub_fiscal_onboarding.plan_onboarding',return_value=plan),patch('am_hub_onboarding_access.diagnose_new_client_access',return_value=counts) as diagnostic,patch('am_hub_onboarding_store.apply_plan') as apply:
+   render_fiscal_onboarding(st,object())
+   diagnostic.assert_called_once();self.assertTrue(plan['conflicts'])
+   st.button.side_effect=lambda label,**kw:label=='Guardar ficha y tarjetas propuestas'
+   render_fiscal_onboarding(st,object())
+  apply.assert_not_called()
+
+ def test_admin_not_general_never_runs_access_diagnostic(self):
+  st=self.setup_ui();st.session_state={'role':'admin'}
+  st.radio.return_value='Crear cliente contable';st.selectbox.return_value='Ingresar un nombre nuevo'
+  old=st.text_input.side_effect
+  st.text_input.side_effect=lambda label,value='',**kw:'FICTICIO' if label=='Nombre del nuevo cliente / razón social' else old(label,value,**kw)
+  snap=dict(clients=[],profiles=[],tasks=[],fingerprint='fp')
+  plan=dict(profile={'cliente':'FICTICIO'},tasks=[],existing=[],conflicts=[],warnings=[])
+  with patch('am_hub_onboarding_store.snapshot_onboarding',return_value=snap),patch('am_hub_fiscal_onboarding.plan_onboarding',return_value=plan),patch('am_hub_onboarding_access.diagnose_new_client_access') as diagnostic:
+   render_fiscal_onboarding(st,object())
+  diagnostic.assert_not_called()
