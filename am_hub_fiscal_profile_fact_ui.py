@@ -18,7 +18,7 @@ def _clear(state, *, context=False):
         state.pop(_CONTEXT, None)
 
 
-def render(st, engine, *, client, allowed, active_admin):
+def render(st, engine, *, client, allowed, active_admin, on_saved=None):
     state = st.session_state
     actor = state.get("username")
     try:
@@ -81,6 +81,13 @@ def render(st, engine, *, client, allowed, active_admin):
                     state[_OUTCOME] = "saved"
                 except FactHold:
                     state[_OUTCOME] = "held"
+                if state[_OUTCOME] == "saved" and on_saved is not None:
+                    try:
+                        on_saved()
+                    except Exception:
+                        # The committed fact remains saved; the master view
+                        # reads its selected row directly on the rerun.
+                        pass
                 # Clearing instantiated widget keys is forbidden by Streamlit;
                 # discard them before widgets are rebuilt in the next rerun.
                 state[_RESET] = True

@@ -613,6 +613,10 @@ def leer_postgres(tabla: str, columns: list[str]) -> pd.DataFrame:
 
 @st.cache_data(ttl=600, show_spinner=False)
 def leer_postgres_cliente_cacheada(tabla: str, columns_tuple: tuple, cliente: str) -> pd.DataFrame:
+    return leer_postgres_cliente_actual(tabla, columns_tuple, cliente)
+
+
+def leer_postgres_cliente_actual(tabla: str, columns_tuple: tuple, cliente: str) -> pd.DataFrame:
     columns = list(columns_tuple) if columns_tuple else []
 
     engine = get_postgres_engine()
@@ -16636,8 +16640,14 @@ def _actualizar_resumen_archivo_fiscal(archivo_id, resumen):
         save_csv(archivos, FISCAL_ARCHIVOS_PATH)
 
 
-def cargar_perfil_fiscal(cliente):
-    df = _cargar_tabla_fiscal(FISCAL_CLIENTES_PATH, FISCAL_CLIENTE_COLUMNAS, cliente)
+def cargar_perfil_fiscal(cliente, *, fresh=False):
+    if fresh and usar_postgres():
+        # Master editor must not show a process-wide cached row after a
+        # committed change. Same exact already-authorized selected account.
+        asegurar_tablas_fiscales()
+        df = leer_postgres_cliente_actual("fiscal_clientes", tuple(FISCAL_CLIENTE_COLUMNAS), str(cliente))
+    else:
+        df = _cargar_tabla_fiscal(FISCAL_CLIENTES_PATH, FISCAL_CLIENTE_COLUMNAS, cliente)
     if df.empty:
         return {col: "" for col in FISCAL_CLIENTE_COLUMNAS}
     return df.iloc[-1].to_dict()
@@ -17677,7 +17687,11 @@ def render_ficha_maestra_cliente(cliente_fijo="", modo="admin"):
     )
     with st.expander("Avisos de revisión"):
         render_review_contact_settings(cliente)
-    perfil = cargar_perfil_fiscal(cliente)
+    try:
+        perfil = cargar_perfil_fiscal(cliente, fresh=True)
+    except Exception:
+        st.warning("No se pudo leer la ficha actual. No se habilitó la edición.")
+        return
     tabs = st.tabs(["Datos fiscales", "Documentación permanente", "Plan de cuentas"])
 
     with tabs[0]:
@@ -17685,15 +17699,16 @@ def render_ficha_maestra_cliente(cliente_fijo="", modo="admin"):
         if st.session_state.get("role") == "admin_general" and usar_postgres():
             from am_hub_fiscal_profile_fact_ui import render as render_profile_fact
             render_profile_fact(st, get_postgres_engine(), client=cliente,
-                                allowed=set(clientes), active_admin=_fiscal_operator_active_admin)
+                                allowed=set(clientes), active_admin=_fiscal_operator_active_admin,
+                                on_saved=_limpiar_cache_postgres)
         with st.form(f"ficha_maestra_{cliente}"):
             c1, c2 = st.columns(2)
             cuit = c1.text_input("CUIT", value=str(perfil.get("cuit", "")))
             razon = c2.text_input("Razón social", value=str(perfil.get("razon_social", "")))
             c3, c4 = st.columns(2)
-            condiciones = ["", "Responsable inscripto", "Monotributo", "Exento", "No responsable"]
-            condicion_actual = perfil.get("condicion_iva", "")
-            condicion = c3.selectbox("Condición IVA", condiciones, index=condiciones.index(condicion_actual) if condicion_actual in condiciones else 0)
+            from am_hub_fiscal_profile_display import iva_options, iva_label
+            condiciones, indice_condicion = iva_options(perfil.get("condicion_iva", ""))
+            condicion = c3.selectbox("Condición IVA", condiciones, index=indice_condicion, format_func=iva_label)
             regimenes = ["", "Local", "Convenio Multilateral", "Exento"]
             regimen_actual = perfil.get("iibb_regimen", "")
             regimen = c4.selectbox("Régimen IIBB", regimenes, index=regimenes.index(regimen_actual) if regimen_actual in regimenes else 0)

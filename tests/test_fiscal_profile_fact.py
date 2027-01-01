@@ -206,7 +206,9 @@ st.session_state.setdefault('auth',True)
 st.session_state.setdefault('logged_in',True)
 st.session_state.setdefault('username','fixture-operator')
 st.session_state.setdefault('selected','One')
-render(st,object(),client=st.session_state['selected'],allowed={'One','Two'},active_admin=lambda _:True)
+def invalidation():
+    st.session_state['cache_refreshes']=st.session_state.get('cache_refreshes',0)+1
+render(st,object(),client=st.session_state['selected'],allowed={'One','Two'},active_admin=lambda _:True,on_saved=invalidation)
 """).run()
 
 
@@ -241,6 +243,7 @@ def test_apply_clears_sensitive_inputs_and_confirmation(monkeypatch,fail):
     assert [v.value for v in at.checkbox]==[False]
     assert len(at.button)==1 and "_fiscal_profile_fact_review" not in at.session_state
     assert bool(at.warning) if fail else bool(at.success)
+    assert (at.session_state["cache_refreshes"] if "cache_refreshes" in at.session_state else 0)==(0 if fail else 1)
 
 
 def test_new_preview_resets_confirmation_and_edited_evidence_invalidates(monkeypatch):
@@ -250,3 +253,25 @@ def test_new_preview_resets_confirmation_and_edited_evidence_invalidates(monkeyp
     at.checkbox[1].set_value(True).run()
     at.text_input[1].set_value("Consulta modificada después de revisar").run()
     assert not at.exception and len(at.button)==1 and "_fiscal_profile_fact_review" not in at.session_state
+
+
+def test_process_cache_reproduces_stale_profile_and_direct_read_is_current(db):
+    import streamlit as st
+    from test_fiscal_profile_display import _fn
+    import pandas as pd
+    cols=("cliente","condicion_iva","iibb_regimen","observaciones")
+    ns=dict(pd=pd,get_postgres_engine=lambda:db,sql_text=text,
+            normalizar_df_para_columnas=lambda frame,columns:frame[list(columns)].fillna(""))
+    actual=_fn("leer_postgres_cliente_actual",ns)
+    # Real Streamlit process-level cache, same exact scoped SQL reader.
+    cached=st.cache_data(ttl=600,show_spinner=False)(actual)
+    try:
+        assert cached("fiscal_clientes",cols,C).iloc[0]["condicion_iva"]==""
+        reviewed=preview(db,**args())
+        assert apply(db,**args(),reviewed=reviewed,confirmed=True)
+        assert cached("fiscal_clientes",cols,C).iloc[0]["condicion_iva"]==""
+        assert actual("fiscal_clientes",cols,C).iloc[0]["condicion_iva"]==VALUE
+        cached.clear()
+        assert cached("fiscal_clientes",cols,C).iloc[0]["condicion_iva"]==VALUE
+    finally:
+        cached.clear()
