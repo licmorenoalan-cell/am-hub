@@ -6,6 +6,9 @@ from am_hub_fiscal_status_reader import (PREFLIGHT, ROLE, SELECT_HOLD, TLS, safe
 
 KEY='a'*64
 OTHER='b'*64
+# Only the ephemeral test database's synthetic reader login. Hosted PG
+# enforces password auth; this never configures or changes production credentials.
+READER_FIXTURE_PASSWORD='fiscal_reader_fixture'
 
 
 def test_gates_without_connection(monkeypatch):
@@ -27,7 +30,7 @@ def test_postgres_exact_scope_readonly_acl_and_policy(monkeypatch):
     engine=create_engine(f'postgresql+psycopg://fiscal_fixture:fiscal_fixture@127.0.0.1:{port}/fiscal_fixture')
     with engine.begin() as db:
         assert db.execute(text('SELECT NOT EXISTS (SELECT FROM pg_roles WHERE rolname=:r)'),{'r':ROLE}).scalar_one()
-        db.exec_driver_sql('CREATE ROLE '+ROLE+' LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS')
+        db.exec_driver_sql('CREATE ROLE '+ROLE+" LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '"+READER_FIXTURE_PASSWORD+"'")
         db.exec_driver_sql('CREATE TABLE IF NOT EXISTS public.fiscal_worker_events (event_id varchar(64) PRIMARY KEY, obligation varchar(64) NOT NULL, observed varchar(32) NOT NULL, operation varchar(16) NOT NULL, state varchar(32) NOT NULL, evidence varchar(64) NOT NULL, source varchar(24) NOT NULL)')
         db.exec_driver_sql('ALTER TABLE public.fiscal_worker_events ENABLE ROW LEVEL SECURITY')
         db.exec_driver_sql('GRANT USAGE ON SCHEMA public TO '+ROLE)
@@ -48,14 +51,14 @@ def test_postgres_exact_scope_readonly_acl_and_policy(monkeypatch):
             db.exec_driver_sql('SET LOCAL SESSION AUTHORIZATION '+ROLE)
             db.exec_driver_sql('DELETE FROM public.fiscal_worker_events')
         monkeypatch.setenv('AMHUB_FISCAL_STATUS_LEDGER','1');monkeypatch.setenv('AMHUB_FISCAL_STAGE_INGEST_KEY',KEY)
-        no_tls=create_engine(f'postgresql+psycopg://{ROLE}@127.0.0.1:{port}/fiscal_fixture',connect_args={'sslmode':'disable'})
+        no_tls=create_engine(f'postgresql+psycopg://{ROLE}:{READER_FIXTURE_PASSWORD}@127.0.0.1:{port}/fiscal_fixture',connect_args={'sslmode':'disable'})
         try:
             with no_tls.connect() as db: assert not db.execute(TLS).scalar_one()
             assert read_scoped_hold(lambda:no_tls,[KEY],role='admin_general') is None
         finally: no_tls.dispose()
         root=os.getenv('AMHUB_TEST_FISCAL_PG_SSL_ROOT','')
         if root:
-            reader=create_engine(f'postgresql+psycopg://{ROLE}@127.0.0.1:{port}/fiscal_fixture',
+            reader=create_engine(f'postgresql+psycopg://{ROLE}:{READER_FIXTURE_PASSWORD}@127.0.0.1:{port}/fiscal_fixture',
                                  connect_args={'sslmode':'verify-full','sslrootcert':root},hide_parameters=True)
             try:
                 with reader.connect() as db: assert db.execute(TLS).scalar_one()
