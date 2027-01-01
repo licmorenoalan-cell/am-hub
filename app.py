@@ -19418,11 +19418,13 @@ def render_liquidaciones_fiscales(cliente_fijo="", modo="admin"):
     status_label = "Estado de automatización fiscal"
     from am_hub_fiscal_progress_ui import LABEL as progress_label
     from am_hub_fiscal_rollover import LABEL as rollover_label
+    from am_hub_fiscal_acquisition_queue import LABEL as acquisition_label
     if st.session_state.get("role") == "admin_general":
         flows.append(pilot_label)
         if modo == "admin" and not cliente_fijo:
             flows.append(progress_label)
             flows.append(rollover_label)
+            flows.append(acquisition_label)
         from am_hub_fiscal_status import live_enabled
         if live_enabled():
             flows.append(status_label)
@@ -19441,6 +19443,14 @@ def render_liquidaciones_fiscales(cliente_fijo="", modo="admin"):
                 st.warning("El seguimiento fiscal requiere la base compartida PostgreSQL.")
                 return
             render_progress(st, get_postgres_engine(), active_admin=_fiscal_operator_active_admin, stage_append=_append_fiscal_stage_hold)
+        return
+    if flujo == acquisition_label:
+        if st.session_state.get("role") == "admin_general" and modo == "admin" and not cliente_fijo:
+            from am_hub_fiscal_acquisition_queue_ui import render as render_acquisition
+            if usar_postgres():
+                render_acquisition(st, get_postgres_engine())
+            else:
+                st.warning("La agenda fiscal requiere la base compartida PostgreSQL.")
         return
     if flujo == rollover_label:
         if st.session_state.get("role") == "admin_general" and modo == "admin" and not cliente_fijo:
