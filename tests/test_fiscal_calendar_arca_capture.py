@@ -23,7 +23,9 @@ def test_actual_public_layout_month_and_regime_differences():
     assert jan["agenda_updated_at_art"]=="2026-12-27T06:23:03"
     assert feb["agenda_updated_at_art"]=="2026-12-27T06:23:09"
     assert compare_arca_capture(load_calendar(),jan)["counts"]==dict(matched=30,new=0,conflict=0)
-    assert compare_arca_capture(load_calendar(),feb)["counts"]==dict(matched=0,new=30,conflict=0)
+    from fiscal_calendar_legacy_fixture import legacy_calendar
+    assert compare_arca_capture(legacy_calendar(),feb)["counts"]==dict(matched=0,new=30,conflict=0)
+    assert compare_arca_capture(load_calendar(),feb)["counts"]==dict(matched=30,new=0,conflict=0)
     for row in feb["rows"]:
         assert row["periodo"]==("2027-02" if row["impuesto"]=="MONOTRIBUTO" else "2027-01")
         assert row["obligacion"]=="MENSUAL"

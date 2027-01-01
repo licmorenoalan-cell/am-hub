@@ -3,6 +3,7 @@ import os
 from sqlalchemy import text
 from am_hub_fiscal_stage_key import HEX
 from am_hub_fiscal_status import live_enabled
+from am_hub_fiscal_managed_acl import MANAGED_BOOTSTRAP_EDGE_REJECT, MANAGED_INACCESSIBLE_EXTENSION_SELECT
 
 ROLE = 'amhub_fiscal_status_reader'
 FIELDS = ('event_id','obligation','observed','operation','state','evidence','source')
@@ -13,14 +14,19 @@ def configured_key():
     return key if live_enabled() and HEX.fullmatch(key) else None
 
 
-# Catalog-only effective privilege checks. Roles must have no memberships, no
-# table/column rights apart from SELECT on the ledger, no sequence privileges,
-# no creation rights, no executable user security definers, no ownership.
-PREFLIGHT = text("""
+# Catalog-only effective privilege checks. The ordinary clean isolated role
+# has no memberships or table/column rights apart from SELECT on the ledger.
+# The exact managed PG17 bootstrap edge is inbound ADMIN-only; it does not
+# grant membership in postgres, SET or inherited privileges to this reader.
+# The two exact pg_stat_statements 1.11 extension views are the only relation
+# exception, and only when their proven ACL still has no reader/schema access.
+# All other relation, column, sequence, creation, security-definer, ownership,
+# TLS and scoped policy checks remain unchanged. Unknown shapes fail closed.
+PREFLIGHT = text(f"""
 SELECT current_user = :role AND session_user = :role
  AND EXISTS (SELECT FROM pg_roles r WHERE r.rolname=current_user AND r.rolcanlogin
    AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
-   AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid))
+   AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE {MANAGED_BOOTSTRAP_EDGE_REJECT})
  AND NOT has_database_privilege(current_database(),'CREATE')
  AND EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
    WHERE n.nspname='public' AND c.relname='fiscal_worker_events' AND c.relrowsecurity
@@ -32,7 +38,7 @@ SELECT current_user = :role AND session_user = :role
    WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_temp_%'
    AND n.nspname NOT LIKE 'pg_toast%'
    AND CASE WHEN c.relkind IN ('r','p','v','m','f') THEN ((NOT(n.nspname='public' AND c.relname='fiscal_worker_events') AND
-        (has_table_privilege(c.oid,'SELECT') OR has_any_column_privilege(c.oid,'SELECT')))
+        (has_table_privilege(c.oid,'SELECT') OR has_any_column_privilege(c.oid,'SELECT')) AND {MANAGED_INACCESSIBLE_EXTENSION_SELECT} IS NOT TRUE)
         OR has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
         OR has_any_column_privilege(c.oid,'INSERT,UPDATE,REFERENCES')) ELSE false END)
  AND NOT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace

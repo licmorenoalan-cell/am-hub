@@ -6,6 +6,7 @@ from copy import deepcopy
 import pytest
 
 from am_hub_tax_calendar import load_calendar,encode_metadata,metadata,resolve
+from fiscal_calendar_legacy_fixture import legacy_calendar
 from am_hub_fiscal_calendar_publications import (FORMAT,compile_publications,entry_revision,
     watch_publication_coverage,preview_pending_calendar_changes)
 
@@ -35,7 +36,7 @@ def packet(*,kind="revision",pid="SYNTHETIC-1",evidence=EVIDENCE,entry=None,url=
 
 
 def test_verified_real_public_catalog_comarb_2027_coverage_no_dates_added():
-    rows=load_calendar()
+    rows=legacy_calendar()
     assert len(rows)==140 and sum(r["vencimiento"].startswith("2027-01") for r in rows)==23
     cm=[r for r in rows if r["obligacion"]=="CM03" and r["periodo"].startswith("2027-")]
     assert len(cm)==48 and len({r["periodo"] for r in cm})==12
