@@ -13,14 +13,27 @@ def configured_key():
     return key if live_enabled() and HEX.fullmatch(key) else None
 
 
-# Catalog-only effective privilege checks. Roles must have no memberships, no
-# table/column rights apart from SELECT on the ledger, no sequence privileges,
-# no creation rights, no executable user security definers, no ownership.
+# Catalog-only effective privilege checks. The ordinary clean isolated role
+# has no memberships or table/column rights apart from SELECT on the ledger.
+# The exact managed PG17 bootstrap edge is inbound ADMIN-only; it does not
+# grant membership in postgres, SET or inherited privileges to this reader.
+# The two exact pg_stat_statements 1.11 extension views are the only relation
+# exception, and only when their proven ACL still has no reader/schema access.
+# All other relation, column, sequence, creation, security-definer, ownership,
+# TLS and scoped policy checks remain unchanged. Unknown shapes fail closed.
 PREFLIGHT = text("""
 SELECT current_user = :role AND session_user = :role
  AND EXISTS (SELECT FROM pg_roles r WHERE r.rolname=current_user AND r.rolcanlogin
    AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
-   AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid))
+   AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE (m.member=r.oid OR m.roleid=r.oid)
+      AND (m.roleid=r.oid AND m.member<>r.oid AND m.grantor=10
+        AND m.admin_option AND NOT m.inherit_option AND NOT m.set_option
+        AND EXISTS(SELECT FROM pg_roles g JOIN pg_roles a ON a.oid=m.member
+          WHERE g.oid=m.grantor AND g.rolname='supabase_admin' AND g.rolsuper
+          AND a.rolname='postgres' AND a.rolcanlogin AND a.rolcreaterole
+          AND a.rolbypassrls AND NOT a.rolsuper AND NOT pg_has_role(a.oid,g.oid,'MEMBER')
+          AND NOT pg_has_role(r.oid,a.oid,'SET') AND NOT pg_has_role(r.oid,a.oid,'USAGE')
+          AND NOT pg_has_role(a.oid,r.oid,'SET') AND NOT pg_has_role(a.oid,r.oid,'USAGE'))) IS NOT TRUE))
  AND NOT has_database_privilege(current_database(),'CREATE')
  AND EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
    WHERE n.nspname='public' AND c.relname='fiscal_worker_events' AND c.relrowsecurity
@@ -32,7 +45,29 @@ SELECT current_user = :role AND session_user = :role
    WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_temp_%'
    AND n.nspname NOT LIKE 'pg_toast%'
    AND CASE WHEN c.relkind IN ('r','p','v','m','f') THEN ((NOT(n.nspname='public' AND c.relname='fiscal_worker_events') AND
-        (has_table_privilege(c.oid,'SELECT') OR has_any_column_privilege(c.oid,'SELECT')))
+        (has_table_privilege(c.oid,'SELECT') OR has_any_column_privilege(c.oid,'SELECT')) AND (n.nspname='extensions' AND c.relname IN ('pg_stat_statements','pg_stat_statements_info') AND c.relkind='v'
+       AND NOT has_schema_privilege(n.oid,'USAGE') AND n.nspowner=c.relowner
+       AND EXISTS(SELECT FROM pg_roles a JOIN pg_roles g ON g.oid=10
+         WHERE a.oid=c.relowner AND a.rolname='postgres' AND a.rolcanlogin AND a.rolcreaterole
+         AND a.rolbypassrls AND NOT a.rolsuper AND g.rolname='supabase_admin' AND g.rolsuper
+         AND NOT pg_has_role(a.oid,g.oid,'MEMBER'))
+       AND EXISTS (SELECT FROM pg_depend d JOIN pg_extension e ON d.refclassid='pg_extension'::regclass AND e.oid=d.refobjid
+         WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.objsubid=0 AND d.refobjsubid=0 AND d.deptype='e'
+         AND e.extname='pg_stat_statements' AND e.extnamespace=n.oid AND e.extowner=c.relowner AND e.extversion='1.11' AND e.extrelocatable)
+       AND NOT EXISTS(SELECT FROM aclexplode(n.nspacl) a WHERE a.grantee=0)
+       AND EXISTS(SELECT FROM pg_roles d WHERE d.rolname='dashboard_user')
+       AND cardinality(c.relacl)=3
+       AND NOT EXISTS((SELECT grantor,grantee,privilege_type,is_grantable FROM aclexplode(c.relacl)) EXCEPT ALL (SELECT c.relowner,c.relowner,d.privilege_type,true FROM aclexplode(acldefault('r',c.relowner)) d
+        UNION ALL SELECT c.relowner,0::oid,'SELECT'::text,false
+        UNION ALL SELECT c.relowner,dash.oid,d.privilege_type,false
+          FROM pg_roles dash CROSS JOIN LATERAL aclexplode(acldefault('r',c.relowner)) d
+          WHERE dash.rolname='dashboard_user'))
+       AND NOT EXISTS((SELECT c.relowner,c.relowner,d.privilege_type,true FROM aclexplode(acldefault('r',c.relowner)) d
+        UNION ALL SELECT c.relowner,0::oid,'SELECT'::text,false
+        UNION ALL SELECT c.relowner,dash.oid,d.privilege_type,false
+          FROM pg_roles dash CROSS JOIN LATERAL aclexplode(acldefault('r',c.relowner)) d
+          WHERE dash.rolname='dashboard_user') EXCEPT ALL (SELECT grantor,grantee,privilege_type,is_grantable FROM aclexplode(c.relacl)))
+       AND NOT EXISTS(SELECT FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attacl IS NOT NULL)) IS NOT TRUE)
         OR has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
         OR has_any_column_privilege(c.oid,'INSERT,UPDATE,REFERENCES')) ELSE false END)
  AND NOT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
