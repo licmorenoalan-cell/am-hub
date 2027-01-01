@@ -169,6 +169,25 @@ def test_postgres_atomic_consume_and_append(monkeypatch):
             db.connection.driver_connection.execute(body,prepare=False)
         db.exec_driver_sql("CREATE ROLE stage_ingest_registry_fixture NOLOGIN")
         db.exec_driver_sql("CREATE ROLE stage_ingest_append_fixture NOLOGIN")
+        db.exec_driver_sql("CREATE ROLE stage_ingest_definer_fixture NOLOGIN NOBYPASSRLS")
+        db.exec_driver_sql("CREATE ROLE stage_ingest_untrusted_fixture NOLOGIN")
+        previous_rls = db.exec_driver_sql("SELECT relrowsecurity FROM pg_class WHERE oid='public.fiscal_worker_events'::regclass").scalar_one()
+        # The real proposed owner must not rely on the test migration owner's
+        # superuser bypass. Rehearse exact underlying privileges and RLS.
+        db.exec_driver_sql("ALTER FUNCTION fiscal_stage_private.append_hold(text,text,text,text,text,text,text,text,text,text) OWNER TO stage_ingest_definer_fixture")
+        db.exec_driver_sql("GRANT USAGE ON SCHEMA fiscal_stage_private, fiscal_operator_private TO stage_ingest_definer_fixture")
+        db.exec_driver_sql("GRANT EXECUTE ON FUNCTION fiscal_operator_private.transition(text,text,text,text,text) TO stage_ingest_definer_fixture")
+        db.exec_driver_sql("GRANT INSERT ON public.fiscal_worker_events TO stage_ingest_definer_fixture")
+        db.exec_driver_sql("GRANT SELECT (event_id) ON public.fiscal_worker_events TO stage_ingest_definer_fixture")
+        db.exec_driver_sql("ALTER TABLE public.fiscal_worker_events ENABLE ROW LEVEL SECURITY")
+        db.exec_driver_sql("""CREATE POLICY stage_ingest_fixture_insert ON public.fiscal_worker_events
+            FOR INSERT TO stage_ingest_definer_fixture WITH CHECK (source='authorized_operator'
+            AND operation='read' AND state IN ('revision_requerida','sesion_pausada') AND evidence='')""")
+        db.exec_driver_sql("""CREATE POLICY stage_ingest_fixture_select ON public.fiscal_worker_events
+            FOR SELECT TO stage_ingest_definer_fixture USING (source='authorized_operator')""")
+        assert db.exec_driver_sql("""SELECT NOT has_schema_privilege('stage_ingest_untrusted_fixture','fiscal_stage_private','USAGE'),
+            NOT has_function_privilege('stage_ingest_untrusted_fixture','fiscal_stage_private.append_hold(text,text,text,text,text,text,text,text,text,text)','EXECUTE')
+        """).one()==(True,True)
         db.exec_driver_sql("GRANT USAGE ON SCHEMA fiscal_operator_private TO stage_ingest_registry_fixture")
         db.exec_driver_sql("GRANT EXECUTE ON FUNCTION fiscal_operator_private.transition(text,text,text,text,text) TO stage_ingest_registry_fixture")
         db.exec_driver_sql("GRANT USAGE ON SCHEMA fiscal_stage_private TO stage_ingest_append_fixture")
@@ -207,9 +226,24 @@ def test_postgres_atomic_consume_and_append(monkeypatch):
         with pytest.raises(DBAPIError),writer.begin() as db:
             db.exec_driver_sql("DELETE FROM fiscal_worker_events")
         with pytest.raises(DBAPIError),writer.begin() as db:
+            db.exec_driver_sql("SELECT * FROM fiscal_worker_events")
+        with pytest.raises(DBAPIError),registry_engine.begin() as db:
+            db.exec_driver_sql("SELECT fiscal_stage_private.append_hold(NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL)")
+        definer=role("stage_ingest_definer_fixture")
+        with pytest.raises(DBAPIError),definer.begin() as db:
+            db.exec_driver_sql("UPDATE fiscal_worker_events SET state='pago_verificado'")
+        with pytest.raises(DBAPIError),writer.begin() as db:
             db.exec_driver_sql("SELECT * FROM fiscal_operator_private.lease")
     finally:
         with owner.begin() as db:
             db.exec_driver_sql("DELETE FROM fiscal_worker_events WHERE source='authorized_operator'")
             db.exec_driver_sql("DROP SCHEMA fiscal_stage_private CASCADE")
             db.exec_driver_sql("DROP SCHEMA fiscal_operator_private CASCADE")
+            db.exec_driver_sql("DROP POLICY stage_ingest_fixture_insert ON public.fiscal_worker_events")
+            db.exec_driver_sql("DROP POLICY stage_ingest_fixture_select ON public.fiscal_worker_events")
+            if not previous_rls:
+                db.exec_driver_sql("ALTER TABLE public.fiscal_worker_events DISABLE ROW LEVEL SECURITY")
+            db.exec_driver_sql("REVOKE INSERT ON public.fiscal_worker_events FROM stage_ingest_definer_fixture")
+            db.exec_driver_sql("REVOKE SELECT (event_id) ON public.fiscal_worker_events FROM stage_ingest_definer_fixture")
+            for name in ("stage_ingest_registry_fixture","stage_ingest_append_fixture","stage_ingest_definer_fixture","stage_ingest_untrusted_fixture"):
+                db.exec_driver_sql("DROP ROLE "+name)
