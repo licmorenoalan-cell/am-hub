@@ -34,8 +34,11 @@ class Grant:
 
 
 def end_login(state, reason="revoked"):
-    state.pop("_fiscal_stage_ingest_intent", None)
-    state.pop("_fiscal_stage_ingest_completed", None)
+    # Streamlit's raw SessionState callback guard exposes membership/deletion,
+    # not the .pop method available on its public proxy.
+    for key in ("_fiscal_stage_ingest_intent", "_fiscal_stage_ingest_completed"):
+        if key in state:
+            del state[key]
     if GRANT in state:
         del state[GRANT]
     login = state[SESSION] if SESSION in state else None
