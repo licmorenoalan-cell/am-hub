@@ -61,6 +61,17 @@ def render_fiscal_onboarding(st, engine, actor='', on_saved=None):
                 if mode == 'Crear cliente contable':
                     client_record = {'cliente':cliente,'rubro':'','estado':'Activo','plan':'','responsable_am':responsable,'fecha_inicio':'','servicio_digital':'No','servicio_consultoria':'No','servicio_contabilidad':'Sí','notas':'Alta contable desde onboarding fiscal; evidencia: '+evidence.strip()}
                 plan = plan_onboarding(**request, clients=clients, profiles=profiles, tasks=tasks, actor=actor, client_record=client_record)
+                if client_record is not None and st.session_state.get('role') == 'admin_general' and not plan.get('conflicts'):
+                    from am_hub_onboarding_access import diagnose_new_client_access, AccessCheckUnavailable
+                    try:
+                        prior = diagnose_new_client_access(engine, [cliente], role=st.session_state.get('role'))
+                    except AccessCheckUnavailable:
+                        plan['conflicts'].append('No se pudo comprobar acceso previo; no se puede dar de alta este cliente.')
+                    else:
+                        if any(prior.values()):
+                            plan['conflicts'].append('Existen vínculos, asignaciones o coincidencias de nombre previos; revisar accesos antes del alta.')
+                        # Only counts for this selected exact name; no user data.
+                        plan['access_review'] = prior
                 st.session_state[prefix+'_plan'] = {'plan':plan,'fingerprint':snapshot['fingerprint'],'signature':signature,'evidence':evidence.strip()}
             except ValueError as exc:
                 st.error(str(exc))
@@ -73,6 +84,13 @@ def render_fiscal_onboarding(st, engine, actor='', on_saved=None):
     for message in plan.get('conflicts',[]): st.error(str(message))
     for message in plan.get('warnings',[]): st.warning(str(message))
     st.markdown('#### Propuesta')
+    if st.session_state.get('role') == 'admin_general' and plan.get('access_review') is not None:
+        counts = plan['access_review']
+        st.caption('Control de acceso previo del nombre seleccionado: '
+                   f"usuarios vinculados {counts['usuarios_vinculados']} · "
+                   f"asignaciones {counts['asignaciones']} · "
+                   f"coincidencias de nombre {counts['coincidencias_nombre']}. "
+                   'Incluye registros inactivos; no otorga ni modifica acceso.')
     st.write('Ficha fiscal:', plan.get('profile',{}))
     if plan.get('existing'):
         st.write('Tarjetas existentes que se conservan:',plan['existing'])

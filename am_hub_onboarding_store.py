@@ -143,7 +143,7 @@ def _changes(snapshot, profile, tasks, client_insert):
     return changes
 
 
-def _apply_locked(conn, plan, expected_fingerprint, client_insert=None):
+def _apply_locked(conn, plan, expected_fingerprint, client_insert=None, *, check_new_client_access=False):
     _, profile, tasks, client_insert = _validated(plan, client_insert)
     snapshot = _read_snapshot(conn)
     changes = _changes(snapshot, profile, tasks, client_insert)
@@ -152,6 +152,14 @@ def _apply_locked(conn, plan, expected_fingerprint, client_insert=None):
         return {'changed': False, 'changes': [], 'fingerprint': snapshot['fingerprint']}
     if not expected_fingerprint or expected_fingerprint != snapshot['fingerprint']:
         raise OnboardingConflict('La base cambió desde la vista previa. Revisá el plan actualizado antes de aplicar.')
+    if check_new_client_access and any(operation == 'insert' and table == 'clientes' for operation, table, *_ in changes):
+        from am_hub_onboarding_access import _counts, AccessCheckUnavailable
+        try:
+            prior = _counts(conn, [profile['cliente']])
+        except AccessCheckUnavailable:
+            raise OnboardingConflict('No se pudo comprobar acceso previo; no se dio de alta el cliente.') from None
+        if any(prior.values()):
+            raise OnboardingConflict('Existen vínculos, asignaciones o coincidencias de nombre previos; requieren revisión de accesos antes del alta.')
     audit = []
     for operation,table,key,values,before in changes:
         columns = list(values)
@@ -190,7 +198,19 @@ def apply_plan(engine, plan, expected_fingerprint, client_insert=None):
         conn.execute(text('SET LOCAL lock_timeout = 5000'))
         conn.execute(text('SET LOCAL statement_timeout = 15000'))
         conn.execute(text('LOCK TABLE "clientes", "fiscal_clientes", "tareas" IN SHARE ROW EXCLUSIVE MODE'))
-        return _apply_locked(conn, plan, expected_fingerprint, client_insert)
+        if client_insert is not None and not conn.execute(text(
+                'SELECT EXISTS(SELECT FROM "clientes" WHERE cliente=:name)'),
+                {'name': _value(profile.get('cliente')).strip()}).scalar_one():
+            # Clients are already locked; a new exact master cannot appear
+            # between this check and _apply_locked. Existing exact replay and
+            # edits don't need the new-access check/locks.
+            # Serialize new-master check against legacy user/assignment writes.
+            # No access-table writes or row data returned.
+            try:
+                conn.execute(text('LOCK TABLE public."usuarios", public."asignaciones_equipo" IN SHARE MODE'))
+            except Exception:
+                raise OnboardingConflict('No se pudo comprobar acceso previo; no se dio de alta el cliente.') from None
+        return _apply_locked(conn, plan, expected_fingerprint, client_insert, check_new_client_access=True)
 
 
 def _task_identity(task):
