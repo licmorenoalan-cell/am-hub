@@ -130,7 +130,7 @@ def _observe(raw, scope_raw, now):
     return scope, m, "capture_ready_for_review"
 
 
-def receive(case_dir, source_dir, raw, *, now=None, retain=False):
+def receive(case_dir, source_dir, raw, *, now=None, retain=False, expected_original_pins=None):
     """Automate original-byte capture pins and query packet; never infer authority.
 
     A dedicated operator supplies actual observations from the legitimate
@@ -149,11 +149,15 @@ def receive(case_dir, source_dir, raw, *, now=None, retain=False):
         if stage != "capture_ready_for_review":
             return dict(out, stage=stage)
         source_dir = _private_folder(source_dir)
+        if expected_original_pins is not None:
+            _require(type(expected_original_pins) is dict and set(expected_original_pins) == set(ROLES))
         captures, files = {}, {}
         for side in ROLES:
             item = m["sources"][side]
             name, query = item["name"], item["query"]
             payload = read_private(source_dir, name, limit=LIMIT)
+            if expected_original_pins is not None:
+                _require(_hash(payload) == expected_original_pins[side])
             qname = f"{side}-query-reviewed.json"
             qraw = _encode(query)
             files[name], files[qname] = payload, qraw
