@@ -117,8 +117,9 @@ def test_link_navigation_requires_owner_pilot_and_granted_piece(accounts):
     task = dict(tasks(alan)[0])
     tree = ast.parse((Path(__file__).parents[1] / "app.py").read_text())
     target = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "mostrar_destino_tarea_creativa")
+    warnings = []
     ui = SimpleNamespace(button=lambda *args, **kwargs: True, session_state={}, rerun=lambda: None,
-                         warning=lambda *_: pytest.fail("Valid fixture source was not found"))
+                         warning=warnings.append, caption=lambda *_: None)
     ns = dict(st=ui, os=SimpleNamespace(getenv=lambda *_: "A"), editorial_repo=lambda _: lali)
     exec(compile(ast.Module(body=[target], type_ignores=[]), "host-function", "exec"), ns)
     show = ns[target.name]
@@ -128,7 +129,8 @@ def test_link_navigation_requires_owner_pilot_and_granted_piece(accounts):
     show(dict(task, id="forged"), "equipo", "lali")
     assert not ui.session_state
     show(task, "equipo", "lali")
-    assert ui.session_state == {"tarea_creativa_destino": ("A", ident), "menu_equipo_destino": "Marketing digital"}
+    assert ui.session_state == {"tarea_creativa_destino": ("A", ident, task["id"]), "menu_equipo_destino": "Marketing digital"}
+    assert len(warnings) == 1  # forged reciprocal ID explicitly refused
 
 
 def test_creative_task_form_reuses_the_calendar_draft():
@@ -372,3 +374,92 @@ def test_creating_pair_rolls_back_draft_when_task_insertion_fails(accounts):
                               channel="Instagram", format="Feed", briefing="Private",
                               due=date(2027, 1, 5), priority="Alta")
     assert not alan.pieces() and not lali.pieces() and not jaz.pieces() and not tasks(alan)
+
+
+def _host_function(name, namespace):
+    tree = ast.parse((Path(__file__).parents[1] / "app.py").read_text())
+    target = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    exec(compile(ast.Module(body=[target], type_ignores=[]), "host-function", "exec"), namespace)
+    return namespace[name]
+
+
+def test_destination_clears_stale_panel_and_never_falls_back(accounts):
+    import pandas as pd
+    alan, lali, _, other = accounts
+    first, wanted = new_draft(alan), new_draft(alan)
+    task_id = assign(alan, wanted, 1)
+    state = {"role":"equipo", "username":"lali",
+             "editorial_panel_A_True_False_marketing":("piece",first)}
+    warnings, opened = [], []
+    ui=SimpleNamespace(session_state=state, warning=warnings.append, info=warnings.append)
+    ns=dict(st=ui, pd=pd, editorial_repo=lambda _: lali,
+            read_csv_cliente=lambda *a:pd.DataFrame(), CLIENTES_PATH="fixture",
+            servicios_activos_cliente=lambda _:{"digital":True},
+            calendar_view=lambda repo,**kwargs:opened.append((state.get("editorial_panel_A_True_False_marketing"),kwargs["reports"])),
+            EditorialUnavailable=ValueError)
+    render=_host_function("render_editorial_module",ns)
+    # Prior panel is different. Exact actor/task/tenant/id is selected, not prior
+    # detail, even when stale route says reports.
+    state["tarea_creativa_destino"]=("A",wanted,task_id)
+    render("A","reports",marketing=True)
+    assert opened==[(("piece",wanted),False)]
+    # Persisted link changed after button press. Never show the previous detail.
+    with alan.engine.begin() as conn:
+        conn.execute(text("UPDATE tareas SET id_externo=:ref WHERE id=:id"),
+                     dict(ref="editorial:piece:v1:"+first,id=task_id))
+    state["editorial_panel_A_True_False_marketing"]=("piece",first)
+    state["tarea_creativa_destino"]=("A",wanted,task_id)
+    render("A",marketing=True)
+    assert len(opened)==1 and warnings and "editorial_panel_A_True_False_marketing" not in state
+    assert "tarea_creativa_destino" not in state
+    # Forged client, task ID, or legacy two-element redirect also fail closed.
+    for invalid in (("B",wanted,task_id),("A",wanted,"other-task"),("A",wanted)):
+        state["editorial_panel_A_True_False_marketing"]=("piece",first)
+        state["tarea_creativa_destino"]=invalid
+        render("A",marketing=True)
+        assert "editorial_panel_A_True_False_marketing" not in state
+        assert len(opened)==1
+
+
+def test_destination_web_format_drift_is_held_not_relinked(accounts):
+    from am_hub_editorial_task_link import navigation_piece, read_navigation_task
+    alan,lali,_,_=accounts
+    ident=new_draft(alan)
+    task_id=assign(alan,ident,1)
+    with alan.engine.begin() as conn:
+        conn.execute(text("UPDATE tareas SET tarea='Fixture · Novedad web · Tema' WHERE id=:id"),{"id":task_id})
+    before=dict(read_navigation_task(lali,task_id)); history=alan.pieces()[0]
+    piece,reason=navigation_piece(lali,before,"equipo","lali")
+    assert piece is None and "otro formato" in reason
+    assert read_navigation_task(lali,task_id)==before and alan.pieces()[0]==history
+
+
+def test_marketing_task_redirect_supersedes_stale_report_and_never_falls_back():
+    warnings, opened=[],[]
+    dest=("A","0"*32,"fixture-task")
+    state={"tarea_creativa_destino":dest,"marketing_open_reports":True}
+    ui=SimpleNamespace(session_state=state,warning=warnings.append)
+    ns=dict(st=ui,clientes_visibles_para_usuario=lambda:["A"],
+            editorial_para_cliente=lambda _:True,
+            render_editorial_module=lambda client,mode,**kw:opened.append((client,mode,kw)))
+    render=_host_function("render_marketing_digital",ns)
+    render("A")
+    assert opened==[("A","calendar",{"marketing":True})] and "marketing_open_reports" not in state
+    ns["editorial_para_cliente"]=lambda _:False
+    render("A")
+    assert len(opened)==1 and warnings and "tarea_creativa_destino" not in state
+
+
+def test_title_difference_never_redirects_to_another_piece(accounts):
+    from am_hub_editorial_task_link import navigation_piece, read_navigation_task
+    alan,lali,_,_=accounts
+    wrong=alan.save_piece(planned_piece("Tema A",datetime(2027,1,6,9,tzinfo=TZ),"Web","Novedad","Copy A"))
+    expected=alan.save_piece(planned_piece("Tema B",datetime(2027,1,7,9,tzinfo=TZ),"Web","Novedad","Copy B"))
+    task_id=assign(alan,wrong,1)
+    with alan.engine.begin() as conn:
+        conn.execute(text("UPDATE tareas SET tarea='Fixture · Novedad web · Tema B' WHERE id=:id"),{"id":task_id})
+    before=read_navigation_task(lali,task_id)
+    pieces_before=alan.pieces()
+    piece,reason=navigation_piece(lali,before,"equipo","lali")
+    assert piece["id"]==wrong and piece["id"]!=expected and piece["title"]=="Tema A" and not reason
+    assert read_navigation_task(lali,task_id)==before and alan.pieces()==pieces_before

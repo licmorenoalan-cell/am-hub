@@ -8,7 +8,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from am_hub_editorial import CHANNELS, FORMATS, DOCS, Conflict, _scope, now, planned_piece
-from am_hub_editorial_internal_review import policy_for
+from am_hub_editorial_internal_review import policy_for, can_edit_piece
 
 PREFIX = "editorial:piece:v1:"
 CREATIVE = "Creación de creatividad"
@@ -52,6 +52,42 @@ def eligible_existing_task(row, client, editor, piece=None):
                 and row.get("id") and row.get("cliente") == client and row.get("responsable_am") == editor
                 and not str(row.get("id_externo") or "").strip()
                 and str(row.get("estado") or "").strip().casefold() not in INACTIVE | {""})
+
+
+def navigation_piece(repo, row, role, username):
+    """Resolve only the exact reciprocal task-to-piece link in the current tenant.
+
+    A task title is not a reliable identity, so never search by title or
+    substitute a different piece. A web task must still point to Web/Novedad.
+    """
+    if (not repo or repo.access.role != "staff" or repo.access.name != username
+            or role not in ("equipo", "admin", "admin_general")
+            or not row.get("id") or row.get("cliente") != repo.client
+            or (role == "equipo" and str(row.get("responsable_am", "")).strip() != username)
+            or not policy_for(repo) or not can_edit_piece(repo)):
+        return None, ""
+    ident = piece_from_reference(row.get("id_externo"))
+    if not ident:
+        return None, ""
+    matches = repo.pieces(piece_id=ident)
+    if (len(matches) != 1 or matches[0]["id"] != ident or str(row["id"]) !=
+            (matches[0].get("linked_creative_task_id") or linked_task_id(repo.client, ident))):
+        return None, "El vínculo no coincide con una pieza única de esta cuenta."
+    piece = matches[0]
+    web = _web_task(row) or " ".join(str(row.get("categoria") or "").split()).casefold() == "novedad web"
+    if web and (piece.get("channel"), piece.get("format")) != ("Web", "Novedad"):
+        return None, "El vínculo de esta tarea web apunta a otro formato. Revisá la asociación antes de abrirlo."
+    return piece, ""
+
+
+def read_navigation_task(repo, task_id):
+    """Read just the linked task, never another tenant or a cached row."""
+    with repo.engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT id, cliente, responsable_am, id_externo, estado, categoria, tarea "
+            "FROM tareas WHERE id=:id AND cliente=:client LIMIT 2"
+        ), dict(id=task_id, client=repo.client)).mappings().all()
+    return dict(rows[0]) if len(rows) == 1 else None
 
 
 def link_existing_task(repo, task_id, ident, expected, *, briefing):
