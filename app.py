@@ -13977,6 +13977,16 @@ def render_tareas_internas(cliente_fijo="", modo="admin"):
 
     if role in ("admin", "admin_general") and modo == "admin":
         render_crear_tarea_creativa()
+    if role == "admin_general" and modo == "admin":
+        audit_client = os.getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
+        if audit_client and usar_postgres() and audit_client in clientes_visibles_para_usuario():
+            with st.expander("Diagnóstico de vínculos editoriales (solo lectura)", expanded=False):
+                if st.toggle("Inspeccionar referencias exactas", key="editorial_link_audit_toggle"):
+                    from am_hub_editorial_link_audit import _allowed
+                    from am_hub_editorial_link_audit_ui import render as render_link_audit
+                    audit_repo = editorial_repo(audit_client)
+                    if _allowed(audit_repo, role, username):
+                        render_link_audit(st, audit_repo, cargar_tareas_internas(audit_client).to_dict("records"))
 
     with st.expander(
         "Crear nueva tarea",
