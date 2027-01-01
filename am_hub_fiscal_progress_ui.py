@@ -3,7 +3,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from am_hub_fiscal_progress import build_board, select_period
-from am_hub_fiscal_stage_key import read_stage_events
+from am_hub_fiscal_status_reader import read_scoped_hold
 from am_hub_fiscal_status import live_enabled
 
 LABEL = "Seguimiento fiscal por cliente y período"
@@ -20,7 +20,7 @@ def _safe_selectbox(st, label, options, default, key, **kwargs):
     return chosen if isinstance(chosen, str) and chosen in options else default
 
 
-def render(st, engine, *, active_admin=None, stage_append=None):
+def render(st, engine, *, active_admin=None, stage_append=None, ledger_engine_factory=None):
     if st.session_state.get("role") != "admin_general":
         return
     st.subheader(LABEL)
@@ -34,7 +34,7 @@ def render(st, engine, *, active_admin=None, stage_append=None):
         allowed = {r["cliente"] for r in snapshot["clients"] if isinstance(r.get("cliente"), str)}
         ledger_unavailable = []
         def read_events(keys):
-            result = read_stage_events(engine, keys, role=st.session_state.get("role"))
+            result = read_scoped_hold(ledger_engine_factory, keys, role=st.session_state.get("role"))
             if result is None and live_enabled():
                 ledger_unavailable.append(True)
             return result
@@ -46,7 +46,7 @@ def render(st, engine, *, active_admin=None, stage_append=None):
     if ledger_unavailable:
         st.warning("El registro de observaciones no está disponible para lectura. No se afirma ausencia de evidencias.")
     if live_enabled():
-        st.info("Solo se atribuyen observaciones autorizadas con clave de etapa exacta V1. Las observaciones declaradas por un operador se muestran aparte, no como evidencia. Los eventos históricos sin vínculo, simulaciones y etapas no verificadas no se interpretan. Una descarga no acredita una preliquidación completa.")
+        st.info("Lectura limitada a la tarjeta piloto con clave de etapa exacta V1. Solo se muestran bloqueos declarados por un operador, no evidencia descargada. Las demás tarjetas y etapas permanecen sin verificar; no se consultan sus eventos ni se interpretan estados históricos o simulados.")
     else:
         st.info("El registro de observaciones está deshabilitado. Las etapas documentales siguen sin verificar; no se consultó el registro.")
     if active_admin and stage_append:
