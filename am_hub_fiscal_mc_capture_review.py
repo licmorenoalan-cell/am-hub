@@ -145,8 +145,10 @@ def _workbook(raw, *, owner, side, start, through, count):
             _need((kind == 81 and cae is None) or (number(cae, 14) > 0 and len(str(cae)) == 14))
             if side == "compras":
                 receiver = (row["Tipo Doc. Receptor"], str(row["Nro. Doc. Receptor"]))
-                if receiver == ("DNI", owner[2:10]):
-                    # Matching embedded digits are not a verified CUIT alias.
+                if receiver in (("DNI", owner[2:10]), ("CUIL", owner)):
+                    # Native receiver labels can be DNI or the exact owner
+                    # digits labeled CUIL. Neither proves CUIT equivalence,
+                    # credit eligibility, or fiscal computation; inventory only.
                     aliases += 1
                 else:
                     _need(receiver == ("CUIT", owner))

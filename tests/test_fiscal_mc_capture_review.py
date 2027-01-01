@@ -156,6 +156,25 @@ def test_reject_wrong_receiver_and_title_formula(tmp_path):
     assert review(tmp_path,m)["disposition"]=="HOLD"
 
 
+def test_native_exact_cuil_receiver_is_documentary_alias_not_equivalence(tmp_path):
+    purchases = [row("compras"), row("compras", **{"Tipo Doc. Receptor":"CUIL", "Nro. Doc. Receptor":OWNER,
+                                                  "Número Desde":2, "Número Hasta":2})]
+    m=packet(tmp_path,observed="2027-01-01",through="2026-12-31",
+             rows={"ventas":[row("ventas")],"compras":purchases})
+    r=review(tmp_path,m,date(2027,1,1));secure(r)
+    assert r["disposition"]=="observed_query_inventory_matched"
+    assert r["coverage"]=="full_month_query_snapshot" and r["refresh_required_before_fiscal_use"] is True
+    assert r["inventories"]["compras"]["row_count"]==2
+    assert r["inventories"]["compras"]["owner_alias_unverified"]==2
+
+
+@pytest.mark.parametrize("receiver", [("CUIL", PARTY), ("CUIL", OWNER[2:10]), ("CUIL", "00-00000001-9"), ("CUIL", OWNER+" "), ("CUlL", OWNER)])
+def test_native_cuil_requires_exact_label_and_full_owner_digits(tmp_path,receiver):
+    m=packet(tmp_path,rows={"ventas":[row("ventas")],"compras":[row("compras",**{"Tipo Doc. Receptor":receiver[0],"Nro. Doc. Receptor":receiver[1]})]})
+    r=review(tmp_path,m);secure(r)
+    assert r["disposition"]=="HOLD"
+
+
 def test_unknown_document_type_only_aggregate_exception_and_empty_query_not_tax_zero(tmp_path):
     m=packet(tmp_path,rows={"ventas":[row("ventas",Tipo="777 - Tipo desconocido")],"compras":[]})
     r=review(tmp_path,m);secure(r)
