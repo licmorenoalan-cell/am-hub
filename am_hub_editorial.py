@@ -220,7 +220,7 @@ class Editorial:
                             for v in versions]
                 visible = versions[-1]
                 history = [e for e in history if e["action"] not in
-                           (CHANGES, READY, REQUESTED, "Briefing interno actualizado", "Tarea existente vinculada", "PDF de revisión adjuntado",
+                           (CHANGES, READY, REQUESTED, "Briefing interno actualizado", "Tarea existente vinculada", "Vínculo interno corregido", "PDF de revisión adjuntado",
                             "PDF de revisión compartido")]
             if internal_visible and "briefing" in doc:
                 visible = dict(visible, briefing=doc["briefing"])

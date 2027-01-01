@@ -27,3 +27,36 @@ def render(st,repo,rows):
             return
         st.dataframe(task_rows,hide_index=True,use_container_width=True)
         st.dataframe(piece_rows,hide_index=True,use_container_width=True)
+
+    from am_hub_editorial_link_swap import enabled, prepare, apply
+    pair=(tuple(sorted(task_ids)),tuple(sorted(piece_ids)))
+    last=st.session_state.get("_editorial_link_swap_completed")
+    if last==pair:
+        st.success("Los dos vínculos se corrigieron. Volvé a consultar las referencias; no se alteraron las versiones ni aprobaciones.")
+        return
+    if last:
+        st.session_state.pop("_editorial_link_swap_completed",None)
+    if len(task_ids)==len(piece_ids)==2:
+        if not enabled():
+            st.caption("Corrección de vínculos deshabilitada. El diagnóstico sigue siendo solo lectura.")
+            return
+        if not st.toggle("Preparar intercambio de los dos vínculos",key="editorial_link_swap_prepare"):
+            return
+        try:
+            preview=prepare(repo,task_ids,piece_ids,role=role,username=username)
+        except Exception:
+            st.warning("El intercambio no cumple los controles de identidad y estado. No se realizó ningún cambio.")
+            return
+        st.dataframe(list(preview.rows),hide_index=True,use_container_width=True)
+        st.caption("Solo se intercambian los dos vínculos internos. Las tareas finalizadas, versiones enviadas, archivos, textos, fechas y aprobaciones permanecen iguales.")
+        with st.form("editorial_link_swap_"+preview.revision):
+            confirmed=st.checkbox("Confirmo exactamente este intercambio de los dos vínculos mostrados.")
+            submitted=st.form_submit_button("Intercambiar los dos vínculos")
+        if submitted and confirmed:
+            try:
+                apply(repo,task_ids,piece_ids,role=role,username=username,expected=preview.revision,confirmed=True)
+            except Exception:
+                st.warning("No se corrigió el par. Revisá las referencias y repetí la confirmación.")
+            else:
+                st.session_state["_editorial_link_swap_completed"]=pair
+                st.rerun()
