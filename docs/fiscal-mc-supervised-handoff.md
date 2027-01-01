@@ -110,3 +110,14 @@ del [revisor de tarjeta](fiscal-iva-one-card-pilot.md) y su [cola local](fiscal-
 El conector ARCA automatizado no se certifica hasta verificar un navegador
 dedicado real, sesión legítima y selectores/documentos reales; hoy no hay
 sesión activa disponible del cliente piloto.
+
+### Etiquetas de receptor observadas en originales nativos
+
+En el inventario documental de recibidos únicamente, además de `CUIT` con
+los dígitos exactos del titular, se admite `CUIL` con esos mismos once dígitos
+como `owner_alias_unverified`; se mantiene el tratamiento estricto del DNI
+con los dígitos embebidos coincidentes. Ninguno de esos dos alias demuestra
+equivalencia fiscal, computabilidad de crédito ni clasificación. Cualquier
+CUIL distinto del titular exacto queda en HOLD; no se amplía la regla para
+emisores, ventas, importación ni cálculo. Se requiere clasificación
+independiente antes de usar el original para preliquidación.
