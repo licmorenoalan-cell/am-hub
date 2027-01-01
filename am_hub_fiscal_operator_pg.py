@@ -50,6 +50,11 @@ class PostgresPermits:
         if self._run("issue", actor, session, grant.id, scope_digest(session, grant)) is None:
             raise PermissionError("No hay autenticación vigente sin usar.")
 
+    def issue_stage(self, actor, session, permit, binding):
+        """Separate purpose binding authored by the supervised server UI."""
+        if self._run("issue", actor, session, permit, binding) is None:
+            raise PermissionError("No hay autenticación vigente sin usar.")
+
     def current(self, actor, session, grant):
         row = self._run("get", actor, session)
         return bool(grant and row and tuple(row) == (grant.id, scope_digest(session, grant)))

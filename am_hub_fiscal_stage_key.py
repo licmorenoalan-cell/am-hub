@@ -60,14 +60,14 @@ def read_stage_events(engine, keys, *, role):
         return None
     # Batch IN to keep parameter count bounded, never scan the full event table.
     query = text("""SELECT event_id, obligation, observed, operation, state, evidence, source
-        FROM fiscal_worker_events WHERE source = :source AND obligation IN :keys""").bindparams(bindparam("keys", expanding=True))
+        FROM fiscal_worker_events WHERE source IN :sources AND obligation IN :keys""").bindparams(bindparam("keys", expanding=True), bindparam("sources", expanding=True))
     rows = []
     try:
         with engine.connect() as conn:
             conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
             conn.execute(text("SET LOCAL statement_timeout = 15000"))
             for start in range(0, len(keys), 300):
-                rows.extend(dict(r) for r in conn.execute(query, {"source": "authorized_reader", "keys": keys[start:start+300]}).mappings())
+                rows.extend(dict(r) for r in conn.execute(query, {"sources": ("authorized_reader", "authorized_operator"), "keys": keys[start:start+300]}).mappings())
     except Exception:
         # Missing ledger, grant, connection or timeout: fail closed, do not
         # bootstrap, expose database exceptions or infer an empty result.
@@ -85,7 +85,9 @@ def _validated(event, key, period, now):
     fields = {"event_id", "obligation", "observed", "operation", "state", "evidence", "source"}
     if not isinstance(event, dict) or set(event) != fields or not all(isinstance(v, str) for v in event.values()):
         return None
-    if event["source"] != "authorized_reader" or event["obligation"] != key:
+    if event["source"] not in {"authorized_reader", "authorized_operator"} or event["obligation"] != key:
+        return None
+    if event["source"] == "authorized_operator" and (event["state"] not in {"revision_requerida","sesion_pausada"} or event["operation"] != "read" or event["evidence"]):
         return None
     rule = STATE_RULES.get(event["state"])
     if (not rule or event["operation"] not in ENABLED_OPS or rule[0] != event["operation"]
@@ -115,12 +117,12 @@ def stage_observations(events, *, key, period, now):
     """
     if now.utcoffset() is None or not HEX.fullmatch(key):
         raise ValueError("Reloj o clave de etapa inválidos.")
-    groups = {"flow": [], "Adquisición": [], "DDJJ/acuse": [], "VEP": [], "Pago": []}
+    groups = {"flow": [], "operator": [], "Adquisición": [], "DDJJ/acuse": [], "VEP": [], "Pago": []}
     targets = {"evidencia_descargada":"Adquisición", "acuse_verificado":"DDJJ/acuse",
                "vep_verificado":"VEP", "pago_verificado":"Pago"}
     seen = set(); invalid = False
     for event in events:
-        if not isinstance(event, dict) or event.get("obligation") != key or event.get("source") != "authorized_reader":
+        if not isinstance(event, dict) or event.get("obligation") != key or event.get("source") not in {"authorized_reader", "authorized_operator"}:
             continue
         when = _validated(event,key,period,now)
         if when is None:
@@ -129,7 +131,7 @@ def stage_observations(events, *, key, period, now):
         if event["event_id"] in seen:
             continue
         seen.add(event["event_id"])
-        target = targets.get(event["state"], "flow")
+        target = "operator" if event["source"] == "authorized_operator" else targets.get(event["state"], "flow")
         groups[target].append((when,event["state"],event["event_id"]))
     latest = {}; conflict = False
     for target, values in groups.items():
@@ -149,11 +151,19 @@ def stage_observations(events, *, key, period, now):
                           "DDJJ/acuse":"Acuse verificado (observado)", "VEP":"VEP verificado (observado)",
                           "Pago":"Pago verificado (observado)"}.items():
         if target in latest: output[target] = label
-    if latest:
-        output["Última observación"] = max(v[0] for v in latest.values()).astimezone(ART).strftime("%d/%m/%Y %H:%M ART")
+    if "operator" in latest:
+        when, attestation, _ = latest["operator"]
+        label = {"revision_requerida":"Revisión requerida (declarada por operador)",
+                 "sesion_pausada":"Sesión pausada (declarada por operador)"}[attestation]
+        output["Observación operadora"] = label + " · " + when.astimezone(ART).strftime("%d/%m/%Y %H:%M ART")
+    if any(k != "operator" for k in latest):
+        output["Última observación"] = max(v[0] for k,v in latest.items() if k!="operator").astimezone(ART).strftime("%d/%m/%Y %H:%M ART")
     state = latest.get("flow", (None,None,None))[1]
     blocker = {"sesion_pausada":"Sesión pausada; requiere acceso autorizado.",
                "reintento_programado":"Reintento registrado; no confirma ejecución.",
                "revision_requerida":"Excepción observada; revisión requerida.",
                "lectura_recuperada":"Lectura recuperada; faltan fuentes/revisión documental completas."}.get(state)
+    if "operator" in latest:
+        operator_note = "Observación operadora; no acredita consulta ni descarga."
+        blocker = f"{blocker} {operator_note}" if blocker else operator_note
     return output, blocker

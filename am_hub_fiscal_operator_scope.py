@@ -34,6 +34,8 @@ class Grant:
 
 
 def end_login(state, reason="revoked"):
+    state.pop("_fiscal_stage_ingest_intent", None)
+    state.pop("_fiscal_stage_ingest_completed", None)
     if GRANT in state:
         del state[GRANT]
     login = state[SESSION] if SESSION in state else None
