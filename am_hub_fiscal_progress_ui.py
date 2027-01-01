@@ -20,7 +20,7 @@ def _safe_selectbox(st, label, options, default, key, **kwargs):
     return chosen if isinstance(chosen, str) and chosen in options else default
 
 
-def render(st, engine):
+def render(st, engine, *, active_admin=None, stage_append=None):
     if st.session_state.get("role") != "admin_general":
         return
     st.subheader(LABEL)
@@ -46,9 +46,12 @@ def render(st, engine):
     if ledger_unavailable:
         st.warning("El registro de observaciones no está disponible para lectura. No se afirma ausencia de evidencias.")
     if live_enabled():
-        st.info("Solo se atribuyen observaciones autorizadas con clave de etapa exacta V1. Los eventos históricos sin vínculo, simulaciones y etapas no verificadas no se interpretan. Una descarga no acredita una preliquidación completa.")
+        st.info("Solo se atribuyen observaciones autorizadas con clave de etapa exacta V1. Las observaciones declaradas por un operador se muestran aparte, no como evidencia. Los eventos históricos sin vínculo, simulaciones y etapas no verificadas no se interpretan. Una descarga no acredita una preliquidación completa.")
     else:
         st.info("El registro de observaciones está deshabilitado. Las etapas documentales siguen sin verificar; no se consultó el registro.")
+    if active_admin and stage_append:
+        from am_hub_fiscal_stage_ingest_ui import render as render_stage_ingest
+        render_stage_ingest(st, load=lambda: snapshot_upcoming(engine), active_admin=active_admin, append=stage_append)
     today = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
     default = f"{today.year - (today.month == 1):04d}-{(today.month - 2) % 12 + 1:02d}"
     periods = sorted({r["Período"] for r in rows + holds if r["Período"] != "Sin período verificable"} | {default}, reverse=True)

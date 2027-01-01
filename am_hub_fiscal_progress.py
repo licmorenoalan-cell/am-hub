@@ -133,7 +133,7 @@ def build_board(snapshot, *, role, allowed, event_reader=None, now=None):
         if name in unresolved:
             blocker += " Hay otras tarjetas sin identidad fiscal verificable; revisar posible duplicidad."
         rows.append(dict(base, **{"Estado tarjeta": STATES[state], "Vencimiento registrado (no validado)": due, **EVIDENCE,
-                                 "Última observación": "No verificado", "Bloqueo / próximo paso": blocker}))
+                                 "Última observación": "No verificado", "Observación operadora": "No registrada", "Bloqueo / próximo paso": blocker}))
         # Unknown metadata on another card can conceal a duplicate. Do not
         # derive any evidence key for such an account, even for exact rows.
         if name not in unresolved:

@@ -2953,6 +2953,22 @@ def _fiscal_operator_permit_engine():
                                        "options": "-c statement_timeout=3000"})
 
 
+@st.cache_resource(show_spinner=False)
+def _fiscal_stage_ingest_engine():
+    # Separate function-only role. Never fallback to the app or registry DSN.
+    dsn = os.getenv("AMHUB_FISCAL_STAGE_INGEST_DATABASE_URL", "")
+    if not dsn:
+        raise RuntimeError("Registro de etapa no configurado.")
+    return create_engine(normalizar_database_url(dsn), pool_pre_ping=True, hide_parameters=True,
+                         connect_args={"connect_timeout": 3, "sslmode": "verify-full",
+                                       "options": "-c statement_timeout=3000"})
+
+
+def _append_fiscal_stage_hold(actor, session, intent, binding):
+    from am_hub_fiscal_stage_ingest import append_hold
+    return append_hold(_fiscal_stage_ingest_engine(), actor, session, intent, binding)
+
+
 def _guardar_cookie_sesion(username, user):
     token = _crear_token_sesion(username, user.get("password", ""))
     AUTH_COOKIE_MANAGER.set(
@@ -3110,8 +3126,9 @@ def login():
             if user and str(user.get("password", "")).strip() == password_clean:
                 _establecer_usuario_en_sesion(username_clean, user)
                 from am_hub_fiscal_card_link import login_required as fiscal_card_link_login_required
+                from am_hub_fiscal_stage_ingest import enabled as fiscal_stage_ingest_enabled
                 if user.get("role") == "admin_general" and (
-                    fiscal_operator_scope.enabled() or fiscal_card_link_login_required(st.session_state)
+                    fiscal_operator_scope.enabled() or fiscal_card_link_login_required(st.session_state) or fiscal_stage_ingest_enabled()
                 ):
                     from am_hub_fiscal_operator_pg import PostgresPermits
                     fiscal_operator_scope.note_login(st.session_state, username_clean,
@@ -19388,7 +19405,7 @@ def render_liquidaciones_fiscales(cliente_fijo="", modo="admin"):
             if not usar_postgres():
                 st.warning("El seguimiento fiscal requiere la base compartida PostgreSQL.")
                 return
-            render_progress(st, get_postgres_engine())
+            render_progress(st, get_postgres_engine(), active_admin=_fiscal_operator_active_admin, stage_append=_append_fiscal_stage_hold)
         return
     if flujo == status_label:
         from am_hub_fiscal_status import overview

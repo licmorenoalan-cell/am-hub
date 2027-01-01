@@ -105,8 +105,8 @@ def test_read_gate_existing_flag_and_parameterized_authorized_only(monkeypatch):
     assert read_stage_events(engine,[K],role="equipo") is None and not engine.calls
     rows=read_stage_events(engine,[K],role="admin_general")
     assert len(rows)==1 and len(engine.calls)==3
-    assert "READ ONLY" in engine.calls[0][0] and "WHERE source = :source AND obligation IN" in engine.calls[2][0]
-    assert engine.calls[2][1]=={"source":"authorized_reader","keys":(K,)}
+    assert "READ ONLY" in engine.calls[0][0] and "WHERE source IN" in engine.calls[2][0]
+    assert engine.calls[2][1]=={"sources":("authorized_reader","authorized_operator"),"keys":(K,)}
     assert K not in engine.calls[2][0]
     assert read_stage_events(SimpleNamespace(dialect=SimpleNamespace(name="sqlite")),[K],role="admin_general") is None
 
