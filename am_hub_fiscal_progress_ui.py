@@ -46,7 +46,7 @@ def render(st, engine, *, active_admin=None, stage_append=None, ledger_engine_fa
     if ledger_unavailable:
         st.warning("El registro de observaciones no está disponible para lectura. No se afirma ausencia de evidencias.")
     if live_enabled():
-        st.info("Solo se atribuyen observaciones autorizadas con clave de etapa exacta V1. Las observaciones declaradas por un operador se muestran aparte, no como evidencia. Los eventos históricos sin vínculo, simulaciones y etapas no verificadas no se interpretan. Una descarga no acredita una preliquidación completa.")
+        st.info("Lectura limitada a la tarjeta piloto con clave de etapa exacta V1. Solo se muestran bloqueos declarados por un operador, no evidencia descargada. Las demás tarjetas y etapas permanecen sin verificar; no se consultan sus eventos ni se interpretan estados históricos o simulados.")
     else:
         st.info("El registro de observaciones está deshabilitado. Las etapas documentales siguen sin verificar; no se consultó el registro.")
     if active_admin and stage_append:
