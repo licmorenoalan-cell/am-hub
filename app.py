@@ -17682,6 +17682,10 @@ def render_ficha_maestra_cliente(cliente_fijo="", modo="admin"):
 
     with tabs[0]:
         st.info("Esta información se carga una vez y se reutiliza automáticamente en todas las liquidaciones y ejercicios.")
+        if st.session_state.get("role") == "admin_general" and usar_postgres():
+            from am_hub_fiscal_profile_fact_ui import render as render_profile_fact
+            render_profile_fact(st, get_postgres_engine(), client=cliente,
+                                allowed=set(clientes), active_admin=_fiscal_operator_active_admin)
         with st.form(f"ficha_maestra_{cliente}"):
             c1, c2 = st.columns(2)
             cuit = c1.text_input("CUIT", value=str(perfil.get("cuit", "")))
