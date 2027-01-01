@@ -4628,12 +4628,19 @@ def render_contenidos_admin():
 
 def render_marketing_digital(cliente):
     if not cliente or cliente not in clientes_visibles_para_usuario():
+        st.session_state.pop("tarea_creativa_destino", None)
         st.warning("No tenés acceso a Marketing digital para este cliente.")
         return
     open_reports = st.session_state.pop("marketing_open_reports", False)
+    if st.session_state.get("tarea_creativa_destino"):
+        # Explicit task navigation wins over a stale report-navigation hint.
+        open_reports = False
     if editorial_para_cliente(cliente):
         render_editorial_module(cliente, "reports" if open_reports else "calendar", marketing=True)
     else:
+        if st.session_state.pop("tarea_creativa_destino", None):
+            st.warning("El vínculo editorial ya no está disponible. Volvé a abrir la tarea.")
+            return
         # Preserve historical editing for accounts outside the modern workspace.
         legacy_key = "marketing_legacy_"+cliente
         if open_reports or legacy_key not in st.session_state:
@@ -11342,6 +11349,9 @@ def editoriales_fuentes(cliente, periodo):
 def render_editorial_module(cliente, mode="calendar", *, marketing=False):
     try:
         repo = editorial_repo(cliente)
+        if not repo and marketing and st.session_state.pop("tarea_creativa_destino", None):
+            st.warning("El vínculo editorial ya no está disponible. Volvé a abrir la tarea.")
+            return
         if repo:
             def materials():
                 return [(str(r["id"]), str(r["solicitud"])) for r in load_materiales(cliente).to_dict("records")
@@ -11358,13 +11368,28 @@ def render_editorial_module(cliente, mode="calendar", *, marketing=False):
             # editorial_repo already revalidates the live user and the assigned client.
             equipo_semanal = marketing and role == "equipo" and bool(servicios_activos_cliente(cliente).get("digital"))
             pieza_tarea = st.session_state.pop("tarea_creativa_destino", None) if marketing else None
-            if pieza_tarea and repo.access.role == "staff" and pieza_tarea[0] == cliente:
-                from am_hub_editorial_internal_review import can_edit_piece, policy_for
-                if policy_for(repo) and can_edit_piece(repo) and any(p["id"] == pieza_tarea[1] for p in repo.pieces()):
-                    scope = f"{cliente}_True_False_marketing"
-                    st.session_state["editorial_section_" + scope] = "Calendario"
-                    st.session_state["workspace_" + scope] = "Calendario"
-                    st.session_state["editorial_panel_" + scope] = ("piece", pieza_tarea[1])
+            if pieza_tarea:
+                from am_hub_editorial_task_link import navigation_piece, read_navigation_task
+                scope = f"{cliente}_True_False_marketing"
+                # On any stale or revoked destination, remove the previous detail
+                # before returning. Never silently show an unrelated piece.
+                st.session_state.pop("editorial_panel_" + scope, None)
+                if (not isinstance(pieza_tarea, tuple) or len(pieza_tarea) != 3
+                        or pieza_tarea[0] != cliente or repo.access.role != "staff"):
+                    st.warning("El vínculo cambió o ya no está disponible. Volvé a abrir la tarea.")
+                    return
+                try:
+                    task = read_navigation_task(repo, pieza_tarea[2])
+                    piece, reason = navigation_piece(repo, task or {}, role, st.session_state.get("username", ""))
+                except Exception:
+                    piece, reason = None, ""
+                if not piece or piece["id"] != pieza_tarea[1]:
+                    st.warning(reason or "El vínculo cambió o ya no está disponible. Volvé a abrir la tarea.")
+                    return
+                st.session_state["editorial_section_" + scope] = "Calendario"
+                st.session_state["workspace_" + scope] = "Calendario"
+                st.session_state["editorial_panel_" + scope] = ("piece", pieza_tarea[1])
+                mode = "calendar"
             calendar_view(repo, review_only=mode == "approvals",
                           legacy=lambda: load_contenidos(cliente).fillna(""), materials=materials,
                           sources=lambda periodo: editoriales_fuentes(cliente, periodo),
@@ -12858,25 +12883,23 @@ def render_crear_tarea_creativa():
 
 
 def mostrar_destino_tarea_creativa(row, role, username):
-    from am_hub_editorial_internal_review import can_edit_piece, policy_for
-    from am_hub_editorial_task_link import linked_task_id, piece_from_reference
+    from am_hub_editorial_task_link import navigation_piece, piece_from_reference
     client = str(row.get("cliente", "")).strip()
-    piece = piece_from_reference(row.get("id_externo"))
-    if (
-        not piece or not client or client != os.getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
-        or role not in ("equipo", "admin", "admin_general")
-        or (role == "equipo" and str(row.get("responsable_am", "")).strip() != username)
-    ):
+    if (not piece_from_reference(row.get("id_externo")) or not client
+            or client != os.getenv("AM_HUB_INTERNAL_REVIEW_CLIENT", "").strip()
+            or role not in ("equipo", "admin", "admin_general")
+            or (role == "equipo" and str(row.get("responsable_am", "")).strip() != username)):
         return
     repo = editorial_repo(client)
-    if not repo or not policy_for(repo) or not can_edit_piece(repo) or not any(
-        p["id"] == piece and str(row.get("id")) == (p.get("linked_creative_task_id") or linked_task_id(client, piece))
-        for p in repo.pieces()
-    ):
+    piece, reason = navigation_piece(repo, row, role, username)
+    if not piece:
+        if reason:
+            st.warning(reason)
         return
+    st.caption(f'Pieza vinculada: {piece["title"]} · {piece["channel"]} / {piece["format"]} · {piece["scheduled"][:10]}')
     if not st.button("Abrir pieza vinculada", key=f"abrir_pieza_vinculada_{row['id']}"):
         return
-    st.session_state["tarea_creativa_destino"] = (client, piece)
+    st.session_state["tarea_creativa_destino"] = (client, piece["id"], str(row["id"]))
     if role == "equipo":
         st.session_state["menu_equipo_destino"] = "Marketing digital"
     else:
