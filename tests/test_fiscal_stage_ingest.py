@@ -147,7 +147,8 @@ def test_uncertain_append_closes_local_and_registry_session(active):
     with pytest.raises(PermissionError): consume(state,reg)
 
 
-def test_postgres_atomic_consume_and_append(monkeypatch):
+@pytest.mark.parametrize("managed", [False, True], ids=["clean-pg", "managed-pg17"])
+def test_postgres_atomic_consume_and_append(monkeypatch, managed):
     """Only run against the CI's explicit ephemeral PostgreSQL fixture."""
     import os
     from pathlib import Path
@@ -155,20 +156,46 @@ def test_postgres_atomic_consume_and_append(monkeypatch):
     from sqlalchemy.exc import DBAPIError
     from am_hub_fiscal_operator_pg import PostgresPermits, new_id
     from am_hub_fiscal_stage_ingest import append_hold
-    port=os.getenv("AMHUB_TEST_FISCAL_POSTGRES_PORT","")
+    port=os.getenv("AMHUB_TEST_FISCAL_MANAGED_STAGE_PG17_PORT" if managed else "AMHUB_TEST_FISCAL_POSTGRES_PORT","")
     if not port: pytest.skip("Requires isolated PostgreSQL fixture.")
-    assert port.isdecimal() and 1 <= int(port) <= 65535
-    url=f"postgresql+psycopg://fiscal_fixture:fiscal_fixture@127.0.0.1:{port}/fiscal_fixture"
+    assert port.isdecimal() and 1024 <= int(port) <= 65535
+    url=(f"postgresql+psycopg://supabase_admin:fiscal_fixture@127.0.0.1:{port}/amhub_managed_stage_fixture" if managed
+         else f"postgresql+psycopg://fiscal_fixture:fiscal_fixture@127.0.0.1:{port}/fiscal_fixture")
     owner=create_engine(url,hide_parameters=True)
     root=Path(__file__).resolve().parents[1]
+    if managed:
+        # Fresh dedicated PG17 cluster only. No production connection or role
+        # changes, and no reuse of the reader fixture or ordinary CI cluster.
+        with owner.begin() as db:
+            assert db.exec_driver_sql("SELECT current_database()='amhub_managed_stage_fixture' AND current_user='supabase_admin' AND current_setting('server_version_num')::int BETWEEN 170000 AND 179999").scalar_one()
+            assert db.exec_driver_sql("SELECT oid=10 AND rolsuper FROM pg_roles WHERE rolname=current_user").scalar_one()
+            assert db.exec_driver_sql("SELECT NOT EXISTS (SELECT FROM pg_roles WHERE rolname IN ('postgres','dashboard_user','anon','authenticated','service_role','outsider','stage_ingest_registry_fixture','stage_ingest_append_fixture','stage_ingest_definer_fixture','stage_ingest_untrusted_fixture'))").scalar_one()
+            assert db.exec_driver_sql("SELECT NOT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%%' AND c.relkind IN ('r','p','v','m','f','S'))").scalar_one()
+            for statement in (
+                "CREATE ROLE postgres LOGIN SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS",
+                "CREATE ROLE dashboard_user NOLOGIN", "CREATE ROLE anon NOLOGIN",
+                "CREATE ROLE authenticated NOLOGIN", "CREATE ROLE service_role NOLOGIN",
+                "CREATE ROLE outsider NOLOGIN", "CREATE SCHEMA extensions AUTHORIZATION postgres",
+                "SET LOCAL ROLE postgres", "CREATE EXTENSION pg_stat_statements WITH SCHEMA extensions VERSION '1.11'",
+                "GRANT ALL ON ALL TABLES IN SCHEMA extensions TO postgres WITH GRANT OPTION",
+                "GRANT ALL ON ALL TABLES IN SCHEMA extensions TO dashboard_user",
+                "GRANT USAGE ON SCHEMA extensions TO anon,authenticated,service_role",
+                "GRANT ALL ON SCHEMA extensions TO dashboard_user",
+            ): db.exec_driver_sql(statement)
+        with owner.begin() as db:
+            db.exec_driver_sql("ALTER ROLE postgres NOSUPERUSER")
+            db.exec_driver_sql("SET LOCAL ROLE postgres")
+            db.exec_driver_sql("CREATE ROLE stage_ingest_registry_fixture LOGIN NOINHERIT PASSWORD 'stage_synthetic_fixture'")
+            db.exec_driver_sql("CREATE ROLE stage_ingest_append_fixture LOGIN NOINHERIT PASSWORD 'stage_synthetic_fixture'")
     with owner.begin() as db:
         assert db.exec_driver_sql("SELECT to_regnamespace('fiscal_operator_private') IS NULL").scalar_one()
         for path in ("deploy/fiscal_operator_permits.sql","deploy/fiscal_worker_events.sql",
                      "deploy/fiscal_stage_ingest_candidate.sql"):
             body=(root/path).read_text().split("BEGIN;\n",1)[1].rsplit("COMMIT;",1)[0]
             db.connection.driver_connection.execute(body,prepare=False)
-        db.exec_driver_sql("CREATE ROLE stage_ingest_registry_fixture NOLOGIN")
-        db.exec_driver_sql("CREATE ROLE stage_ingest_append_fixture NOLOGIN")
+        if not managed:
+            db.exec_driver_sql("CREATE ROLE stage_ingest_registry_fixture NOLOGIN")
+            db.exec_driver_sql("CREATE ROLE stage_ingest_append_fixture NOLOGIN")
         db.exec_driver_sql("CREATE ROLE stage_ingest_definer_fixture NOLOGIN NOBYPASSRLS")
         db.exec_driver_sql("CREATE ROLE stage_ingest_untrusted_fixture NOLOGIN")
         previous_rls = db.exec_driver_sql("SELECT relrowsecurity FROM pg_class WHERE oid='public.fiscal_worker_events'::regclass").scalar_one()
@@ -193,6 +220,10 @@ def test_postgres_atomic_consume_and_append(monkeypatch):
         db.exec_driver_sql("GRANT USAGE ON SCHEMA fiscal_stage_private TO stage_ingest_append_fixture")
         db.exec_driver_sql("GRANT EXECUTE ON FUNCTION fiscal_stage_private.append_hold(text,text,text,text,text,text,text,text,text,text) TO stage_ingest_append_fixture")
     def role(name):
+        if managed and name in ("stage_ingest_registry_fixture","stage_ingest_append_fixture"):
+            # This branch uses a genuine isolated role login, not SET ROLE on
+            # a superuser session. Password is synthetic fixture-only.
+            return create_engine(f"postgresql+psycopg://{name}:stage_synthetic_fixture@127.0.0.1:{port}/amhub_managed_stage_fixture",hide_parameters=True)
         engine=create_engine(url,hide_parameters=True)
         @event.listens_for(engine,"begin")
         def use_role(db): db.exec_driver_sql("SET LOCAL ROLE "+name)
@@ -215,6 +246,48 @@ def test_postgres_atomic_consume_and_append(monkeypatch):
         monkeypatch.setenv("AMHUB_FISCAL_STAGE_INGEST_KEY",key)
         issue(state,snapshot=inventory,allowed=ALLOWED,stage="revision_requerida",active_admin=lambda _:True,now=now)
         intent=state[SESSION_KEY];binding=_binding(session,intent)
+        if managed:
+            # The real preflight must reject drift before reaching the one
+            # permitted append. Restoring each grant must leave the same
+            # lease usable; no test creates a real customer or evidence.
+            writer_role="stage_ingest_append_fixture"
+            def mutate(statements):
+                with owner.begin() as db:
+                    for q in statements: db.exec_driver_sql(q)
+            def rejects(changes, undo):
+                mutate(changes)
+                try:
+                    with pytest.raises(PermissionError,match="El rol del registro no está acotado"):
+                        append_hold(writer,actor,session,intent,binding)
+                finally: mutate(undo)
+            with writer.connect() as db:
+                assert db.exec_driver_sql("SELECT current_user=session_user AND NOT has_schema_privilege('extensions','USAGE')").scalar_one()
+            for view in ("pg_stat_statements","pg_stat_statements_info"):
+                with pytest.raises(DBAPIError) as exc,writer.begin() as db:
+                    db.exec_driver_sql("SELECT * FROM extensions."+view+" LIMIT 0")
+                assert getattr(exc.value.orig,"sqlstate",None)=="42501"
+            rejects([f"GRANT USAGE ON SCHEMA extensions TO {writer_role}"],
+                    [f"REVOKE USAGE ON SCHEMA extensions FROM {writer_role}"])
+            rejects(["GRANT USAGE ON SCHEMA extensions TO PUBLIC"],
+                    ["REVOKE USAGE ON SCHEMA extensions FROM PUBLIC"])
+            rejects([f"GRANT dashboard_user TO {writer_role} WITH ADMIN FALSE, INHERIT FALSE, SET TRUE"],
+                    [f"REVOKE dashboard_user FROM {writer_role}"])
+            rejects([f"GRANT {writer_role} TO outsider WITH ADMIN TRUE, INHERIT FALSE, SET FALSE"],
+                    [f"REVOKE {writer_role} FROM outsider"])
+            rejects([f"GRANT {writer_role} TO postgres WITH ADMIN TRUE, INHERIT FALSE, SET TRUE"],
+                    [f"GRANT {writer_role} TO postgres WITH ADMIN TRUE, INHERIT FALSE, SET FALSE"])
+            rejects(["SET LOCAL ROLE postgres",f"GRANT SELECT ON extensions.pg_stat_statements TO {writer_role}"],
+                    ["SET LOCAL ROLE postgres",f"REVOKE SELECT ON extensions.pg_stat_statements FROM {writer_role}"])
+            rejects(["CREATE VIEW extensions.other AS SELECT 1 AS id","GRANT SELECT ON extensions.other TO PUBLIC"],
+                    ["DROP VIEW extensions.other"])
+            rejects(["SET LOCAL ROLE postgres","GRANT SELECT(userid) ON extensions.pg_stat_statements TO outsider"],
+                    ["SET LOCAL ROLE postgres","REVOKE SELECT(userid) ON extensions.pg_stat_statements FROM outsider"])
+            rejects([f"GRANT SELECT ON public.fiscal_worker_events TO {writer_role}"],
+                    [f"REVOKE SELECT ON public.fiscal_worker_events FROM {writer_role}"])
+            rejects([f"GRANT INSERT ON public.fiscal_worker_events TO {writer_role}"],
+                    [f"REVOKE INSERT ON public.fiscal_worker_events FROM {writer_role}"])
+            rejects([f"GRANT EXECUTE ON FUNCTION fiscal_operator_private.transition(text,text,text,text,text) TO {writer_role}"],
+                    [f"REVOKE EXECUTE ON FUNCTION fiscal_operator_private.transition(text,text,text,text,text) FROM {writer_role}"])
         with pytest.raises(PermissionError):
             append_hold(writer,actor,session,replace(intent,stage="sesion_pausada"),binding)
         assert commit(state,snapshot=inventory,allowed=ALLOWED,active_admin=lambda _:True,
@@ -235,6 +308,7 @@ def test_postgres_atomic_consume_and_append(monkeypatch):
         with pytest.raises(DBAPIError),writer.begin() as db:
             db.exec_driver_sql("SELECT * FROM fiscal_operator_private.lease")
     finally:
+        registry_engine.dispose(); writer.dispose()
         with owner.begin() as db:
             db.exec_driver_sql("DELETE FROM fiscal_worker_events WHERE source='authorized_operator'")
             db.exec_driver_sql("DROP SCHEMA fiscal_stage_private CASCADE")

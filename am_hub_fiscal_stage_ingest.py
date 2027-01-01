@@ -16,6 +16,7 @@ from am_hub_fiscal_operator_scope import SESSION, GRANT, end_login
 from am_hub_fiscal_progress import explicit, verified_stage_card_key
 from am_hub_fiscal_status import live_enabled
 from am_hub_fiscal_stage_key import HEX, ART
+from am_hub_fiscal_managed_acl import MANAGED_BOOTSTRAP_EDGE_REJECT, MANAGED_INACCESSIBLE_EXTENSION_SELECT
 
 PURPOSE = "stage-ingest-v1"
 SOURCE = "authorized_operator"
@@ -176,7 +177,7 @@ def append_hold(engine, actor, session, intent, binding):
         raise PermissionError("Registro no habilitado.")
     row = _row(intent.key, intent.observed, intent.stage)
     with engine.begin() as db:
-        safe = db.execute(text("""
+        safe = db.execute(text(f"""
           SELECT NOT (current_setting('is_superuser')='on'
              OR (SELECT rolbypassrls FROM pg_catalog.pg_roles WHERE rolname=current_user)
              OR has_schema_privilege(current_user,'fiscal_stage_private','CREATE')
@@ -185,9 +186,15 @@ def append_hold(engine, actor, session, intent, binding):
                   WHERE n.nspname NOT IN ('pg_catalog','information_schema')
                     AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'
                     AND c.relkind IN ('r','p','v','m','f')
-                    AND (has_table_privilege(current_user,c.oid,
-                        'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-                         OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
+                    AND (((has_table_privilege(current_user,c.oid,'SELECT')
+                          OR has_any_column_privilege(current_user,c.oid,'SELECT'))
+                          AND ({MANAGED_INACCESSIBLE_EXTENSION_SELECT}
+                            AND current_user=session_user
+                            AND EXISTS(SELECT FROM pg_roles r WHERE r.rolname=current_user AND r.rolcanlogin
+                              AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
+                              AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE {MANAGED_BOOTSTRAP_EDGE_REJECT})) IS NOT TRUE)
+                         OR has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                         OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES')))
              OR has_table_privilege(current_user,'public.fiscal_worker_events',
                     'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
              OR has_any_column_privilege(current_user,'public.fiscal_worker_events',
