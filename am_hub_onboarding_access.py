@@ -110,11 +110,21 @@ SELECT
 def _counts(conn, aliases):
     params = _patterns(aliases)
     try:
-        row = conn.execute(QUERY, params).mappings().one()
-        expected = ("usuarios_vinculados", "asignaciones", "coincidencias_nombre")
-        if set(row) != set(expected) or any(type(row[k]) is not int or row[k] < 0 for k in expected):
-            raise AccessCheckUnavailable("No se pudo comprobar acceso previo.")
-        return {k: row[k] for k in expected}
+        # PostgreSQL row_security=off is fail-closed: it DOES NOT grant bypass
+        # rights; it errors if a policy would restrict results. Keep it local
+        # to this aggregate, restoring the original on success and rolling
+        # back the savepoint on failure. A hidden orphan must not read as zero.
+        with conn.begin_nested():
+            original = conn.execute(text("SELECT current_setting('row_security')")).scalar_one()
+            if original not in ('on', 'off'):
+                raise AccessCheckUnavailable("No se pudo comprobar acceso previo.")
+            conn.execute(text("SET LOCAL row_security = off"))
+            row = conn.execute(QUERY, params).mappings().one()
+            conn.execute(text("SELECT set_config('row_security', :previous, true)"), {'previous': original})
+            expected = ("usuarios_vinculados", "asignaciones", "coincidencias_nombre")
+            if set(row) != set(expected) or any(type(row[k]) is not int or row[k] < 0 for k in expected):
+                raise AccessCheckUnavailable("No se pudo comprobar acceso previo.")
+            return {k: row[k] for k in expected}
     except Exception:
         # Never expose SQL params, credentials, raw schema errors, or aliases.
         raise AccessCheckUnavailable("No se pudo comprobar acceso previo.") from None

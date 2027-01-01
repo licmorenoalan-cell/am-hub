@@ -184,3 +184,33 @@ def test_unavailable_access_schema_blocks_new_but_not_existing_edit(db):
         assert apply_plan(db, plan, before, client_insert=None)["changed"] is True
     finally:
         _record(db, "CREATE TABLE public.asignaciones_equipo (username text, cliente text, activo text)")
+
+
+def test_rls_hidden_orphan_is_hold_and_setting_restored(db):
+    from am_hub_onboarding_access import _counts
+    name = "Oculto ficticio"
+    with db.begin() as c:
+        c.exec_driver_sql("CREATE ROLE onboarding_access_rls_fixture NOLOGIN NOBYPASSRLS")
+        c.exec_driver_sql("GRANT SELECT (name,username,cliente) ON public.usuarios TO onboarding_access_rls_fixture")
+        c.exec_driver_sql("GRANT SELECT (cliente) ON public.asignaciones_equipo TO onboarding_access_rls_fixture")
+        c.exec_driver_sql("ALTER TABLE public.usuarios ENABLE ROW LEVEL SECURITY")
+        c.exec_driver_sql("CREATE POLICY no_visible_rows ON public.usuarios FOR SELECT TO onboarding_access_rls_fixture USING (false)")
+        c.execute(text("INSERT INTO public.usuarios VALUES ('u_hidden','Hidden',:name,'cliente','Sí','hidden')"), {"name":name})
+    try:
+        with db.begin() as c:
+            assert c.exec_driver_sql("SHOW row_security").scalar_one()=="on"
+            assert _counts(c,[name])["usuarios_vinculados"]==1
+            assert c.exec_driver_sql("SHOW row_security").scalar_one()=="on"
+            c.exec_driver_sql("SET LOCAL ROLE onboarding_access_rls_fixture")
+            assert c.exec_driver_sql("SELECT count(cliente) FROM public.usuarios").scalar_one()==0
+            with pytest.raises(AccessCheckUnavailable, match="No se pudo comprobar acceso"):
+                _counts(c,[name])
+            assert c.exec_driver_sql("SHOW row_security").scalar_one()=="on"
+            assert c.exec_driver_sql("SELECT count(cliente) FROM public.usuarios").scalar_one()==0
+    finally:
+        with db.begin() as c:
+            c.exec_driver_sql("DROP POLICY no_visible_rows ON public.usuarios")
+            c.exec_driver_sql("ALTER TABLE public.usuarios DISABLE ROW LEVEL SECURITY")
+            c.exec_driver_sql("REVOKE SELECT (name,username,cliente) ON public.usuarios FROM onboarding_access_rls_fixture")
+            c.exec_driver_sql("REVOKE SELECT (cliente) ON public.asignaciones_equipo FROM onboarding_access_rls_fixture")
+            c.exec_driver_sql("DROP ROLE onboarding_access_rls_fixture")
