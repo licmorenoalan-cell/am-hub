@@ -4,6 +4,7 @@ import unittest
 from am_hub_tax_calendar import (resolve, encode_metadata, metadata, is_fiscal,
                                  apply_resolution, load_calendar, context)
 from am_hub_tasks import construir_siguiente_ocurrencia
+from fiscal_calendar_legacy_fixture import legacy_calendar
 
 
 def task(digit=8, period='2026-11'):
@@ -79,7 +80,7 @@ class FiscalCalendarTests(unittest.TestCase):
                 self.assertEqual(result["contexto"]["fuente"], "https://seti.afip.gob.ar/av/seleccionVencimientos.do")
                 self.assertEqual(result["contexto"]["verificado_el"], "2026-12-24")
         unlisted = resolve({"tarea": "IVA", "id_externo": encode_metadata(dict(
-            impuesto="IVA", obligacion="MENSUAL", jurisdiccion="NACIONAL", periodo="2027-01", terminacion=6))})
+            impuesto="IVA", obligacion="MENSUAL", jurisdiccion="NACIONAL", periodo="2027-01", terminacion=6))}, calendar=legacy_calendar())
         self.assertEqual(unlisted["fecha"], "")
         self.assertEqual(unlisted["motivo"], "Calendario oficial no disponible")
 
@@ -226,7 +227,7 @@ class FiscalCalendarTests(unittest.TestCase):
             values = dict(impuesto=tax, obligacion=obligation, jurisdiccion=jurisdiction, periodo=period)
             if digit is not None:
                 values["terminacion"] = digit
-            return resolve({"id_externo": encode_metadata(values)})
+            return resolve({"id_externo": encode_metadata(values)}, calendar=legacy_calendar())
         for digit in range(10):
             expected = "2027-01-05" if digit <= 3 else "2027-01-06" if digit <= 6 else "2027-01-07"
             for tax, period, due in (("AUTONOMOS", "2026-12", expected), ("MONOTRIBUTO", "2027-01", "2027-01-20")):
@@ -302,7 +303,7 @@ class FiscalCalendarTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()) as output:
                 result=announce_release('app.py')
         self.assertEqual(result['revision'],'a'*40)
-        self.assertEqual(result['calendar_entries'],140)
+        self.assertEqual(result['calendar_entries'],287)
         self.assertEqual(len(result['fingerprint']),64)
         self.assertNotIn('DATABASE',output.getvalue())
         announce_release.cache_clear()

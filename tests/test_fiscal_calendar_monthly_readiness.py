@@ -7,6 +7,7 @@ from am_hub_fiscal_calendar_monthly_readiness import monthly_readiness
 from am_hub_fiscal_calendar_comarb_capture import capture_annual_comarb
 from am_hub_fiscal_calendar_arba_capture import capture_arba
 from am_hub_tax_calendar import load_calendar
+from fiscal_calendar_legacy_fixture import legacy_calendar
 from test_fiscal_calendar_comarb_capture import synthetic_pdf, URL, DAY
 from test_fiscal_calendar_arba_capture import fixture
 
@@ -108,7 +109,7 @@ def test_arca_two_explicit_due_months_expand_correct_fiscal_periods():
     # Both due months are in displayed horizon on the December observation.
     requested=["2027-01","2027-02"]
     captures={m:capture_arca(raw,due_month=m,as_of=ARCA_DAY) for m,raw in zip(requested,(JAN,FEB))}
-    result=monthly_readiness(load_calendar(),as_of=ARCA_DAY,horizon_months=3,
+    result=monthly_readiness(legacy_calendar(),as_of=ARCA_DAY,horizon_months=3,
                              arca_due_months=requested,arca_captures=captures)
     auto=["AUTONOMOS","MENSUAL","NACIONAL"];mono=["MONOTRIBUTO","MENSUAL","NACIONAL"]
     for key in (IVA,auto):
@@ -134,7 +135,7 @@ def test_failed_arca_month_preserves_other_month_and_baseline(mutation):
     elif mutation=="wrong_month":captures["2027-01"]["due_month"]="2027-02"
     elif mutation=="wrong_shape":captures["2027-01"]["rows"].pop()
     else:captures["2027-01"]["agenda_updated_at_art"]="2026-12-29T00:00:00"
-    result=monthly_readiness(load_calendar(),as_of=ARCA_DAY,horizon_months=3,
+    result=monthly_readiness(legacy_calendar(),as_of=ARCA_DAY,horizon_months=3,
                              arca_due_months=requested,arca_captures=captures)
     dec=route(result,"2026-12",IVA)
     assert dec["source_state"]==("public_source_unavailable_or_unverified" if mutation=="unavailable" else "public_source_observation_unverified")
