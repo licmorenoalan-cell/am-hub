@@ -304,3 +304,54 @@ def test_native_zero_row_exception_not_available_for_other_consumers(tmp_path):
     raw=native_zero_row(workbook("ventas",[]),"ventas")
     with pytest.raises(ValueError,match="xlsx_physical_layout"):
         inspect_xlsx_envelope(raw,width=28,max_rows=10,max_bytes=100000,max_unpacked=1000000)
+
+
+def anonymous_b(**overrides):
+    values={"Tipo":"6 - Factura B","Tipo Doc. Receptor":99,
+            "Nro. Doc. Receptor":0,"Denominación Receptor":None}
+    values.update(overrides)
+    return row("ventas",**values)
+
+
+@pytest.mark.parametrize("number",[0,None])
+def test_native_factura_b_anonymous_receiver_documentary_only(tmp_path,number):
+    m=packet(tmp_path,observed="2027-01-01",through="2026-12-31",
+             rows={"ventas":[anonymous_b(**{"Nro. Doc. Receptor":number}),row("ventas")],
+                   "compras":[row("compras")]})
+    # Different invoice type makes these exact invoice identities distinct.
+    r=review(tmp_path,m,date(2027,1,1));secure(r)
+    assert r["disposition"]=="observed_query_inventory_matched"
+    assert r["coverage"]=="full_month_query_snapshot"
+    assert r["inventories"]["ventas"]["anonymous_receiver_unverified"]==1
+    assert r["inventories"]["ventas"]["document_type_counts"]=={"6":1,"11":1}
+    assert r["inventories"]["compras"]["anonymous_receiver_unverified"]==0
+    assert r["calculation"]=="HOLD" and r["authority_verified"] is False
+
+
+@pytest.mark.parametrize("overrides",[
+    {"Tipo":"8 - Nota de Crédito B"},{"Tipo":"11 - Factura C"},{"Tipo":"1 - Factura A"},
+    {"Tipo":"777 - Tipo desconocido"},{"Tipo Doc. Receptor":"99"},{"Tipo Doc. Receptor":98},
+    {"Tipo Doc. Receptor":"Consumidor Final"},{"Tipo Doc. Receptor":True},
+    {"Nro. Doc. Receptor":"0"},{"Nro. Doc. Receptor":1},{"Nro. Doc. Receptor":PARTY},
+    {"Nro. Doc. Receptor":False},{"Denominación Receptor":"Identidad inconsistente"},
+])
+def test_anonymous_receiver_does_not_broaden_other_documents_or_ids(tmp_path,overrides):
+    m=packet(tmp_path,rows={"ventas":[anonymous_b(**overrides)],"compras":[row("compras")]})
+    r=review(tmp_path,m);secure(r)
+    assert r["disposition"]=="HOLD"
+
+
+def test_anonymous_code_never_accepted_in_received_or_duplicate_sale(tmp_path):
+    for purchase in (row("compras",**{"Tipo":"6 - Factura B","Tipo Doc. Emisor":99,"Nro. Doc. Emisor":0,"Denominación Emisor":None}),
+                     row("compras",**{"Tipo Doc. Receptor":99,"Nro. Doc. Receptor":0})):
+        m=packet(tmp_path,rows={"ventas":[anonymous_b()],"compras":[purchase]})
+        assert review(tmp_path,m)["disposition"]=="HOLD"
+    m=packet(tmp_path,rows={"ventas":[anonymous_b(),anonymous_b(Fecha="27/12/2026")],"compras":[row("compras")]})
+    assert review(tmp_path,m)["disposition"]=="HOLD"
+
+
+def test_documentary_anonymous_exception_does_not_open_typed_fiscal_ledger():
+    from am_hub_fiscal_iva_typed_sources import _native_xlsx
+    raw=workbook("ventas",[anonymous_b()])
+    with pytest.raises(ValueError):
+        _native_xlsx(raw,"ventas",OWNER,PERIOD,reviewed_count=1)

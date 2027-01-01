@@ -116,6 +116,7 @@ def _workbook(raw, *, owner, side, start, through, count):
         seen = set()
         types = {}
         aliases = 0
+        anonymous_receiver = 0
         unknown_type = 0
         for values in rows:
             row = dict(zip(cols, values))
@@ -135,9 +136,21 @@ def _workbook(raw, *, owner, side, start, through, count):
             serial = number(row["Número Desde"])
             _need(pv > 0 and serial > 0 and serial == number(row["Número Hasta"]))
             party = "Receptor" if side == "ventas" else "Emisor"
-            _need(row[f"Tipo Doc. {party}"] == "CUIT")
-            counterparty = validate_cuit(str(row[f"Nro. Doc. {party}"]))
-            _need(counterparty != owner)
+            doc_type, doc_number = row[f"Tipo Doc. {party}"], row[f"Nro. Doc. {party}"]
+            if side == "ventas" and kind == 6 and type(doc_type) is int and doc_type == 99:
+                # Native Factura B emitted with numeric recipient code 99
+                # and missing/zero document, no denomination. This is only
+                # an anonymous documentary observation, not a CUIT, proof
+                # that identification was unnecessary, or fiscal treatment.
+                _need((doc_number is None or (type(doc_number) is int and doc_number == 0))
+                      and row["Denominación Receptor"] in (None, ""))
+                anonymous_receiver += 1
+            else:
+                _need(doc_type == "CUIT")
+                counterparty = validate_cuit(str(doc_number))
+                _need(counterparty != owner)
+            # Emitted uniqueness belongs to the represented owner's document
+            # number, not to an invented anonymous counterparty.
             key = (kind, pv, serial) if side == "ventas" else (counterparty, kind, pv, serial)
             _need(key not in seen)
             seen.add(key)
@@ -162,6 +175,7 @@ def _workbook(raw, *, owner, side, start, through, count):
             types[str(kind)] = types.get(str(kind), 0) + 1
         _need(len(seen) == count)
         return dict(row_count=count, owner_alias_unverified=aliases,
+                    anonymous_receiver_unverified=anonymous_receiver,
                     unknown_document_type=unknown_type, document_type_counts=types)
     finally:
         workbook.close()
