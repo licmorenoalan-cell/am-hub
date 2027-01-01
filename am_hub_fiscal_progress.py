@@ -171,6 +171,10 @@ def select_period(rows, holds, period):
     A prior monthly open card without a current verified card is only an
     administrative alert. It is not a generated successor, filing or debt.
     """
+    # Streamlit can transiently return None during a widget rerun. This pure
+    # projection never guesses a period (the UI chooses its explicit default).
+    if not isinstance(period, str) or not re.fullmatch(r"20[0-9]{2}(?:-(?:0[1-9]|1[0-2]|H[12]))?", period):
+        return [], [], []
     selected = [r for r in rows if r["Período"] == period]
     blocked = [r for r in holds if r["Período"] in {period, "Sin período verificable"}]
     previous = []
