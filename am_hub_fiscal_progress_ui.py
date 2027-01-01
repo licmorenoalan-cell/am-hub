@@ -3,7 +3,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from am_hub_fiscal_progress import build_board, select_period
-from am_hub_fiscal_stage_key import read_stage_events
+from am_hub_fiscal_status_reader import read_scoped_hold
 from am_hub_fiscal_status import live_enabled
 
 LABEL = "Seguimiento fiscal por cliente y período"
@@ -20,7 +20,7 @@ def _safe_selectbox(st, label, options, default, key, **kwargs):
     return chosen if isinstance(chosen, str) and chosen in options else default
 
 
-def render(st, engine, *, active_admin=None, stage_append=None):
+def render(st, engine, *, active_admin=None, stage_append=None, ledger_engine_factory=None):
     if st.session_state.get("role") != "admin_general":
         return
     st.subheader(LABEL)
@@ -34,7 +34,7 @@ def render(st, engine, *, active_admin=None, stage_append=None):
         allowed = {r["cliente"] for r in snapshot["clients"] if isinstance(r.get("cliente"), str)}
         ledger_unavailable = []
         def read_events(keys):
-            result = read_stage_events(engine, keys, role=st.session_state.get("role"))
+            result = read_scoped_hold(ledger_engine_factory, keys, role=st.session_state.get("role"))
             if result is None and live_enabled():
                 ledger_unavailable.append(True)
             return result
