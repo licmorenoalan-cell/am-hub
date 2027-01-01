@@ -176,3 +176,62 @@ def test_ui_passes_only_dedicated_factory_and_exact_card_keys(monkeypatch):
     seen.clear()
     ui.render(Stub(),generic)
     assert seen==[(None,keys_expected,"admin_general")]
+
+
+@pytest.mark.parametrize("jurisdiction,label", [
+    ("CABA", "AGIP - CABA"),
+    ("BUENOS AIRES", "ARBA - Buenos Aires"),
+])
+def test_local_full_authority_label_matches_canonical_route_without_changing_profile(jurisdiction, label):
+    s = snapshot(item("IIBB", "MENSUAL", jurisdiction, "2026-12", "A",
+                      iibb_regimen="Local", iibb_jurisdiccion=label))
+    original = deepcopy(s)
+    canonical = deepcopy(s)
+    canonical["profiles"][0]["iibb_jurisdiccion"] = jurisdiction
+    plan = run(s)["plans"][0]
+    expected = run(canonical)["plans"][0]
+    assert plan["id"] == expected["id"]
+    # Raw profile revision remains separately bound, no data normalization.
+    assert plan["revision"] != expected["revision"]
+    assert plan["display"] == expected["display"]
+    assert plan["display"]["Vencimiento oficial"] != "No verificado"
+    assert plan["display"]["Estado plan"] == "Requiere adquisición supervisada"
+    assert plan["display"]["Ejecución"] == "No programada"
+    assert all(plan["display"][field] == "No verificado" for field in EVIDENCE)
+    assert s == original
+
+
+@pytest.mark.parametrize("route,regime,label", [
+    (("IIBB", "MENSUAL", "CABA"), "", "AGIP - CABA"),
+    (("IIBB", "MENSUAL", "CABA"), "Convenio Multilateral", "AGIP - CABA"),
+    (("IIBB", "MENSUAL", "CABA"), "Local", "ARBA - Buenos Aires"),
+    (("IIBB", "MENSUAL", "CABA"), "Local", "AGIP"),
+    (("IIBB", "MENSUAL", "CABA"), "Local", "AGIP - CABA / otro"),
+    (("IIBB", "MENSUAL", "CABA"), "Local", ""),
+    (("IIBB", "MENSUAL", "BUENOS AIRES"), "Local", "AGIP - CABA"),
+    (("IIBB", "MENSUAL", "BUENOS AIRES"), "Local", "ARBA"),
+    (("IIBB", "CM03", "COMARB"), "Convenio Multilateral", "AGIP - CABA"),
+    (("IIBB", "CM03", "COMARB"), "Convenio Multilateral", "901 - CABA"),
+])
+def test_unknown_wrong_regime_or_noncatalog_label_cannot_supply_official_due(route, regime, label):
+    s = snapshot(item(*route, "2026-12", "A", iibb_regimen=regime, iibb_jurisdiccion=label))
+    row = run(s)["plans"][0]["display"]
+    assert row["Estado plan"] == "HOLD"
+    assert row["Vencimiento oficial"] == "No verificado"
+    assert row["Fuente oficial"] == "No verificada"
+    assert row["Ejecución"] == "No programada"
+    assert "régimen y jurisdicción" in row["Próximo paso"]
+
+
+def test_local_known_label_does_not_clear_legacy_identity_hold_or_unverified_iva():
+    s = snapshot(item("IIBB", "MENSUAL", "CABA", "2026-12", "A",
+                      iibb_regimen="Local", iibb_jurisdiccion="AGIP - CABA"))
+    s["tasks"].append(dict(s["tasks"][0], id="legacy", id_externo="legacy"))
+    out = run(s)
+    assert out["plans"][0]["display"]["Estado plan"] == "HOLD"
+    assert out["plans"][0]["id"] is None
+    assert out["identity_holds"]
+    s = snapshot(item("IVA", "MENSUAL", "NACIONAL", "2026-12", "A",
+                      condicion_iva="", iibb_regimen="Local", iibb_jurisdiccion="AGIP - CABA"))
+    row = run(s)["plans"][0]["display"]
+    assert row["Estado plan"] == "HOLD" and row["Vencimiento oficial"] == "No verificado"

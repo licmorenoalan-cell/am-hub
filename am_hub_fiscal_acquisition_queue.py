@@ -68,7 +68,19 @@ def _regime_ok(profile, route):
                 {"condicion_iva": "Monotributo"} if tax == "MONOTRIBUTO" else
                 {"iibb_regimen": "Convenio Multilateral" if obligation in {"CM03", "CM05"} else "Local",
                  "iibb_jurisdiccion": juris} if tax == "IIBB" else {})
-    return all(normalized_name(profile.get(key)) == normalized_name(value) for key, value in expected.items())
+    # Existing profile import/fixtures use these full local authority labels
+    # (see constancia parser and tax calendar regression). They describe the
+    # same local jurisdictions, not a different tax regime. Do not infer from
+    # prefixes, substrings, a CM sede, or an absent/unrecognized field.
+    local_labels = {"CABA": "AGIP - CABA", "BUENOS AIRES": "ARBA - Buenos Aires"}
+    for key, value in expected.items():
+        actual = normalized_name(profile.get(key))
+        accepted = {normalized_name(value)}
+        if key == "iibb_jurisdiccion" and obligation == "MENSUAL" and juris in local_labels:
+            accepted.add(normalized_name(local_labels[juris]))
+        if actual not in accepted:
+            return False
+    return True
 
 
 def build_acquisition_plan(snapshot, *, role, allowed, now, calendar=None, event_reader=None):
