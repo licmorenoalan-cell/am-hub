@@ -235,3 +235,48 @@ def test_local_known_label_does_not_clear_legacy_identity_hold_or_unverified_iva
                       condicion_iva="", iibb_regimen="Local", iibb_jurisdiccion="AGIP - CABA"))
     row = run(s)["plans"][0]["display"]
     assert row["Estado plan"] == "HOLD" and row["Vencimiento oficial"] == "No verificado"
+
+
+@pytest.mark.parametrize("make", [iva, mono])
+def test_overdue_plan_requires_current_official_status_first_but_due_today_is_not_overdue(make):
+    from datetime import date, timedelta
+    s = snapshot(make())
+    due = date.fromisoformat(s["tasks"][0]["fecha_limite"])
+    on_due = datetime.combine(due, datetime.min.time(), tzinfo=ART)
+    today = run(s, on_due)["plans"][0]["display"]
+    assert today["Ventana"] == "Vence hoy"
+    assert today["Estado plan"] == "Requiere adquisición supervisada"
+    assert today["Ejecución"] == "No programada"
+
+    tomorrow = run(s, on_due + timedelta(days=1))["plans"][0]["display"]
+    assert tomorrow["Ventana"] == "Vencida"
+    assert tomorrow["Estado plan"] == "HOLD"
+    assert tomorrow["Vencimiento oficial"] == due.isoformat()
+    assert "verificar presentación si corresponde" in tomorrow["Próximo paso"]
+    assert "imputación vigente" in tomorrow["Próximo paso"]
+    assert tomorrow["Ejecución"] == "No programada"
+    assert all(tomorrow[k] == "No verificado" for k in EVIDENCE)
+
+    s["tasks"][0]["estado"] = "Finalizada"
+    historical = run(s, on_due + timedelta(days=1))["plans"][0]["display"]
+    assert historical["Estado plan"] == "Histórico"
+    assert historical["DDJJ/acuse"] == "No verificado"
+    assert historical["Pago"] == "No verificado"
+    assert historical["Ejecución"] == "No programada"
+
+
+def test_overdue_plan_preserves_existing_observed_blocker():
+    from datetime import date, timedelta, timezone
+    from hashlib import sha256
+    s = snapshot(iva())
+    due = date.fromisoformat(s["tasks"][0]["fecha_limite"])
+    now = datetime.combine(due + timedelta(days=1), datetime.min.time(), tzinfo=ART)
+    key = stage_card_key(s["profiles"][0]["id"], s["tasks"][0]["id"], "IVA", "MENSUAL", "NACIONAL", "2026-12")
+    row = dict(obligation=key, observed=(now - timedelta(minutes=1)).astimezone(timezone.utc).isoformat(timespec="microseconds"),
+               operation="read", state="sesion_pausada", evidence="", source="authorized_operator")
+    row["event_id"] = sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
+    out = run(s, now, event_reader=lambda _: [row])["plans"][0]["display"]
+    assert out["Estado plan"] == "HOLD"
+    assert out["Próximo paso"] == "Resolver observación operadora; no acredita consulta, adquisición ni trámite."
+    assert "declarada por operador" in out["Observación operadora"]
+    assert out["DDJJ/acuse"] == "No verificado"

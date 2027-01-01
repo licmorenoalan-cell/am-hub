@@ -199,6 +199,13 @@ def build_acquisition_plan(snapshot, *, role, allowed, now, calendar=None, event
                     reason = "Resolver observación operadora; no acredita consulta, adquisición ni trámite."
                 elif stage["Adquisición"] != "No verificado":
                     reason = "Completar y revisar originales del período; adquisición parcial no es preliquidación."
+                elif base["Ventana"] == "Vencida":
+                    # An overdue administrative card is not proof that the
+                    # obligation was unfiled/unpaid. Before any new acquisition
+                    # or repeated step, verify the current official status.
+                    reason = ("Vencimiento transcurrido: verificar presentación si corresponde, "
+                              "cargo/saldo, imputación vigente y posibles prórrogas con permiso de consulta. "
+                              "No repetir ni iniciar trámites automáticamente.")
                 elif base["Ventana"] == "Fuera de ventana":
                     base["Estado plan"] = "Esperar ventana"
                     reason = "Esperar inicio sugerido; no hay tarea de ejecución programada."
