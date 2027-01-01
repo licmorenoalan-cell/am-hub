@@ -100,9 +100,19 @@ dentro del filtro, número/punto positivos y únicos, tipos observados,
 CUIT de contraparte, receptor propio de compras y cantidad exacta según
 la consulta revisada. DNI con los dígitos embebidos del CUIT se cuenta
 como **alias no acreditado**, nunca se convierte automáticamente en
-CUIT. Este lector exige que la contraparte indique CUIT válido en cada
-comprobante; Consumidor Final y otros tipos de identificación de
-contraparte no están soportados y bloquean el inventario para revisión.
+CUIT. Este lector exige CUIT válido de la contraparte, salvo la excepción
+documental estricta observada en Factura B emitida (tipo 6): receptor
+con código numérico 99, número de documento numérico cero o vacío y
+denominación vacía. Se informa por separado la cantidad
+`anonymous_receiver_unverified`; no se crea un CUIT, no se atribuye una
+identidad ni se presume cumplimiento de los requisitos de identificación,
+computabilidad o tratamiento fiscal. La excepción no se aplica a otros
+tipos de comprobante, notas de crédito o compras; código textual, número
+no cero o denominación contradictoria siguen en HOLD. La tabla oficial ARCA de [tipos de documento, p.7](https://www.arca.gob.ar/iva/documentos/Libro-IVA-Digital-Tablas-del-Sistema.pdf)
+incluye el código 99 para receptores sin identificar/venta global diaria,
+y las [especificaciones del Libro IVA Digital, p.8](https://www.afip.gob.ar/iva/documentos/libro-iva-digital-especificaciones.pdf)
+admiten número cero bajo dicho código. Es una referencia documental,
+no una verificación de los umbrales o requisitos legales de esta venta.
 Un tipo de comprobante desconocido se conserva únicamente como
 excepción agregada. Se validan celdas numéricas presentes, no su
 computabilidad fiscal, signo, alícuota ni conciliación de los

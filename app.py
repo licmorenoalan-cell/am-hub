@@ -2964,6 +2964,17 @@ def _fiscal_stage_ingest_engine():
                                        "options": "-c statement_timeout=3000"})
 
 
+@st.cache_resource(show_spinner=False)
+def _fiscal_status_reader_engine():
+    # Exact dedicated reader only. Never fall back to shared app/registry/ingest.
+    dsn = os.getenv("AMHUB_FISCAL_STATUS_READ_DATABASE_URL", "")
+    if not dsn:
+        raise RuntimeError("Lector fiscal no configurado.")
+    return create_engine(normalizar_database_url(dsn), pool_pre_ping=True, hide_parameters=True,
+                         connect_args={"connect_timeout": 3, "sslmode": "verify-full",
+                                       "options": "-c statement_timeout=3000"})
+
+
 def _append_fiscal_stage_hold(actor, session, intent, binding):
     from am_hub_fiscal_stage_ingest import append_hold
     return append_hold(_fiscal_stage_ingest_engine(), actor, session, intent, binding)
@@ -19418,14 +19429,16 @@ def render_liquidaciones_fiscales(cliente_fijo="", modo="admin"):
     status_label = "Estado de automatización fiscal"
     from am_hub_fiscal_progress_ui import LABEL as progress_label
     from am_hub_fiscal_rollover import LABEL as rollover_label
+    from am_hub_fiscal_acquisition_queue import LABEL as acquisition_label
     if st.session_state.get("role") == "admin_general":
         flows.append(pilot_label)
         if modo == "admin" and not cliente_fijo:
             flows.append(progress_label)
             flows.append(rollover_label)
-        from am_hub_fiscal_status import live_enabled
-        if live_enabled():
-            flows.append(status_label)
+            flows.append(acquisition_label)
+            from am_hub_fiscal_status import live_enabled
+            if live_enabled():
+                flows.append(status_label)
     flujo = st.radio("Flujo de trabajo", flows, horizontal=True, key="fiscal_flujo")
     if flujo == link_label:
         if modo == "admin" and not cliente_fijo:
@@ -19434,37 +19447,29 @@ def render_liquidaciones_fiscales(cliente_fijo="", modo="admin"):
     if flujo == pilot_label:
         render_pilot(st)
         return
-    if flujo == progress_label:
+    if flujo in (progress_label, status_label):
         if st.session_state.get("role") == "admin_general" and modo == "admin" and not cliente_fijo:
             from am_hub_fiscal_progress_ui import render as render_progress
             if not usar_postgres():
                 st.warning("El seguimiento fiscal requiere la base compartida PostgreSQL.")
                 return
-            render_progress(st, get_postgres_engine(), active_admin=_fiscal_operator_active_admin, stage_append=_append_fiscal_stage_hold)
+            render_progress(st, get_postgres_engine(), active_admin=_fiscal_operator_active_admin if flujo == progress_label else None,
+                            stage_append=_append_fiscal_stage_hold if flujo == progress_label else None,
+                            ledger_engine_factory=_fiscal_status_reader_engine)
+        return
+    if flujo == acquisition_label:
+        if st.session_state.get("role") == "admin_general" and modo == "admin" and not cliente_fijo:
+            from am_hub_fiscal_acquisition_queue_ui import render as render_acquisition
+            if usar_postgres():
+                render_acquisition(st, get_postgres_engine(), ledger_engine_factory=_fiscal_status_reader_engine)
+            else:
+                st.warning("La agenda fiscal requiere la base compartida PostgreSQL.")
         return
     if flujo == rollover_label:
         if st.session_state.get("role") == "admin_general" and modo == "admin" and not cliente_fijo:
             from am_hub_fiscal_rollover_ui import render as render_rollover
             if usar_postgres():
                 render_rollover(st, get_postgres_engine(), _fiscal_operator_active_admin)
-        return
-    if flujo == status_label:
-        from am_hub_fiscal_status import overview
-        from sqlalchemy.exc import SQLAlchemyError
-        st.caption("Solo lectura. Los estados no presentan declaraciones, pagan ni envían avisos.")
-        engine = get_postgres_engine()
-        if engine is None:
-            st.warning("Registro fiscal no configurado.")
-            return
-        try:
-            rows = overview(engine, role=st.session_state.get("role"), enabled=True)
-        except SQLAlchemyError:
-            st.warning("Registro fiscal no disponible. Verificá la migración y el permiso de lectura.")
-            return
-        if rows:
-            st.dataframe(rows, hide_index=True)
-        else:
-            st.info("Todavía no hay eventos autorizados.")
         return
     clientes = [cliente_fijo] if cliente_fijo else clientes_visibles_para_usuario()
     if not clientes:
