@@ -42,7 +42,7 @@ def test_real_entrypoint_wipes_prod_state_rejects_all_non_sample_and_stays_isola
         app.run()
         no_prod(app)
         assert mono.GRANT not in app.session_state and not calls
-        for user,password in [("admin","real-password-not-known"),("demo","education-example"),(mono.EXAMPLE_USERNAME,"wrong"),("wrong",mono.EXAMPLE_PASSWORD),("unicode🔐","ñ")]*2:
+        for user,password in [("admin","real-password-not-known"),("demo","education-example"),(mono.EXAMPLE_USERNAME,"wrong"),("wrong",mono.EXAMPLE_PASSWORD),("unicode🔐","ñ"),(mono.EXAMPLE_USERNAME,"Visita-Mono-2027")]*2:
             attempt(app,user,password)
             assert app.error and mono.GRANT not in app.session_state and not calls
             no_prod(app)
@@ -97,7 +97,7 @@ def test_grant_expiry_version_and_types():
     assert mono.valid_grant(grant,10.0)
     assert mono.valid_grant(grant,11)
     assert not mono.valid_grant(grant,grant[2])
-    for bad in [None,True,{"role":"admin_general"},("old",10,2710),(mono.VERSION,True,2701),(mono.VERSION,10,99999),(mono.VERSION,float("nan"),float("inf"))]:
+    for bad in [None,True,{"role":"admin_general"},("old",10,2710),("mono-2027-01-v1",10,2710),(mono.VERSION,True,2701),(mono.VERSION,10,99999),(mono.VERSION,float("nan"),float("inf"))]:
         assert not mono.valid_grant(bad,11)
 
 def test_no_remote_content_or_permission_in_nested_frame():
@@ -118,7 +118,7 @@ def test_no_remote_content_or_permission_in_nested_frame():
     assert "addEventListener('click',()=>route(b.dataset.target))" in source
     assert "MUESTRA · NO PAGABLE" in source and "no está operativa" in source
 
-def test_exact_public_pair_rejected_before_real_user_lookup():
+def test_reserved_demo_user_rejected_before_real_user_lookup():
     """Run the actual production login-submit branch as code with test doubles."""
     tree=ast.parse(Path("app.py").read_text())
     login=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=="login")
@@ -132,8 +132,11 @@ def test_exact_public_pair_rejected_before_real_user_lookup():
         return {}
     context={"st":SimpleNamespace(error=errors.append),"load_users":load_users}
     exec(compiled,context)
-    context["run"](mono.EXAMPLE_USERNAME,mono.EXAMPLE_PASSWORD)
-    assert not lookups and "demostración" in errors[-1]
+    assert mono.EXAMPLE_PASSWORD=="demo2027"
+    assert not mono.example_matches(mono.EXAMPLE_USERNAME,"Visita-Mono-2027")
+    for code in (mono.EXAMPLE_PASSWORD,"Visita-Mono-2027","any-other-value"):
+        context["run"](mono.EXAMPLE_USERNAME,code)
+        assert not lookups and "demostración" in errors[-1]
     context["run"]("ordinary-user","wrong-password")
     assert len(lookups)==1 and "incorrectos" in errors[-1]
 
