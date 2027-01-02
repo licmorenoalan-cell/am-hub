@@ -9,6 +9,7 @@ from am_hub_fiscal_card_schedule import ROUTE, CLOSED, TZ
 from am_hub_fiscal_progress import _build_board, EVIDENCE
 from am_hub_fiscal_stage_key import stage_card_key
 from am_hub_fiscal_upcoming import normalized_name
+from am_hub_fiscal_regime import profile_regime_matches
 from am_hub_tax_calendar import encode_metadata, load_calendar, resolve
 
 LABEL = "Agenda de preparación por vencimiento"
@@ -63,24 +64,7 @@ def _digest(*items):
 
 
 def _regime_ok(profile, route):
-    tax, obligation, juris = route
-    expected = ({"condicion_iva": "Responsable inscripto"} if tax == "IVA" else
-                {"condicion_iva": "Monotributo"} if tax == "MONOTRIBUTO" else
-                {"iibb_regimen": "Convenio Multilateral" if obligation in {"CM03", "CM05"} else "Local",
-                 "iibb_jurisdiccion": juris} if tax == "IIBB" else {})
-    # Existing profile import/fixtures use these full local authority labels
-    # (see constancia parser and tax calendar regression). They describe the
-    # same local jurisdictions, not a different tax regime. Do not infer from
-    # prefixes, substrings, a CM sede, or an absent/unrecognized field.
-    local_labels = {"CABA": "AGIP - CABA", "BUENOS AIRES": "ARBA - Buenos Aires"}
-    for key, value in expected.items():
-        actual = normalized_name(profile.get(key))
-        accepted = {normalized_name(value)}
-        if key == "iibb_jurisdiccion" and obligation == "MENSUAL" and juris in local_labels:
-            accepted.add(normalized_name(local_labels[juris]))
-        if actual not in accepted:
-            return False
-    return True
+    return profile_regime_matches(profile, route)
 
 
 def build_acquisition_plan(snapshot, *, role, allowed, now, calendar=None, event_reader=None):

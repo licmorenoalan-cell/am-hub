@@ -30,3 +30,15 @@ that has already been created through the independent administrative flow.
 
 Authorization and initial deployment of this code are distinct from enabling
 the new writer and creating actual rows. The first live use is preview-only.
+
+### Vocabulario de jurisdicción local
+
+La comparación explícita de régimen de la ficha comparte el mismo catálogo de
+etiquetas que la Agenda de preparación y el cotejo documental de cobertura:
+`Local` con `CABA` o `AGIP - CABA`, y `Local` con `BUENOS AIRES` o
+`ARBA - Buenos Aires`. No se infieren otras jurisdicciones, sedes de Convenio,
+régimen ni inscripciones; las etiquetas incompletas, contradictorias,
+desconocidas o ausentes siguen bloqueadas. No se reescriben fichas, ni se
+habilita la creación automática. La vista usa el valor realmente almacenado
+en su revisión/CAS. El alta de una nueva inscripción conserva su propia
+revisión y controles.
