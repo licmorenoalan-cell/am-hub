@@ -159,10 +159,30 @@ def test_opaque_srcdoc_browser_navigation_without_url_or_requests():
                 frame=page.frame_locator("iframe")
                 assert page.locator("iframe").get_attribute("sandbox")=="allow-scripts"
                 assert frame.locator("#inicio").is_visible()
+                assert len(page.frames)==2
+                child=page.frames[1]
+                original_top=page.url
+                # In Chromium OOPIF the Playwright Frame.url metadata may be
+                # empty even when the live document is about:srcdoc. Verify the
+                # actual document and opaque origin, not browser bookkeeping.
+                proof=child.evaluate("""() => {
+                    window.__monoTestDocument = document;
+                    let parentDenied=false;
+                    try { void parent.document; } catch (e) { parentDenied=e.name==='SecurityError'; }
+                    return [document.URL, window.origin, parentDenied];
+                }""")
+                assert proof==["about:srcdoc","null",True]
+                navigations=[]
+                page.on("framenavigated",lambda event:navigations.append(event))
                 for target,label in [("inicio","Inicio"),("impuestos","Impuestos"),("finanzas","Cash Flow"),("documentos","Documentación"),("plan","Plan de trabajo")]:
                     frame.get_by_role("navigation",name="Menú").locator(f'button[data-target="{target}"]').click()
                     assert frame.locator("#"+target).is_visible()
                     assert frame.locator("main section:visible").count()==1
-                    assert len(page.frames)==2 and page.frames[1].url=="about:srcdoc"
+                    assert len(page.frames)==2 and page.frames[1] is child and page.url==original_top
+                    assert child.evaluate("""() => [document.URL,window.origin,window.__monoTestDocument===document]""")==["about:srcdoc","null",True]
+                # Some engines publish the initial OOPIF Frame.url metadata
+                # late. Any such event must identify the *same* opaque child;
+                # the live same-document assertion excludes all navigation.
+                assert all(event is child for event in navigations)
                 assert not errors and not requests
                 context.close()
