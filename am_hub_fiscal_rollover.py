@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 
 from am_hub_fiscal_progress import explicit, _identity_reasons, _client_label
+from am_hub_fiscal_regime import profile_regime_matches
 from am_hub_fiscal_upcoming import MONTHLY, CLOSED, normalized_name, _positive_int, project_upcoming
 from am_hub_tax_calendar import is_fiscal, load_calendar, metadata, shift_period
 from am_hub_tasks import construir_siguiente_ocurrencia
@@ -93,11 +94,7 @@ def propose(snapshot, *, role, allowed, today=None, calendar=None):
         if problems:
             add("Bloqueada"," ".join(problems)); continue
         profile = next(p for p in profiles if p["id"]==profile_id)
-        expected = ({"iibb_regimen": "Convenio Multilateral" if route[1]=="CM03" else "Local",
-                     "iibb_jurisdiccion": route[2]} if route[0]=="IIBB" else
-                    {"condicion_iva": "Responsable inscripto"} if route[0]=="IVA" else
-                    {"condicion_iva": "Monotributo"} if route[0]=="MONOTRIBUTO" else {})
-        if any(normalized_name(profile.get(k))!=normalized_name(v) for k,v in expected.items()):
+        if not profile_regime_matches(profile, route):
             add("Bloqueada","Régimen fiscal de la ficha no confirmado o incompatible."); continue
         series = old.get("serie_id")
         if not isinstance(series,str) or not series.strip() or series.strip()!=series:

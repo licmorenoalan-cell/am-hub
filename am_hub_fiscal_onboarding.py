@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import re
+from am_hub_fiscal_regime import expected_profile_regime, profile_regime_matches
 from am_hub_tax_calendar import (apply_resolution, context, encode_metadata,
                                  is_fiscal, load_calendar, metadata, resolve)
 
@@ -134,12 +135,10 @@ def reconcile_documented_coverage(name, cuit, tax, period, *, clients, profiles,
     if sum(r.get("id") == profile["id"] for r in profiles) != 1:
         return result("identidad_duplicada")
 
-    expected_regime = ({"iibb_regimen": "Convenio Multilateral" if tax_id[1] == "CM03" else "Local",
-                        "iibb_jurisdiccion": tax_id[2]} if tax_id[0] == "IIBB" else
-                       {"condicion_iva": "Responsable inscripto" if tax_id[0] == "IVA" else "Monotributo"})
+    expected_regime = expected_profile_regime(tax_id)
     if any(not _key(profile.get(k)) for k in expected_regime):
         return result("regimen_sin_confirmar")
-    if any(_key(profile[k]) != _key(v) for k, v in expected_regime.items()):
+    if not profile_regime_matches(profile, tax_id, normalize=_key):
         return result("regimen_no_coincide")
     matched, other_month, ambiguous = [], [], False
     for card in tasks:
