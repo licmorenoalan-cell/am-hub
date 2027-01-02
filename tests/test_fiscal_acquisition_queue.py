@@ -280,3 +280,97 @@ def test_overdue_plan_preserves_existing_observed_blocker():
     assert out["Próximo paso"] == "Resolver observación operadora; no acredita consulta, adquisición ni trámite."
     assert "declarada por operador" in out["Observación operadora"]
     assert out["DDJJ/acuse"] == "No verificado"
+
+
+def test_autonomos_identity_exceptions_reconcile_existing_eight_plus_two_and_unknown():
+    # Eight personal profiles, one corporate holder, one missing personal
+    # profile; all ten cards are administrative En revisión only.
+    cases = [
+        item("AUTONOMOS", "MENSUAL", "NACIONAL", "2026-12", str(i),
+             prefix=f"20123456{i:02d}", condicion_iva="Responsable inscripto")
+        for i in range(9)
+    ]
+    cases[8] = item("AUTONOMOS", "MENSUAL", "NACIONAL", "2026-12", "8",
+                    prefix="3012345678", condicion_iva="Responsable inscripto")
+    cases.append(item("AUTONOMOS", "MENSUAL", "NACIONAL", "2026-12", "9",
+                      prefix="2012345699", condicion_iva="Responsable inscripto"))
+    s = snapshot(*cases)
+    s["profiles"].pop()
+    for task in s["tasks"]:
+        task["estado"] = "En revisión"
+    s["tasks"][8]["fecha_limite"] = "2027-01-06"
+    s["tasks"][9]["fecha_limite"] = None
+    original = deepcopy(s)
+    seen=[]
+    result = run(s, event_reader=lambda keys: seen.extend(keys))
+    assert len(result["plans"]) == 8
+    assert len(seen) == 8
+    holds = result["identity_holds"]
+    assert sum(h["Tarjetas"] for h in holds) == 2
+    assert all(h["Estado plan"] == "HOLD" and h["Impuesto"] == "AUTONOMOS"
+               and h["Período"] == "2026-12" for h in holds)
+    assert {h["Estado tarjeta / vencimiento registrado (no validado)"] for h in holds} == {
+        "En revisión · 2027-01-06 (1)", "En revisión · No registrado (1)"}
+    assert all(h[k] == "No verificado" for h in holds for k in EVIDENCE)
+    assert any("persona humana" in h["Motivo"] for h in holds)
+    assert any("ausente" in h["Motivo"] for h in holds)
+    assert s == original
+    payload = json.dumps(holds)
+    assert all(secret not in payload for secret in ("private-card", "private-profile", "private-series", "12345678901"))
+    # No invented month/tax or binding for a legacy row.
+    s["tasks"].append(dict(s["tasks"][9], id="private-legacy", id_externo="legacy",
+                           estado="Finalizada"))
+    output = run(s)
+    assert any(h["Período"] == "Sin período verificable" and
+               h["Impuesto"] == "Sin impuesto verificable" for h in output["identity_holds"])
+
+
+def test_agenda_filter_includes_hold_only_tax_and_client_without_private_fields(monkeypatch):
+    import am_hub_fiscal_acquisition_queue_ui as ui
+    s = snapshot(iva(), item("AUTONOMOS", "MENSUAL", "NACIONAL", "2026-12", "B",
+                             prefix="3012345689"))
+    s["tasks"][1]["estado"] = "En revisión"
+    s["tasks"][1]["fecha_limite"] = "2027-01-07"
+    monkeypatch.setattr(ui, "snapshot_acquisition", lambda engine: s)
+    monkeypatch.setattr(ui, "live_enabled", lambda: False)
+    monkeypatch.setattr(ui, "read_scoped_hold", lambda *a, **kw: None)
+    class Stub:
+        session_state = {"role":"admin_general"}
+        def __init__(self):
+            self.tables=[]; self.markdowns=[]
+        def subheader(self,*a): pass
+        def caption(self,*a): pass
+        def info(self,*a): pass
+        def warning(self,*a): pytest.fail("Unexpected read error")
+        def markdown(self, label): self.markdowns.append(label)
+        def dataframe(self, rows, **kw): self.tables.append(rows)
+        def selectbox(self,label,opts,index=0,**kw):
+            choices={"Período":"2026-12","Impuesto":"AUTONOMOS","Cliente":"Cliente ficticio B"}
+            result=choices.get(label,opts[index])
+            assert result in opts
+            return result
+    stub=Stub()
+    ui.render(stub,object())
+    assert len(stub.tables) == 1
+    assert stub.tables[0][0]["Cliente"] == "Cliente ficticio B"
+    assert stub.tables[0][0]["Estado tarjeta / vencimiento registrado (no validado)"] == "En revisión · 2027-01-07 (1)"
+    assert any("1 con período explícito / 0" in h for h in stub.markdowns)
+    assert all(k not in json.dumps(stub.tables) for k in ("private-card","private-profile","private-series"))
+    # An unrelated known month does not leak into December selection.
+    # Unknown legacy metadata is separately displayed, not attributed to Dec.
+    s["tasks"].append(dict(s["tasks"][1], id="private-previous",
+                           id_externo=encode_metadata(dict(impuesto="AUTONOMOS",
+                                                          obligacion="MENSUAL",
+                                                          jurisdiccion="NACIONAL",
+                                                          periodo="2026-11"))))
+    s["tasks"].append(dict(s["tasks"][1], id="private-legacy", id_externo="legacy"))
+    stub=Stub()
+    ui.render(stub, object())
+    assert len(stub.tables) == 2
+    assert {r["Período"] for r in stub.tables[0]} == {"2026-12"}
+    assert {r["Período"] for r in stub.tables[1]} == {"Sin período verificable"}
+    assert any("1 con período explícito / 1" in h for h in stub.markdowns)
+    assert any("no imputadas al mes seleccionado" in h for h in stub.markdowns)
+    from types import SimpleNamespace
+    monkeypatch.setattr(ui,"snapshot_acquisition",lambda _:pytest.fail("Unauthorized read"))
+    ui.render(SimpleNamespace(session_state={"role":"cliente"}),object())

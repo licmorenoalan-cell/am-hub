@@ -36,28 +36,42 @@ def render(st, engine, *, ledger_engine_factory=None):
     periods = sorted({r["Período"] for r in rows} | {r["Período"] for r in result["identity_holds"]}, reverse=True)
     period = _safe_selectbox(st, "Período", [""] + periods, "", "fiscal_preparation_period", format_func=lambda x: x or "Todos")
     rows = [r for r in rows if not period or r["Período"] == period]
-    tax = _safe_selectbox(st, "Impuesto", [""] + sorted({r["Impuesto"] for r in rows}), "", "fiscal_preparation_tax", format_func=lambda x: x or "Todos")
+    holds = [h for h in result["identity_holds"] if not period or h["Período"] in {period, "Sin período verificable"}]
+    unknown = "Sin impuesto verificable"
+    tax = _safe_selectbox(st, "Impuesto", [""] + sorted({r["Impuesto"] for r in rows + holds}), "", "fiscal_preparation_tax", format_func=lambda x: x or "Todos")
     rows = [r for r in rows if not tax or r["Impuesto"] == tax]
-    options = [""] + sorted({r["Cliente"] for r in rows})
+    # Unclassified cards remain explicitly visible under any selected tax:
+    # selecting a route cannot establish that unstructured cards are unrelated.
+    holds = [h for h in holds if not tax or h["Impuesto"] in {tax, unknown}]
+    options = [""] + sorted({r["Cliente"] for r in rows + holds})
     client = _safe_selectbox(st, "Cliente", options, "", "fiscal_preparation_client", format_func=lambda x: x or "Todos")
     rows = [r for r in rows if not client or r["Cliente"] == client]
+    holds = [h for h in holds if not client or h["Cliente"] == client]
     state = _safe_selectbox(st, "Estado del plan", ["Activas / bloqueadas", ""]+sorted({r["Estado plan"] for r in rows}), "Activas / bloqueadas", "fiscal_preparation_state", format_func=lambda x: x or "Todos")
     if state == "Activas / bloqueadas":
         rows = [r for r in rows if r["Estado tarjeta"].casefold() not in CLOSED]
     elif state:
         rows = [r for r in rows if r["Estado plan"] == state]
-    st.markdown(f"**Obligaciones en esta selección · {len(rows)}**")
+    st.markdown(f"**Tarjetas proyectadas en esta selección · {len(rows)}**")
     if rows:
         # Decision-critical fields first; technical stage evidence remains separate.
-        leading = ("Vencimiento oficial", "Cliente", "Impuesto", "Obligación", "Jurisdicción", "Período", "Ventana", "Estado plan", "Próximo paso", "Capacidad", "Inicio sugerido de preparación", "Ejecución")
+        leading = ("Vencimiento oficial", "Cliente", "Impuesto", "Obligación", "Jurisdicción", "Período", "Estado tarjeta", "Ventana", "Estado plan", "Próximo paso", "Capacidad", "Inicio sugerido de preparación", "Ejecución")
         ordered = [{**{k:r[k] for k in leading}, **{k:v for k,v in r.items() if k not in leading}} for r in rows]
         st.dataframe(ordered, hide_index=True, use_container_width=True)
     else:
         st.caption("Sin filas en esta selección; no prueba ausencia de obligaciones.")
-    # Unstructured/duplicate obligations have no trustworthy tax filter. Show
-    # separately and do not discard unknowns when applying the display filters.
-    holds = [h for h in result["identity_holds"] if not period or h["Período"] in {period, "Sin período verificable"}]
-    st.markdown(f"**Bloqueos de identidad o alcance · {len(holds)}**")
-    if holds:
-        st.dataframe(holds, hide_index=True, use_container_width=True)
+    # Count cards, not just groups, and distinguish known-period exceptions
+    # from unclassified inventory. The plan-state filter applies only above.
+    exact = sum(h["Tarjetas"] for h in holds if h["Período"] != "Sin período verificable")
+    unknown_count = sum(h["Tarjetas"] for h in holds if h["Período"] == "Sin período verificable")
+    st.markdown(f"**Tarjetas no proyectables · {exact} con período explícito / {unknown_count} sin período verificable**")
+    st.caption("Excepciones de identidad o alcance. Se incluyen aunque el filtro del estado del plan oculte otras tarjetas; una fila puede agrupar varias tarjetas. No acreditan una obligación única, fecha oficial ni evidencia documental.")
+    known_holds = [h for h in holds if h["Período"] != "Sin período verificable"]
+    unknown_holds = [h for h in holds if h["Período"] == "Sin período verificable"]
+    if known_holds:
+        st.markdown("**Excepciones con período explícito**")
+        st.dataframe(known_holds, hide_index=True, use_container_width=True)
+    if unknown_holds:
+        st.markdown("**Excepciones sin período confirmado (no imputadas al mes seleccionado)**")
+        st.dataframe(unknown_holds, hide_index=True, use_container_width=True)
     st.caption("La agenda es una proyección de las tarjetas existentes. Si falta la tarjeta del mes cerrado, usar la vista independiente 'Preparar tarjetas del mes cerrado'; no se crea automáticamente desde esta agenda.")
