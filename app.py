@@ -3141,9 +3141,10 @@ def login():
             username_clean = str(username).strip()
             password_clean = str(password).strip()
 
-            # The exact reserved public simulator username cannot enter production.
-            from am_hub_demo_monotributo import EXAMPLE_USERNAME
-            if username_clean == EXAMPLE_USERNAME:
+            # Reserve the retired synthetic identifier and the exact public pair.
+            # The shorter example alias alone must not block a real user's login.
+            from am_hub_demo_monotributo import RETIRED_USERNAME, example_matches
+            if username_clean == RETIRED_USERNAME or example_matches(username_clean, password_clean):
                 st.error("Las credenciales de demostración no corresponden al ingreso de clientes.")
                 return
             users = load_users() if "load_users" in globals() else USERS
