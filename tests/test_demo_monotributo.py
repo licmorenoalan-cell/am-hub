@@ -2,6 +2,7 @@
 import ast
 import builtins
 import html
+import math
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -208,3 +209,26 @@ def test_opaque_srcdoc_browser_navigation_without_url_or_requests():
                 assert all(event is child for event in navigations)
                 assert not errors and not requests
                 context.close()
+
+
+def test_new_demo_grant_survives_monotonic_precision_boundary(monkeypatch):
+    # Canonical issue timestamp lies just below a binary precision transition.
+    # Subtracting two floats from different exponent bands is not exactly
+    # invertible. The sample grant must stay valid without tolerating tampering.
+    issued=math.nextafter(2**16,-math.inf)
+    expires=issued+mono.SESSION_SECONDS
+    assert expires-issued!=mono.SESSION_SECONDS
+    grant=(mono.VERSION,issued,expires)
+    assert mono.valid_grant(grant,issued)
+    assert mono.valid_grant(grant,math.nextafter(expires,-math.inf))
+    assert not mono.valid_grant(grant,expires)
+    assert not mono.valid_grant((mono.VERSION,issued,math.nextafter(expires,math.inf)),issued)
+    assert not mono.valid_grant((mono.VERSION,issued,math.nextafter(expires,-math.inf)),issued)
+    for value in (math.inf,-math.inf,math.nan):
+        assert not mono.valid_grant((mono.VERSION,value,expires),issued)
+        assert not mono.valid_grant((mono.VERSION,issued,value),issued)
+    assert not mono.valid_grant(grant,math.nextafter(issued,-math.inf))
+    monkeypatch.setattr(mono,"time",SimpleNamespace(monotonic=lambda:issued))
+    # Run genuine full isolation test at exact boundary, including fourteen
+    # invalid sample attempts, grant, query changes, logout and expired grant.
+    test_real_entrypoint_wipes_prod_state_rejects_all_non_sample_and_stays_isolated()
