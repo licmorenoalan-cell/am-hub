@@ -1,9 +1,16 @@
 # Route the simulator before any production module, bootstrap or account loading.
 import streamlit as _demo_st
-if _demo_st.query_params.get("demo") == "interactive" or _demo_st.session_state.get("_am_demo_mode"):
+if not _demo_st.session_state.get("_am_mono_demo_mode") and (
+    _demo_st.query_params.get("demo") == "interactive" or _demo_st.session_state.get("_am_demo_mode")
+):
     _demo_st.set_page_config(page_title="AM Hub | Demo interactiva", layout="wide")
     from am_hub_demo_interactive import render as _render_demo
     _render_demo()
+    _demo_st.stop()
+if _demo_st.query_params.get("demo") == "monotributo" or _demo_st.session_state.get("_am_mono_demo_mode"):
+    _demo_st.set_page_config(page_title="AM Hub | Demo Monotributo", layout="wide")
+    from am_hub_demo_monotributo import render as _render_mono_demo
+    _render_mono_demo()
     _demo_st.stop()
 
 from am_hub_core import AREAS_PLAN, normalizar_area_plan, opciones_area_plan
@@ -3131,11 +3138,15 @@ def login():
         )
 
         if st.button("Ingresar", key="login_button", use_container_width=True):
-            users = load_users() if "load_users" in globals() else USERS
-
             username_clean = str(username).strip()
             password_clean = str(password).strip()
 
+            # Public simulator examples can never be used as real credentials.
+            from am_hub_demo_monotributo import example_matches
+            if example_matches(username_clean, password_clean):
+                st.error("Las credenciales de demostración no corresponden al ingreso de clientes.")
+                return
+            users = load_users() if "load_users" in globals() else USERS
             user = users.get(username_clean)
 
             if user and str(user.get("password", "")).strip() == password_clean:
