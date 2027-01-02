@@ -10414,6 +10414,16 @@ def render_cuenta_corriente_admin():
             .tolist()
         )
 
+    # Reuse the existing admin account inventory; never pass attachments,
+    # full notes or customer credentials into the read-only fee planner.
+    from am_hub_fee_preview_ui import render as render_fee_preview
+    clientes_prevision = ([] if clientes_df is None else clientes_df.reindex(
+        columns=["cliente", "estado", "fecha_inicio"]).to_dict("records"))
+    from am_hub_fee_store import read_fee_inventory
+    render_fee_preview(st, clients=clientes_prevision,
+                       load_current=lambda: read_fee_inventory(get_postgres_engine(), role=st.session_state.get("role")),
+                       active_admin=_fiscal_operator_active_admin)
+
     def next_prefixed_id(df, prefix):
         if df is None or df.empty or "id" not in df.columns:
             return f"{prefix}-001"
