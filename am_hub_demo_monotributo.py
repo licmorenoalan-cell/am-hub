@@ -40,7 +40,7 @@ def valid_grant(grant, now: float) -> bool:
         isinstance(grant, tuple) and len(grant) == 3 and grant[0] == VERSION
         and type(grant[1]) in (int, float) and type(grant[2]) in (int, float)
         and grant[1] <= now < grant[2]
-        and grant[2] - grant[1] == SESSION_SECONDS
+        and grant[2] == grant[1] + SESSION_SECONDS
     )
 
 
