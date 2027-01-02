@@ -66,7 +66,15 @@ def candidate(snapshot, *, role, allowed, now):
     """A single explicitly configured private key, never shown in the UI."""
     if not enabled() or role != "admin_general" or now.utcoffset() is None:
         return None
-    expected = os.environ["AMHUB_FISCAL_STAGE_INGEST_KEY"]
+    return resolve_configured_scope(snapshot, role=role, allowed=allowed, now=now,
+                                    expected=os.environ["AMHUB_FISCAL_STAGE_INGEST_KEY"])
+
+
+def resolve_configured_scope(snapshot, *, role, allowed, now, expected):
+    """Pure existing one-card scope validation; no permission, grant or writer."""
+    if (role != "admin_general" or now.utcoffset() is None
+            or not isinstance(expected, str) or not HEX.fullmatch(expected)):
+        return None
     # Identify the exact scope from existing server inventory, then revalidate
     # the complete inventory. No UI identifiers or caller-created keys.
     from am_hub_fiscal_stage_key import stage_card_key
