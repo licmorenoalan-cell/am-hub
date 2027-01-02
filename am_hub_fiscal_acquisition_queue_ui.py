@@ -12,6 +12,7 @@ from am_hub_fiscal_upcoming_store import snapshot_acquisition
 def render(st, engine, *, ledger_engine_factory=None):
     if st.session_state.get("role") != "admin_general":
         st.session_state.pop("_fiscal_operational_control_intent",None)
+        st.session_state.pop("_fiscal_operational_cipher_intent",None)
         return
     st.subheader(LABEL)
     st.caption("Vista previa de una obligación por cliente, impuesto, jurisdicción y período. La fecha sugerida no es un horario instalado: ningún trámite, borrador, pago ni presentación se ejecuta desde aquí.")
@@ -89,12 +90,14 @@ def render(st, engine, *, ledger_engine_factory=None):
                  and p["display"]["Período"] == period
                  and p["display"]["Impuesto"] == tax]
         if len(exact)==1:
-            from am_hub_fiscal_operational_control_ui import render as render_control
+            from am_hub_fiscal_operational_cipher_ui import render as render_control
             render_control(st,engine,client=client,period=period,tax=tax,plan=exact[0])
         else:
             st.session_state.pop("_fiscal_operational_control_intent",None)
+            st.session_state.pop("_fiscal_operational_cipher_intent",None)
     else:
         st.session_state.pop("_fiscal_operational_control_intent",None)
+        st.session_state.pop("_fiscal_operational_cipher_intent",None)
     # Count cards, not just groups, and distinguish known-period exceptions
     # from unclassified inventory. The plan-state filter applies only above.
     exact = sum(h["Tarjetas"] for h in holds if h["Período"] != "Sin período verificable")
