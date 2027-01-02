@@ -48,7 +48,7 @@ $preflight$;
 CREATE TABLE fee_private.intents (
  token text PRIMARY KEY CHECK(token ~ '^[a-f0-9]{64}$'),
  actor text NOT NULL CHECK(actor ~ '^[a-f0-9]{64}$'),
- purpose text NOT NULL CHECK(purpose IN ('agreement','reserve','approve','hold','read_agreement','read_period')),
+ purpose text NOT NULL CHECK(purpose IN ('agreement','reserve','revalidate','approve','hold','read_agreement','read_period')),
  payload jsonb NOT NULL,
  payload_hash text NOT NULL CHECK(payload_hash ~ '^[a-f0-9]{64}$'),
  created_at timestamptz NOT NULL, expires_at timestamptz NOT NULL, consumed_at timestamptz,
@@ -114,7 +114,7 @@ CREATE TABLE fee_private.periods (
 );
 CREATE TABLE fee_private.events (
  period_key text REFERENCES fee_private.periods(period_key), version int NOT NULL,
- kind text NOT NULL CHECK(kind IN ('planned','review_approved','hold')),
+ kind text NOT NULL CHECK(kind IN ('planned','revalidated','review_approved','hold')),
  actor text NOT NULL CHECK(actor ~ '^[a-f0-9]{64}$'),
  observed_at timestamptz NOT NULL, proof_hash text NOT NULL CHECK(proof_hash ~ '^[a-f0-9]{64}$'),
  PRIMARY KEY(period_key,version)
@@ -174,7 +174,8 @@ BEGIN
  fields:=CASE k
  WHEN 'agreement' THEN ARRAY['scope_key','expected_revision','issuer_profile','receiver_profile','issuer_cuit','receiver_cuit','client_label_hash','billing_from','billing_to','base_month','base_amount','currency','adjustment','first_adjustment','lag_months','rounding','active','full_first_month','evidence_hash']
  WHEN 'reserve' THEN ARRAY['scope_key','agreement_revision','period','preview_revision','amount','currency','check_state','check_date','check_hash','account_clear','ipc_hash']
- WHEN 'approve' THEN ARRAY['scope_key','period','agreement_revision','preview_revision','expected_version']
+ WHEN 'revalidate' THEN ARRAY['scope_key','agreement_revision','period','preview_revision','amount','currency','check_state','check_date','check_hash','account_clear','ipc_hash','expected_version']
+ WHEN 'approve' THEN ARRAY['scope_key','period','agreement_revision','preview_revision','expected_version','check_date','check_hash','account_clear']
  WHEN 'hold' THEN ARRAY['scope_key','period','expected_version','check_state','check_hash','check_date']
  WHEN 'read_agreement' THEN ARRAY['scope_key']
  WHEN 'read_period' THEN ARRAY['scope_key','period'] END;
@@ -200,21 +201,25 @@ BEGIN
     OR NOT coalesce(p->>'lag_months' ~ '^[0-2]$',false)
     OR jsonb_typeof(p->'active') IS DISTINCT FROM 'boolean' OR jsonb_typeof(p->'full_first_month') IS DISTINCT FROM 'boolean'
  ) THEN RAISE EXCEPTION 'Invalid agreement intent shape'; END IF;
- IF k IN ('reserve','approve','hold','read_period') AND NOT coalesce(p->>'period' ~ '^20[0-9]{2}-(0[1-9]|1[0-2])$',false)
+ IF k IN ('reserve','revalidate','approve','hold','read_period') AND NOT coalesce(p->>'period' ~ '^20[0-9]{2}-(0[1-9]|1[0-2])$',false)
  THEN RAISE EXCEPTION 'Invalid period intent shape';END IF;
- IF k IN ('reserve','approve') AND (NOT coalesce(p->>'agreement_revision' ~ '^[1-9][0-9]{0,7}$',false)
+ IF k IN ('reserve','revalidate','approve') AND (NOT coalesce(p->>'agreement_revision' ~ '^[1-9][0-9]{0,7}$',false)
       OR NOT fee_private.hex64(p->>'preview_revision')) THEN RAISE EXCEPTION 'Invalid revision intent shape';END IF;
- IF k IN ('approve','hold') AND NOT coalesce(p->>'expected_version' ~ '^[1-9][0-9]{0,7}$',false)
+ IF k IN ('revalidate','approve','hold') AND NOT coalesce(p->>'expected_version' ~ '^[1-9][0-9]{0,7}$',false)
  THEN RAISE EXCEPTION 'Invalid version intent shape';END IF;
- IF k IN ('reserve','hold') AND (NOT fee_private.hex64(p->>'check_hash') OR
+ IF k IN ('reserve','revalidate','hold') AND (NOT fee_private.hex64(p->>'check_hash') OR
       NOT coalesce(p->>'check_date' ~ '^20[0-9]{2}-[0-9]{2}-[0-9]{2}$',false)
       OR NOT coalesce(p->>'check_state' IN ('declared_no_invoice','declared_original','declared_nc','uncertain'),false))
  THEN RAISE EXCEPTION 'Invalid check intent shape';END IF;
- IF k='reserve' AND (NOT coalesce(p->>'amount' ~ '^[0-9]{1,10}(\.[0-9]{1,2})?$',false)
+ IF k IN ('reserve','revalidate') AND (NOT coalesce(p->>'amount' ~ '^[0-9]{1,10}(\.[0-9]{1,2})?$',false)
       OR NOT coalesce(p->>'currency' IN ('ARS','USD'),false)
       OR jsonb_typeof(p->'account_clear') IS DISTINCT FROM 'boolean'
       OR NOT coalesce(p->>'ipc_hash'='' OR fee_private.hex64(p->>'ipc_hash'),false))
  THEN RAISE EXCEPTION 'Invalid reserve intent shape';END IF;
+ IF k='approve' AND (NOT fee_private.hex64(p->>'check_hash')
+      OR NOT coalesce(p->>'check_date' ~ '^20[0-9]{2}-[0-9]{2}-[0-9]{2}$',false)
+      OR jsonb_typeof(p->'account_clear') IS DISTINCT FROM 'boolean')
+ THEN RAISE EXCEPTION 'Invalid fresh approval check';END IF;
  INSERT INTO fee_private.intents(token,actor,purpose,payload,payload_hash,created_at,expires_at)
  VALUES(t,a,k,p,encode(sha256(convert_to(p::text,'UTF8')),'hex'),statement_timestamp(),statement_timestamp()+interval '3 minutes');
  RETURN true;
@@ -334,6 +339,49 @@ BEGIN
  RETURN k;
 END $$;
 
+-- Explicit same-key re-review after a fresh declaration. Never reopen HOLD,
+-- change the agreement/amount, or clear an external truth domain.
+CREATE FUNCTION fee_private.revalidate_period(t text) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,fee_private AS $$
+DECLARE a text;p jsonb;s text;d date;k text;today date;v int;amount numeric;
+ agr fee_private.agreements%ROWTYPE; rev fee_private.agreement_revisions%ROWTYPE; old fee_private.periods%ROWTYPE;
+BEGIN
+ SELECT actor,payload INTO STRICT a,p FROM fee_private.consume(t,'revalidate');
+ s:=p->>'scope_key';d:=fee_private.month_date(p->>'period');k:=fee_private.period_key(s,d);
+ today:=(clock_timestamp() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date;
+ IF d>=date_trunc('month',today)::date OR NOT coalesce(p->>'agreement_revision' ~ '^[1-9][0-9]{0,7}$',false)
+    OR NOT coalesce(p->>'expected_version' ~ '^[1-9][0-9]{0,7}$',false)
+    OR NOT fee_private.hex64(p->>'preview_revision') OR NOT fee_private.hex64(p->>'check_hash')
+    OR p->>'check_state' IS DISTINCT FROM 'declared_no_invoice' OR p->>'check_date' IS DISTINCT FROM today::text
+    OR p->'account_clear' IS DISTINCT FROM 'true'::jsonb
+    OR NOT coalesce(p->>'ipc_hash'='' OR fee_private.hex64(p->>'ipc_hash'),false)
+ THEN RAISE EXCEPTION 'Fresh period review not admitted'; END IF;
+ v:=(p->>'agreement_revision')::int;amount:=fee_private.amount_value(p->>'amount');
+ PERFORM pg_advisory_xact_lock(hashtextextended(s,0));
+ SELECT * INTO STRICT agr FROM fee_private.agreements WHERE scope_key=s FOR UPDATE;
+ SELECT * INTO STRICT rev FROM fee_private.agreement_revisions WHERE scope_key=s AND revision=v;
+ SELECT * INTO STRICT old FROM fee_private.periods WHERE period_key=k FOR UPDATE;
+ PERFORM fee_private.assert_live(t);
+ IF today<>(clock_timestamp() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date THEN RAISE EXCEPTION 'Review date changed';END IF;
+ IF old.scope_key<>s OR old.version<>(p->>'expected_version')::int
+    OR agr.current_revision<>v OR old.agreement_revision<>v OR NOT rev.active
+    OR d<rev.billing_from OR d<rev.base_month OR (rev.billing_to IS NOT NULL AND d>rev.billing_to)
+    OR old.amount<>amount OR old.currency<>rev.currency OR p->>'currency' IS DISTINCT FROM old.currency
+    OR p->>'ipc_hash' IS DISTINCT FROM old.ipc_hash
+    OR old.check_date>today OR old.check_state<>'declared_no_invoice'
+    OR old.plan_state NOT IN ('planned','review_approved')
+    OR old.issue_state<>'unverified' OR old.send_state<>'unverified' OR old.payment_state<>'unverified'
+    OR old.preview_revision=p->>'preview_revision' OR old.check_hash=p->>'check_hash'
+ THEN RAISE EXCEPTION 'Exact reservation cannot be refreshed; reconcile without retry'; END IF;
+ UPDATE fee_private.periods SET plan_state='planned',version=old.version+1,
+   preview_revision=p->>'preview_revision',check_date=today,check_hash=p->>'check_hash'
+ WHERE period_key=k;
+ -- Prior approval timestamp/actor and immutable events remain; new plan is not approved.
+ INSERT INTO fee_private.events VALUES(k,old.version+1,'revalidated',a,clock_timestamp(),p->>'preview_revision');
+ PERFORM fee_private.assert_live(t);
+ RETURN old.version+1;
+END $$;
+
 CREATE FUNCTION fee_private.approve_period(t text) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,fee_private AS $$
 DECLARE a text;p jsonb;s text;d date;k text;today date; old fee_private.periods%ROWTYPE; agr fee_private.agreements%ROWTYPE;
@@ -342,7 +390,9 @@ BEGIN
  s:=p->>'scope_key';d:=fee_private.month_date(p->>'period');k:=fee_private.period_key(s,d);
  today:=(clock_timestamp() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date;
  IF NOT coalesce(p->>'expected_version' ~ '^[1-9][0-9]{0,7}$',false) OR NOT coalesce(p->>'agreement_revision' ~ '^[1-9][0-9]{0,7}$',false)
-    OR NOT fee_private.hex64(p->>'preview_revision') THEN RAISE EXCEPTION 'Approval review not admitted'; END IF;
+    OR NOT fee_private.hex64(p->>'preview_revision') OR NOT fee_private.hex64(p->>'check_hash')
+    OR p->>'check_date' IS DISTINCT FROM today::text OR p->'account_clear' IS DISTINCT FROM 'true'::jsonb
+ THEN RAISE EXCEPTION 'Approval review not admitted'; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(s,0));
  SELECT * INTO STRICT agr FROM fee_private.agreements WHERE scope_key=s FOR UPDATE;
  SELECT * INTO STRICT old FROM fee_private.periods WHERE period_key=k FOR UPDATE;
@@ -350,7 +400,7 @@ BEGIN
  IF today<>(clock_timestamp() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date THEN RAISE EXCEPTION 'Review date changed';END IF;
  IF old.scope_key<>s OR old.version<>(p->>'expected_version')::int OR old.agreement_revision<>(p->>'agreement_revision')::int
     OR agr.current_revision<>old.agreement_revision OR old.preview_revision<>p->>'preview_revision'
-    OR old.check_date<>today OR old.check_state<>'declared_no_invoice' OR old.plan_state<>'planned'
+    OR old.check_date<>today OR old.check_hash IS DISTINCT FROM p->>'check_hash' OR old.check_state<>'declared_no_invoice' OR old.plan_state<>'planned'
     OR old.issue_state<>'unverified' OR old.send_state<>'unverified' OR old.payment_state<>'unverified'
  THEN RAISE EXCEPTION 'Approval review changed'; END IF;
  UPDATE fee_private.periods SET plan_state='review_approved',version=old.version+1,approved_at=clock_timestamp(),approved_by=a WHERE period_key=k;
@@ -411,6 +461,6 @@ REVOKE ALL ON ALL FUNCTIONS IN SCHEMA fee_private FROM PUBLIC;
 GRANT USAGE ON SCHEMA fee_private TO amhub_fee_authorizer,amhub_fee_agreement_runtime,amhub_fee_batch_runtime,amhub_fee_status_reader;
 GRANT EXECUTE ON FUNCTION fee_private.issue_intent(text,text,text,jsonb),fee_private.redact_expired() TO amhub_fee_authorizer;
 GRANT EXECUTE ON FUNCTION fee_private.revise_agreement(text) TO amhub_fee_agreement_runtime;
-GRANT EXECUTE ON FUNCTION fee_private.reserve_period(text),fee_private.approve_period(text),fee_private.hold_period(text) TO amhub_fee_batch_runtime;
+GRANT EXECUTE ON FUNCTION fee_private.reserve_period(text),fee_private.revalidate_period(text),fee_private.approve_period(text),fee_private.hold_period(text) TO amhub_fee_batch_runtime;
 GRANT EXECUTE ON FUNCTION fee_private.read_agreement(text),fee_private.read_period(text) TO amhub_fee_status_reader;
 COMMIT;

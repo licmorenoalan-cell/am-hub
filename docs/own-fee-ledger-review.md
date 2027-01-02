@@ -42,6 +42,14 @@ The six private tables hold:
   month, independent from issue date. Same payload returns same key,
   changed revision/rate/check/stale scope = HOLD, never second reservation.
   No automatic rewrite of a held or previously approved reservation.
+  A separately confirmed exact same-key revalidation is possible for a
+  planned/review-approved reservation only, using a genuinely new current-day
+  NO_EMITIDA check, freshly reconciled account and recomputed preview. It CAS
+  checks the old version and keeps the stable scope, current agreement revision,
+  amount, currency and IPC digest unchanged; old HOLD/uncertainty and changed
+  agreement remain blocked. It appends a revalidated event, resets plan_state
+  to planned, preserves prior approval history and still needs a new approval.
+  External issue/send/payment domains must all remain unverified.
 - review approval and immutable event history, separate from official
   issue/uncertainty, sending and payment. The latter fields remain
   unverified: there is **no positive issuance/send/payment function**.
@@ -61,7 +69,12 @@ period and publication-verified INDEC evidence, compounding and explicit
 rounding are computed by the existing preview; SQL holds missing IPC
 digest, invalid rounding/fixed amount or unsupported contract. SQL does
 not re-authenticate official source data. Re-read current account/contract
-and official own invoice evidence before human review approval; a stale
+and official own invoice evidence before human review approval. Approval now
+requires the same exact current-day check hash and explicit reconciled account
+clearance as the reviewed reservation. A changed evidence reference requires
+fresh preview and CAS revalidation before approval; stale or ambiguous evidence
+does not reopen a HOLD. This remains a declared trusted-host check, not an
+independent official source verifier; a stale
 snapshot must never be used for issuance. The two separate internal
 identity/revision digests are not an issuance permit. The reviewed
 reservation/approval does not calculate a tax invoice total, tax rate,
@@ -89,7 +102,7 @@ NOCREATEROLE, NOCREATEDB, NOREPLICATION:
 - amhub_fee_owner: private schema/objects, no runtime login;
 - amhub_fee_authorizer: only issue exact purpose intent and redact expired;
 - amhub_fee_agreement_runtime: only revise agreement through permit;
-- amhub_fee_batch_runtime: only reserve, review-approve, hold through permit;
+- amhub_fee_batch_runtime: only reserve, revalidate, review-approve, hold through permit;
 - amhub_fee_status_reader: only exact single-use read of agreement or period.
 
 A separately approved installer creates these roles and fee_private
