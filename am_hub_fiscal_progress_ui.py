@@ -33,8 +33,10 @@ def render(st, engine, *, active_admin=None, stage_append=None, ledger_engine_fa
         # second (potentially inconsistent) read.
         allowed = {r["cliente"] for r in snapshot["clients"] if isinstance(r.get("cliente"), str)}
         ledger_unavailable = []
+        ledger_results = []
         def read_events(keys):
             result = read_scoped_hold(ledger_engine_factory, keys, role=st.session_state.get("role"))
+            ledger_results.append(result)
             if result is None and live_enabled():
                 ledger_unavailable.append(True)
             return result
@@ -68,3 +70,18 @@ def render(st, engine, *, active_admin=None, stage_append=None, ledger_engine_fa
             st.dataframe(subset, hide_index=True, use_container_width=True)
         else:
             st.caption("Sin filas verificables en esta selección; no implica ausencia de obligaciones ni presentación.")
+
+    # Independent optional local observation; same authenticated snapshot/ledger
+    # result only. No changes to administrative cards or official columns.
+    if active_admin:
+        from am_hub_signed_observation_ui import render as render_local_mailbox
+        def revalidate_local_mailbox(stage):
+            latest=snapshot_upcoming(engine)
+            latest_allowed={r["cliente"] for r in latest["clients"] if isinstance(r.get("cliente"),str)}
+            events=read_scoped_hold(ledger_engine_factory,(stage,),role=st.session_state.get("role")) if live_enabled() else None
+            return latest,latest_allowed,events,not live_enabled() or events is not None
+        render_local_mailbox(st,snapshot,active_admin=active_admin,allowed=allowed,
+            selected_client=name, selected_period=period,now=datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")),
+            official_events=ledger_results[0] if live_enabled() and len(ledger_results)==1 else None,
+            official_available=not live_enabled() or (len(ledger_results)==1 and not ledger_unavailable),
+            revalidate=revalidate_local_mailbox)
