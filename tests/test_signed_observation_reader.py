@@ -93,3 +93,33 @@ def test_invalid_origin_no_network(origin,monkeypatch):
     monkeypatch.setattr(r.urllib.request,"build_opener",opener)
     assert r.read_https(origin,[])=={"status":"HOLD"}
     opener.assert_not_called()
+
+def test_https_declares_api_user_agent_keeps_strict_transport(monkeypatch):
+    origin="https://fixture.fixture.workers.dev"
+    response=Mock()
+    response.__enter__=Mock(return_value=response)
+    response.__exit__=Mock(return_value=False)
+    response.read.return_value=b'{"status":"HOLD"}'
+    response.geturl.return_value=origin+"/v1/read"
+    opener=Mock(); opener.open.return_value=response
+    factory=Mock(return_value=opener)
+    monkeypatch.setattr(r.urllib.request,"build_opener",factory)
+    assert r.read_https(origin,[])=={"status":"HOLD"}
+    handlers=factory.call_args.args
+    assert len(handlers)==3
+    assert isinstance(handlers[0],r.NoRedirect)
+    assert handlers[0].redirect_request(None,None,None,None,None,None) is None
+    assert isinstance(handlers[1],r.urllib.request.HTTPSHandler)
+    assert handlers[1]._context.check_hostname
+    assert handlers[1]._context.verify_mode==r.ssl.CERT_REQUIRED
+    assert isinstance(handlers[2],r.urllib.request.ProxyHandler)
+    assert handlers[2].proxies=={}
+    req=opener.open.call_args.args[0]
+    assert req.get_method()=="POST" and req.full_url==origin+"/v1/read"
+    assert req.get_header("User-agent")=="AMHub-observation/1.0"
+    assert req.get_header("Cache-control")=="no-store"
+    assert req.data==b"[]"
+    assert opener.open.call_args.kwargs=={"timeout":8}
+    response.geturl.return_value="https://other.fixture.workers.dev/v1/read"
+    response.read.return_value=b'{"status":"OBSERVATION_ONLY"}'
+    assert r.read_https(origin,[])=={"status":"HOLD"}

@@ -72,6 +72,14 @@ def _identity_reasons(name, client_names, profiles, cards):
     return reasons, cuit, own[0]["id"]
 
 
+def _registered_due(row):
+    due = row.get("fecha_limite")
+    try:
+        return date.fromisoformat(due).isoformat() if isinstance(due, str) and re.fullmatch(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", due) else "No registrado"
+    except ValueError:
+        return "No registrado"
+
+
 def _build_board(snapshot, *, role, allowed, event_reader=None, now=None):
     """Exact existing rows only; private server callback sees derived V1 keys.
 
@@ -89,8 +97,18 @@ def _build_board(snapshot, *, role, allowed, event_reader=None, now=None):
     client_names = Counter(normalized_name(r.get("cliente")) for r in clients)
     card_ids = Counter(r.get("id") for r in cards if isinstance(r.get("id"), str))
     groups = defaultdict(list)
-    holds = Counter()
+    holds = defaultdict(Counter)
     unresolved = set()
+
+    def register_hold(name, route, period, reason, items):
+        # No identity inference: group only exact, explicitly structured route
+        # and period, and count actual administrative states/dates. Unknown
+        # metadata is never attributed to a tax or month. No title, description,
+        # document, CUIT, profile ID, card ID or other raw field is exposed.
+        key = (name, route, period, reason)
+        for row in items:
+            state = STATES.get(normalized_name(row.get("estado")), "No reconocido")
+            holds[key][(state, _registered_due(row))] += 1
     for row in cards:
         name = row.get("cliente")
         if name not in names or not is_fiscal(row):
@@ -98,7 +116,8 @@ def _build_board(snapshot, *, role, allowed, event_reader=None, now=None):
         identity = explicit(row)
         if not identity:
             unresolved.add(name)
-            holds[(_client_label(name), "Sin período verificable", "Metadatos fiscales incompletos o no admitidos.")] += 1
+            register_hold(name, ("Sin impuesto verificable", "Sin verificar", "Sin verificar"),
+                          "Sin período verificable", "Metadatos fiscales incompletos o no admitidos.", [row])
             continue
         route, period, m = identity
         groups[(name, route, period)].append((row, m))
@@ -123,13 +142,9 @@ def _build_board(snapshot, *, role, allowed, event_reader=None, now=None):
         if cuit and route[0] in {"AUTONOMOS", "MONOTRIBUTO", "GANANCIAS"} and cuit[:2] not in {"20", "23", "24", "27"}:
             reasons.append("Ruta de persona humana incompatible con ficha.")
         if reasons:
-            holds[(base["Cliente"], period, " ".join(reasons))] += len(items)
+            register_hold(name, route, period, " ".join(reasons), (item for item, _ in items))
             continue
-        due = row.get("fecha_limite")
-        try:
-            due = date.fromisoformat(due).isoformat() if isinstance(due, str) and re.fullmatch(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", due) else "No registrado"
-        except ValueError:
-            due = "No registrado"
+        due = _registered_due(row)
         blocker = UNBOUND
         if name in unresolved:
             blocker += " Hay otras tarjetas sin identidad fiscal verificable; revisar posible duplicidad."
@@ -163,8 +178,14 @@ def _build_board(snapshot, *, role, allowed, event_reader=None, now=None):
                 elif observed:
                     row["Bloqueo / próximo paso"] = "Observación documental registrada; faltan conciliación y revisión completa."
 
-    return rows, [{"Cliente": name, "Período": period, "Motivo": reason, "Tarjetas": count}
-                  for (name, period, reason), count in sorted(holds.items())], contexts
+    return rows, [
+        {"Cliente": _client_label(name), "Período": period, "Impuesto": route[0], "Obligación": route[1],
+         "Jurisdicción": route[2], "Motivo": reason, "Tarjetas": sum(counts.values()),
+         "Estado tarjeta / vencimiento registrado (no validado)": "; ".join(
+             f"{state} · {due} ({count})" for (state, due), count in sorted(counts.items())),
+         "Estado plan": "HOLD", "Vencimiento oficial": "No verificado", **EVIDENCE}
+        for (name, route, period, reason), counts in sorted(holds.items())
+    ], contexts
 
 
 def build_board(snapshot, *, role, allowed, event_reader=None, now=None):

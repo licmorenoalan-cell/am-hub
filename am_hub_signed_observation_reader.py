@@ -118,7 +118,7 @@ def read_https(origin,request):
     if len(data)>MAX:return {"status":"HOLD"}
     opener=urllib.request.build_opener(NoRedirect(),urllib.request.HTTPSHandler(context=ssl.create_default_context()),urllib.request.ProxyHandler({}))
     try:
-        req=urllib.request.Request(origin+"/v1/read",data=data,headers={"Content-Type":"application/json","Cache-Control":"no-store"},method="POST")
+        req=urllib.request.Request(origin+"/v1/read",data=data,headers={"Content-Type":"application/json","Cache-Control":"no-store","User-Agent":"AMHub-observation/1.0"},method="POST")
         with opener.open(req,timeout=8) as response:
             body=response.read(MAX+1)
             if len(body)>MAX or response.geturl()!=origin+"/v1/read":return {"status":"HOLD"}
