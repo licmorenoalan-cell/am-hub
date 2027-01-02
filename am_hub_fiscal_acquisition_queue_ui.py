@@ -60,6 +60,26 @@ def render(st, engine, *, ledger_engine_factory=None):
         st.dataframe(ordered, hide_index=True, use_container_width=True)
     else:
         st.caption("Sin filas en esta selección; no prueba ausencia de obligaciones.")
+    # Read-only on demand, one already scoped IVA archive. No upload or
+    # raw file names/bytes, and never promote archive evidence into stages.
+    if client and period and tax == "IVA":
+        selected = [p for p in result["plans"] if p["id"] and p["revision"]
+                    and p["display"]["Cliente"] == client
+                    and p["display"]["Período"] == period
+                    and p["display"]["Impuesto"] == "IVA"]
+        if len(selected) == 1 and st.button("Revisar originales archivados de IVA",
+                                            key="fiscal_archive_observation"):
+            from am_hub_fiscal_archive_observation import observe_archived_native
+            p = selected[0]
+            observation = observe_archived_native(engine, role=st.session_state.get("role"),
+                allowed=allowed, client=client, period=period, plan_id=p["id"],
+                revision=p["revision"], now=datetime.now(ART))
+            st.markdown("**Evidencia documental ya archivada (sin liquidar)**")
+            st.caption("Solo archivos privados preexistentes: no acredita consulta oficial, "
+                       "cobertura completa, crédito fiscal, presentación, VEP ni pago.")
+            st.info(observation["reason"])
+            if observation["documentos"]:
+                st.dataframe(observation["documentos"],hide_index=True,use_container_width=True)
     # Count cards, not just groups, and distinguish known-period exceptions
     # from unclassified inventory. The plan-state filter applies only above.
     exact = sum(h["Tarjetas"] for h in holds if h["Período"] != "Sin período verificable")
