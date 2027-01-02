@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import create_engine,text
 from sqlalchemy.exc import DBAPIError
 from am_hub_fee_durable import (resolve_parties,agreement_intent,reservation_intent,
-    approval_intent,hold_intent,read_intent,require_commissioned_connector,deployment_enabled,DurableHold)
+    approval_intent,revalidation_intent,hold_intent,read_intent,require_commissioned_connector,deployment_enabled,DurableHold)
 from am_hub_fee_planner import Terms,InvoiceCheck,preview_batch
 
 ROLES=("amhub_fee_owner","amhub_fee_authorizer","amhub_fee_agreement_runtime","amhub_fee_batch_runtime","amhub_fee_status_reader")
@@ -105,7 +105,7 @@ def test_actual_reserve_approve_hold_distinct_domains(db):
     r=read_period(db,s,p)
     assert r["plan_state"]=="planned" and r["review_current"] is False
     assert r["issue_state"]==r["send_state"]==r["payment_state"]=="unverified"
-    assert execute(db,approval_intent(s,plan,period=p,agreement_revision=1,expected_version=1,**ARGS,confirmed=True),"approve_period",ROLES[3])==2
+    assert execute(db,approval_intent(s,plan,c,period=p,agreement_revision=1,expected_version=1,today=today,account_clear=True,**ARGS,confirmed=True),"approve_period",ROLES[3])==2
     r=read_period(db,s,p);assert r["plan_state"]=="review_approved" and r["review_current"] is True
     assert execute(db,hold_intent(s,period=p,expected_version=2,check_state="declared_nc",check_hash="b"*64,today=today,**ARGS,confirmed=True),"hold_period",ROLES[3])==3
     r=read_period(db,s,p);assert r["plan_state"]=="hold" and r["review_current"] is False and r["approved_at"] is not None
@@ -129,7 +129,7 @@ def test_concurrent_reservation_unique_and_exact_replay(db):
 def test_concurrent_approval_exact_version_only(db):
     s=scope(db);today,p,t,c,plan=snapshot(s);agree(db,s,t)
     execute(db,reserve(s,plan,c,p,today),"reserve_period",ROLES[3])
-    intents=[approval_intent(s,plan,period=p,agreement_revision=1,expected_version=1,**ARGS,confirmed=True) for _ in range(2)]
+    intents=[approval_intent(s,plan,c,period=p,agreement_revision=1,expected_version=1,today=today,account_clear=True,**ARGS,confirmed=True) for _ in range(2)]
     for i in intents:authorize(db,i)
     def call(i):
         try:return invoke(db,ROLES[3],"SELECT fee_private.approve_period(:t)",{"t":i.token})
@@ -142,7 +142,7 @@ def test_stale_agreement_revision_invalidates_review_and_diff_reserve(db):
     execute(db,reserve(s,plan,c,p,today),"reserve_period",ROLES[3])
     agree(db,s,replace(t,base_amount="200000.00"),1)
     assert read_period(db,s,p)["current_agreement_revision"]==2 and not read_period(db,s,p)["review_current"]
-    with pytest.raises(DBAPIError):execute(db,approval_intent(s,plan,period=p,agreement_revision=1,expected_version=1,**ARGS,confirmed=True),"approve_period",ROLES[3])
+    with pytest.raises(DBAPIError):execute(db,approval_intent(s,plan,c,period=p,agreement_revision=1,expected_version=1,today=today,account_clear=True,**ARGS,confirmed=True),"approve_period",ROLES[3])
     new=preview_batch(role="admin_general",allowed={RECEIVER},clients=[dict(cliente=RECEIVER,estado="Activo",fecha_inicio=p+"-01")],ledger=[],terms=[replace(t,base_amount="200000.00")],checks=[c],ipc=[],period=p,today=today,inventory_complete=True)
     with pytest.raises(DBAPIError):execute(db,reserve(s,new,c,p,today,2),"reserve_period",ROLES[3])
     assert read_agreement(db,s)["revision"]==2
@@ -316,3 +316,140 @@ def test_invalid_payload_never_retained(db):
     with pytest.raises(DBAPIError):authorize(db,bad)
     with db.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM fee_private.intents")).scalar_one()==0
+
+def fresh_plan(s,p,t,c,today):
+    return preview_batch(role="admin_general",allowed={RECEIVER},clients=[dict(cliente=RECEIVER,estado="Activo",fecha_inicio=p+"-01")],ledger=[],terms=[t],checks=[c],ipc=[],period=p,today=today,inventory_complete=True)
+
+def refresh(s,plan,check,p,today,version=1,revision=1):
+    return revalidation_intent(s,plan,check,[],period=p,agreement_revision=revision,expected_version=version,
+        today=today,account_clear=True,**ARGS,confirmed=True)
+
+def approve(s,plan,check,p,today,version=1,revision=1):
+    return approval_intent(s,plan,check,period=p,agreement_revision=revision,expected_version=version,
+        today=today,account_clear=True,**ARGS,confirmed=True)
+
+def test_stale_day_requires_fresh_same_key_revalidation_then_new_approval(db):
+    from datetime import timedelta
+    s=scope(db);today,p,t,c,plan=snapshot(s);agree(db,s,t)
+    initial=reserve(s,plan,c,p,today);key=execute(db,initial,"reserve_period",ROLES[3])
+    # Fixture only: represent a reservation from a previous ART day. No clock manipulation.
+    yesterday=today-timedelta(days=1)
+    with db.begin() as conn:
+        conn.execute(text("UPDATE fee_private.periods SET check_date=:d WHERE period_key=:k"),{"d":yesterday,"k":key})
+    with pytest.raises(DBAPIError):execute(db,approve(s,plan,c,p,today),"approve_period",ROLES[3])
+    new_check=replace(c,reference="Consulta fresca exacta")
+    new_plan=fresh_plan(s,p,t,new_check,today)
+    assert execute(db,refresh(s,new_plan,new_check,p,today),"revalidate_period",ROLES[3])==2
+    row=read_period(db,s,p);assert row["version"]==2 and row["plan_state"]=="planned" and not row["review_current"]
+    with pytest.raises(DBAPIError):execute(db,approve(s,plan,c,p,today,version=2),"approve_period",ROLES[3])
+    assert execute(db,approve(s,new_plan,new_check,p,today,version=2),"approve_period",ROLES[3])==3
+    row=read_period(db,s,p);assert row["review_current"] and row["issue_state"]==row["send_state"]==row["payment_state"]=="unverified"
+    with db.connect() as conn:
+        assert conn.execute(text("SELECT count(*)=1 AND min(period_key)=:k FROM fee_private.periods"),{"k":key}).scalar_one()
+        assert conn.execute(text("SELECT array_agg(kind ORDER BY version) FROM fee_private.events")).scalar_one()==["planned","revalidated","review_approved"]
+
+def test_refresh_of_approved_plan_preserves_history_and_requires_reapproval(db):
+    s=scope(db);today,p,t,c,plan=snapshot(s);agree(db,s,t)
+    key=execute(db,reserve(s,plan,c,p,today),"reserve_period",ROLES[3])
+    execute(db,approve(s,plan,c,p,today),"approve_period",ROLES[3])
+    earlier=read_period(db,s,p)
+    new=replace(c,reference="Nueva consulta precisa");new_plan=fresh_plan(s,p,t,new,today)
+    assert execute(db,refresh(s,new_plan,new,p,today,version=2),"revalidate_period",ROLES[3])==3
+    row=read_period(db,s,p)
+    assert row["plan_state"]=="planned" and not row["review_current"] and row["approved_at"]==earlier["approved_at"]
+    with pytest.raises(DBAPIError):execute(db,approve(s,new_plan,new,p,today,version=2),"approve_period",ROLES[3])
+    assert execute(db,approve(s,new_plan,new,p,today,version=3),"approve_period",ROLES[3])==4
+    with db.connect() as conn:
+        assert conn.execute(text("SELECT array_agg(kind ORDER BY version) FROM fee_private.events WHERE period_key=:k"),{"k":key}).scalar_one()==["planned","review_approved","revalidated","review_approved"]
+
+def test_hold_and_changed_contract_cannot_refresh(db):
+    s=scope(db);today,p,t,c,plan=snapshot(s);agree(db,s,t)
+    execute(db,reserve(s,plan,c,p,today),"reserve_period",ROLES[3])
+    new=replace(c,reference="Consulta fresca sin cambio contractual");new_plan=fresh_plan(s,p,t,new,today)
+    execute(db,hold_intent(s,period=p,expected_version=1,check_state="declared_nc",check_hash="b"*64,today=today,**ARGS,confirmed=True),"hold_period",ROLES[3])
+    with pytest.raises(DBAPIError):execute(db,refresh(s,new_plan,new,p,today,version=2),"revalidate_period",ROLES[3])
+    assert read_period(db,s,p)["plan_state"]=="hold"
+    agree(db,s,replace(t,base_amount="200000.00"),1)
+    changed=fresh_plan(s,p,replace(t,base_amount="200000.00"),new,today)
+    with pytest.raises(DBAPIError):execute(db,refresh(s,changed,new,p,today,version=2,revision=2),"revalidate_period",ROLES[3])
+    assert read_period(db,s,p)["version"]==2
+
+def test_refresh_changed_agreement_on_planned_stays_blocked(db):
+    s=scope(db);today,p,t,c,plan=snapshot(s);agree(db,s,t)
+    execute(db,reserve(s,plan,c,p,today),"reserve_period",ROLES[3])
+    updated=replace(t,base_amount="200000.00");agree(db,s,updated,1)
+    new=replace(c,reference="Consulta fresca");new_plan=fresh_plan(s,p,updated,new,today)
+    with pytest.raises(DBAPIError):execute(db,refresh(s,new_plan,new,p,today,revision=2),"revalidate_period",ROLES[3])
+    assert read_period(db,s,p)["version"]==1 and not read_period(db,s,p)["review_current"]
+
+def test_refresh_same_key_concurrent_cas_and_wrong_roles(db):
+    s=scope(db);today,p,t,c,plan=snapshot(s);agree(db,s,t)
+    execute(db,reserve(s,plan,c,p,today),"reserve_period",ROLES[3])
+    new=replace(c,reference="Consulta fresca concurrente");new_plan=fresh_plan(s,p,t,new,today)
+    intents=[refresh(s,new_plan,new,p,today) for _ in range(2)]
+    for i in intents:authorize(db,i)
+    for role in (ROLES[1],ROLES[2],ROLES[4])+API:
+        with pytest.raises(DBAPIError):invoke(db,role,"SELECT fee_private.revalidate_period(:t)",{"t":intents[0].token})
+    def call(i):
+        try:return invoke(db,ROLES[3],"SELECT fee_private.revalidate_period(:t)",{"t":i.token})
+        except DBAPIError:return 0
+    with ThreadPoolExecutor(2) as pool:assert sorted(pool.map(call,intents))==[0,2]
+    for i in intents:
+        with pytest.raises(DBAPIError):invoke(db,ROLES[3],"SELECT fee_private.revalidate_period(:t)",{"t":i.token})
+    assert read_period(db,s,p)["version"]==2
+
+@pytest.mark.parametrize("field,value",[("check_state","uncertain"),("account_clear",False),("check_date","2000-01-01"),("amount","200000.00"),("scope_key","f"*64),("period","2000-01")])
+def test_refresh_rejects_uncertainty_stale_and_wrong_scope(db,field,value):
+    s=scope(db);today,p,t,c,plan=snapshot(s);agree(db,s,t)
+    execute(db,reserve(s,plan,c,p,today),"reserve_period",ROLES[3])
+    new=replace(c,reference="Consulta fresca");new_plan=fresh_plan(s,p,t,new,today)
+    i=refresh(s,new_plan,new,p,today);i=replace(i,payload=dict(i.payload,**{field:value}))
+    authorize(db,i)
+    with pytest.raises(DBAPIError):invoke(db,ROLES[3],"SELECT fee_private.revalidate_period(:t)",{"t":i.token})
+    assert read_period(db,s,p)["version"]==1
+    with db.connect() as conn:assert conn.execute(text("SELECT consumed_at IS NULL FROM fee_private.intents WHERE token=:t"),{"t":i.token}).scalar_one()
+
+def test_fresh_approval_check_and_expired_refresh_permit(db):
+    from datetime import timedelta
+    s=scope(db);today,p,t,c,plan=snapshot(s);agree(db,s,t)
+    execute(db,reserve(s,plan,c,p,today),"reserve_period",ROLES[3])
+    with pytest.raises(DurableHold):approve(s,plan,replace(c,observed=today-timedelta(days=1)),p,today)
+    with pytest.raises(DurableHold):approve(s,plan,replace(c,status="EMITIDA",proof="Original"),p,today)
+    bad=approve(s,plan,c,p,today);bad=replace(bad,payload=dict(bad.payload,account_clear=False));authorize(db,bad)
+    with pytest.raises(DBAPIError):invoke(db,ROLES[3],"SELECT fee_private.approve_period(:t)",{"t":bad.token})
+    new=replace(c,reference="Consulta fresca permiso expirado");new_plan=fresh_plan(s,p,t,new,today)
+    i=refresh(s,new_plan,new,p,today);authorize(db,i)
+    with db.begin() as conn:
+        conn.execute(text("UPDATE fee_private.intents SET created_at=statement_timestamp()-interval '4 minutes',expires_at=statement_timestamp()-interval '1 minute' WHERE token=:t"),{"t":i.token})
+    with pytest.raises(DBAPIError):invoke(db,ROLES[3],"SELECT fee_private.revalidate_period(:t)",{"t":i.token})
+    assert read_period(db,s,p)["version"]==1
+
+def test_refresh_near_expiry_scope_lock_rolls_back_and_preserves_approval(db):
+    import time
+    s=scope(db);today,p,t,c,plan=snapshot(s);agree(db,s,t)
+    key=execute(db,reserve(s,plan,c,p,today),"reserve_period",ROLES[3])
+    execute(db,approve(s,plan,c,p,today),"approve_period",ROLES[3])
+    new=replace(c,reference="Consulta nueva antes del bloqueo");new_plan=fresh_plan(s,p,t,new,today)
+    i=refresh(s,new_plan,new,p,today,version=2);authorize(db,i)
+    with db.begin() as conn:
+        conn.execute(text("UPDATE fee_private.intents SET expires_at=statement_timestamp()+interval '0.3 seconds' WHERE token=:t"),{"t":i.token})
+    def call():
+        try:invoke(db,ROLES[3],"SELECT fee_private.revalidate_period(:t)",{"t":i.token});return False
+        except DBAPIError:return True
+    with ThreadPoolExecutor(1) as pool:
+        with db.begin() as conn:
+            conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:s,0))"),{"s":s.key})
+            future=pool.submit(call);time.sleep(.5)
+        assert future.result()
+    row=read_period(db,s,p);assert row["review_current"] and row["version"]==2 and row["plan_state"]=="review_approved"
+    with db.connect() as conn:
+        assert conn.execute(text("SELECT consumed_at IS NULL FROM fee_private.intents WHERE token=:t"),{"t":i.token}).scalar_one()
+        assert conn.execute(text("SELECT count(*) FROM fee_private.events WHERE period_key=:k"),{"k":key}).scalar_one()==2
+
+def test_identical_refresh_or_unmatched_fresh_approval_refused(db):
+    s=scope(db);today,p,t,c,plan=snapshot(s);agree(db,s,t)
+    execute(db,reserve(s,plan,c,p,today),"reserve_period",ROLES[3])
+    with pytest.raises(DBAPIError):execute(db,refresh(s,plan,c,p,today),"revalidate_period",ROLES[3])
+    new=replace(c,reference="Nueva evidencia sin revalidar")
+    with pytest.raises(DBAPIError):execute(db,approve(s,plan,new,p,today),"approve_period",ROLES[3])
+    assert read_period(db,s,p)["version"]==1 and not read_period(db,s,p)["review_current"]

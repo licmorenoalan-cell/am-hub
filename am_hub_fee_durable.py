@@ -131,7 +131,7 @@ def _review(scope,plan,period):
              and plan.get("keys",()).count(key)==1 and _hex(plan.get("revisions",{}).get(key)))
     return matches[0],plan["revisions"][key]
 
-def reservation_intent(scope,plan,check,ipc,*,period,agreement_revision,today,account_clear,state,active_admin,allowed,confirmed):
+def _reservation_payload(scope,plan,check,ipc,*,period,agreement_revision,today,account_clear):
     row,revision=_review(scope,plan,period)
     _require(type(today) is date and type(check) is InvoiceCheck and check.client==scope.receiver and check.period==period
              and check.status=="NO_EMITIDA" and check.observed==today and not check.proof and _reference(check.reference)
@@ -144,15 +144,29 @@ def reservation_intent(scope,plan,check,ipc,*,period,agreement_revision,today,ac
         _require(len(m)==1 and URL.fullmatch(m[0].source) and _hex(m[0].digest) and m[0].published<=today)
         entries.append((m[0].period,m[0].source,m[0].digest,str(m[0].percent),m[0].published.isoformat()))
     ipchash=_digest("AMHUB_OWN_FEE_IPC_V1",entries) if entries else ""
-    return _intent(scope,"reserve",dict(agreement_revision=agreement_revision,period=period,preview_revision=revision,
+    return dict(agreement_revision=agreement_revision,period=period,preview_revision=revision,
         amount=amount,currency=row["Moneda"],check_state="declared_no_invoice",check_date=today.isoformat(),
         check_hash=_digest("AMHUB_OWN_FEE_CHECK_V1",check.client,check.period,check.status,check.observed,check.reference),
-        account_clear=True,ipc_hash=ipchash),state=state,active_admin=active_admin,allowed=allowed,confirmed=confirmed)
+        account_clear=True,ipc_hash=ipchash)
 
-def approval_intent(scope,plan,*,period,agreement_revision,expected_version,state,active_admin,allowed,confirmed):
+def reservation_intent(scope,plan,check,ipc,*,period,agreement_revision,today,account_clear,state,active_admin,allowed,confirmed):
+    payload=_reservation_payload(scope,plan,check,ipc,period=period,agreement_revision=agreement_revision,today=today,account_clear=account_clear)
+    return _intent(scope,"reserve",payload,state=state,active_admin=active_admin,allowed=allowed,confirmed=confirmed)
+
+def revalidation_intent(scope,plan,check,ipc,*,period,agreement_revision,expected_version,today,account_clear,state,active_admin,allowed,confirmed):
+    _require(type(expected_version) is int and expected_version>=1)
+    payload=_reservation_payload(scope,plan,check,ipc,period=period,agreement_revision=agreement_revision,today=today,account_clear=account_clear)
+    return _intent(scope,"revalidate",dict(payload,expected_version=expected_version),
+                   state=state,active_admin=active_admin,allowed=allowed,confirmed=confirmed)
+
+def approval_intent(scope,plan,check,*,period,agreement_revision,expected_version,today,account_clear,state,active_admin,allowed,confirmed):
     _,revision=_review(scope,plan,period)
     _require(type(agreement_revision) is int and agreement_revision>=1 and type(expected_version) is int and expected_version>=1)
-    return _intent(scope,"approve",dict(agreement_revision=agreement_revision,period=period,preview_revision=revision,expected_version=expected_version),
+    _require(type(today) is date and type(check) is InvoiceCheck and check.client==scope.receiver and check.period==period
+             and check.status=="NO_EMITIDA" and check.observed==today and not check.proof and _reference(check.reference)
+             and account_clear is True)
+    return _intent(scope,"approve",dict(agreement_revision=agreement_revision,period=period,preview_revision=revision,expected_version=expected_version,
+        check_date=today.isoformat(),check_hash=_digest("AMHUB_OWN_FEE_CHECK_V1",check.client,check.period,check.status,check.observed,check.reference),account_clear=True),
                    state=state,active_admin=active_admin,allowed=allowed,confirmed=confirmed)
 
 def hold_intent(scope,*,period,expected_version,check_state,check_hash,today,state,active_admin,allowed,confirmed):

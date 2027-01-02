@@ -46,7 +46,7 @@ BEGIN
           FROM pg_proc p JOIN pg_namespace s ON s.oid=p.pronamespace WHERE s.nspname='fee_private' LOOP
    expected:=CASE x.proname WHEN 'issue_intent' THEN 'amhub_fee_authorizer' WHEN 'redact_expired' THEN 'amhub_fee_authorizer'
     WHEN 'revise_agreement' THEN 'amhub_fee_agreement_runtime' WHEN 'reserve_period' THEN 'amhub_fee_batch_runtime'
-    WHEN 'approve_period' THEN 'amhub_fee_batch_runtime' WHEN 'hold_period' THEN 'amhub_fee_batch_runtime'
+    WHEN 'revalidate_period' THEN 'amhub_fee_batch_runtime' WHEN 'approve_period' THEN 'amhub_fee_batch_runtime' WHEN 'hold_period' THEN 'amhub_fee_batch_runtime'
     WHEN 'read_agreement' THEN 'amhub_fee_status_reader' WHEN 'read_period' THEN 'amhub_fee_status_reader' ELSE NULL END;
    signature:=CASE x.proname WHEN 'keys_are' THEN 'jsonb, text[]' WHEN 'month_date' THEN 'text'
      WHEN 'cuit_ok' THEN 'text' WHEN 'hex64' THEN 'text' WHEN 'scope_key' THEN 'text, text, text, text'
@@ -64,5 +64,5 @@ BEGIN
    THEN RAISE EXCEPTION 'Fee function ACL not verified';END IF;
  END LOOP;
  SELECT count(*) INTO n FROM pg_proc p JOIN pg_namespace s ON s.oid=p.pronamespace WHERE s.nspname='fee_private';
- IF n<>17 THEN RAISE EXCEPTION 'Fee function inventory not verified';END IF;
+ IF n<>18 THEN RAISE EXCEPTION 'Fee function inventory not verified';END IF;
 END $check$;
