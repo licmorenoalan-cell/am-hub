@@ -11,11 +11,13 @@ from streamlit.components.v1 import html as component_html
 
 MODE = "_am_mono_demo_mode"
 GRANT = "_am_mono_demo_grant"
-VERSION = "mono-2027-01-v2"
+VERSION = "mono-2027-01-v3"
 SESSION_SECONDS = 45 * 60
 # Intentionally public examples, never privileged credentials. The account is
-# not provisioned in production and the real login rejects this reserved username.
-EXAMPLE_USERNAME = "monotributo-demo@am-hub.invalid"
+# not provisioned in production. The retired invalid-domain identifier remains
+# reserved; the simpler alias may independently belong to a real user.
+RETIRED_USERNAME = "monotributo-demo@am-hub.invalid"
+EXAMPLE_USERNAME = "monotributo"
 EXAMPLE_PASSWORD = "demo2027"
 SOURCE = Path(__file__).with_suffix(".html")
 
