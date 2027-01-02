@@ -67,12 +67,12 @@ def test_denied_before_db():
 def test_pg_nonsuper_owner_and_api_denial(enabled_db):
     from sqlalchemy import create_engine
     with enabled_db.begin() as c:
-        c.execute(text("CREATE ROLE fixture_control_owner LOGIN NOSUPERUSER NOBYPASSRLS"))
+        c.execute(text("CREATE ROLE fixture_control_owner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'fixture-only-control-owner'"))
         c.execute(text("CREATE ROLE fixture_control_api NOLOGIN NOSUPERUSER NOBYPASSRLS"))
         c.execute(text("ALTER SCHEMA amhub_admin_operational OWNER TO fixture_control_owner"))
         c.execute(text("ALTER TABLE amhub_admin_operational.controls OWNER TO fixture_control_owner"))
         c.execute(text("GRANT SELECT ON usuarios,clientes,fiscal_clientes,tareas TO fixture_control_owner"))
-    e=create_engine(enabled_db.url.set(username="fixture_control_owner",password=""),hide_parameters=True)
+    e=create_engine(enabled_db.url.set(username="fixture_control_owner",password="fixture-only-control-owner"),hide_parameters=True)
     try:
         _,binding=control(e,**K)
         r,_=control(e,**K,confirmed=True,approved_state="documentos_en_revision",
@@ -124,14 +124,14 @@ def test_ui_exact_private_and_confirm(monkeypatch):
 def test_install_as_existing_nonsuper_owner_atomic(db,drift):
     from sqlalchemy import create_engine
     with db.begin() as c:
-        c.execute(text("CREATE ROLE fixture_install_owner LOGIN NOSUPERUSER NOBYPASSRLS"))
+        c.execute(text("CREATE ROLE fixture_install_owner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'fixture-only-install-owner'"))
         c.execute(text("CREATE ROLE fixture_install_api NOLOGIN NOSUPERUSER NOBYPASSRLS"))
         assert db.url.database in {"archive_fixture","fiscal_fixture"}
         c.execute(text("GRANT CREATE ON DATABASE "+db.url.database+" TO fixture_install_owner"))
         c.execute(text("CREATE TABLE usuarios(username text,role text,activo text)"))
         c.execute(text("INSERT INTO usuarios VALUES('fixture-admin','admin_general','Si')"))
         c.execute(text("GRANT SELECT ON usuarios,clientes,fiscal_clientes,tareas TO fixture_install_owner"))
-    e=create_engine(db.url.set(username="fixture_install_owner",password=""),hide_parameters=True)
+    e=create_engine(db.url.set(username="fixture_install_owner",password="fixture-only-install-owner"),hide_parameters=True)
     try:
         if drift:
             with e.begin() as c:
