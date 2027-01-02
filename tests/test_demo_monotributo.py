@@ -111,6 +111,7 @@ def test_no_remote_content_or_permission_in_nested_frame():
         assert clause in source
     for bad in ("https://","http://","fetch(","XMLHttpRequest","WebSocket","localStorage","sessionStorage","document.cookie","<form","<input","href=","<iframe","<object"):
         assert bad not in source
+    assert '<nav aria-label="Menú">' in source and "buttonria-label" not in source
     buttons=re.findall(r'<button ([^>]+)>',source)
     assert len(buttons)==8 and all('type="button"' in b and re.search(r'data-target="(inicio|impuestos|finanzas|documentos|plan)"', b) for b in buttons)
     assert "location.href" not in source and "location.hash=" not in source
@@ -159,7 +160,7 @@ def test_opaque_srcdoc_browser_navigation_without_url_or_requests():
                 assert page.locator("iframe").get_attribute("sandbox")=="allow-scripts"
                 assert frame.locator("#inicio").is_visible()
                 for target,label in [("inicio","Inicio"),("impuestos","Impuestos"),("finanzas","Cash Flow"),("documentos","Documentación"),("plan","Plan de trabajo")]:
-                    frame.locator(f'nav button[data-target="{target}"]').click()
+                    frame.get_by_role("navigation",name="Menú").locator(f'button[data-target="{target}"]').click()
                     assert frame.locator("#"+target).is_visible()
                     assert frame.locator("main section:visible").count()==1
                     assert len(page.frames)==2 and page.frames[1].url=="about:srcdoc"
